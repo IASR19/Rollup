@@ -36,7 +36,7 @@ const PUBLIC_ROUTES = [
 ].sort();
 
 const PARTNER_ROUTES = ['GET /api/auth/me', 'GET /api/partners/me'].sort();
-const PMO_ROUTES = ['GET /api/auth/me'].sort();
+const PMO_ROUTES = ['GET /api/auth/me', 'GET /api/lookups'].sort();
 
 interface RouteInfo {
   route: string;

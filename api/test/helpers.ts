@@ -31,6 +31,7 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 import { UserRole } from '../src/common/types/cls-user';
 import { createBaseDbOptions } from '../src/config/database.config';
+import { CatalogDefaults1796621754959 } from '../src/migrations/1796621754959-CatalogDefaults';
 import { PartnerKind } from '../src/modules/partners/entities/partner.entity';
 import { PartnersService } from '../src/modules/partners/partners.service';
 import { User } from '../src/modules/users/entities/user.entity';
@@ -60,6 +61,10 @@ async function resetSchema() {
   await raw.destroy();
   const sync = new DataSource({ ...base, synchronize: true });
   await sync.initialize();
+  // Reference data (scopes, deliverable types, holidays, settings) comes from a data migration.
+  const runner = sync.createQueryRunner();
+  await new CatalogDefaults1796621754959().up(runner);
+  await runner.release();
   await sync.destroy();
 }
 
@@ -167,6 +172,26 @@ export function allKeys(value: unknown, out = new Set<string>()): Set<string> {
     }
   }
   return out;
+}
+
+/** A project with the default pipeline (Pré-Solução → PPI), created through the API. */
+export async function createProject(ctx: TestContext, overrides: Record<string, unknown> = {}) {
+  const res = await http(ctx.app, ctx.admin)
+    .post('/projects')
+    .send({
+      name: `Projeto ${randomUUID().slice(0, 6)}`,
+      nickname: `Apelido ${randomUUID().slice(0, 6)}`,
+      clientName: 'Cliente Fictício',
+      dependencyTrigger: 'INTERNAL_APPROVAL',
+      ...overrides,
+    });
+  if (res.status !== 201)
+    throw new Error(`project failed ${res.status} ${JSON.stringify(res.body)}`);
+  return res.body as {
+    id: string;
+    name: string;
+    pipeline: { id: string; code: string; name: string; deliverableTypeId: string }[];
+  };
 }
 
 export async function teardown(ctx: TestContext | undefined) {

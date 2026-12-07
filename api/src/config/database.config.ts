@@ -36,7 +36,7 @@ export function createBaseDbOptions(get: EnvGetter): DataSourceOptions {
     synchronize: false,
     migrationsRun: false,
     migrationsTableName: 'typeorm_migrations',
-    entities: [join(__dirname, '..', '**', '*.entity.{ts,js}')],
+    entities: [join(__dirname, '..', '**', '*.{entity,entities}.{ts,js}')],
     migrations: [join(__dirname, '..', 'migrations', '*.{ts,js}')],
     logging: get('DATABASE_LOGGING') === 'true' ? ['query', 'error'] : ['error'],
   };

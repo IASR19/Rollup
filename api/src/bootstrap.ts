@@ -62,7 +62,8 @@ export async function createApp() {
     logger: ['error', 'warn', 'log'],
     bodyParser: true,
   });
-  app.useBodyParser('json', { limit: '200kb' });
+  // Spreadsheet imports arrive as JSON rows (parsed in the browser); Vercel caps bodies at ~4.5 MB.
+  app.useBodyParser('json', { limit: '4mb' });
   configureApp(app);
   return app;
 }

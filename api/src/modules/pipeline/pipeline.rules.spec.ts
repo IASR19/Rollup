@@ -1,0 +1,237 @@
+import {
+  actionForMove,
+  ActivityState as S,
+  Actor,
+  availableActions,
+  evaluateTransition,
+  predecessorSatisfied,
+  revisionLabel,
+  ReworkSource,
+  standardFileName,
+  TransitionAction as A,
+  TransitionContext,
+} from './pipeline.rules';
+
+const admin: Actor = { isAdmin: true, canReview: true, partnerId: null };
+const partner: Actor = { isAdmin: false, canReview: false, partnerId: 'p1' };
+const otherPartner: Actor = { isAdmin: false, canReview: false, partnerId: 'p2' };
+const reviewer: Actor = { isAdmin: false, canReview: true, partnerId: null };
+
+function ctx(over: Partial<TransitionContext> = {}): TransitionContext {
+  return {
+    state: S.TODO,
+    deliverableName: 'PPI',
+    partnerId: 'p1',
+    inputPackageReady: true,
+    predecessor: { name: 'Pré-Solução', state: S.APPROVED },
+    dependencyTrigger: 'INTERNAL_APPROVAL',
+    hasSubmissionForRevision: false,
+    ...over,
+  };
+}
+
+describe('pipeline rules', () => {
+  describe('dependency between deliverables', () => {
+    it('PPI cannot start while the Pré-Solução is not internally approved', () => {
+      for (const pred of [S.TODO, S.IN_PROGRESS, S.DELIVERED, S.IN_REVIEW]) {
+        const res = evaluateTransition(
+          A.START,
+          ctx({ predecessor: { name: 'Pré-Solução', state: pred } }),
+          admin,
+        );
+        expect(res).toMatchObject({ ok: false, code: 'ACTIVITY_BLOCKED' });
+      }
+    });
+
+    it('a BLOCKED activity cannot be moved to Em execução, with an explanation', () => {
+      const res = evaluateTransition(
+        A.START,
+        ctx({ state: S.BLOCKED, predecessor: { name: 'Pré-Solução', state: S.IN_PROGRESS } }),
+        admin,
+      );
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.code).toBe('ACTIVITY_BLOCKED');
+        expect(res.message).toContain('Pré-Solução');
+        expect(res.message).toContain('aprovado(a) internamente');
+      }
+    });
+
+    it('trigger is configurable: internal approval or client approval', () => {
+      expect(predecessorSatisfied(S.APPROVED, 'INTERNAL_APPROVAL')).toBe(true);
+      expect(predecessorSatisfied(S.SENT_TO_CLIENT, 'INTERNAL_APPROVAL')).toBe(true);
+      expect(predecessorSatisfied(S.APPROVED, 'CLIENT_APPROVAL')).toBe(false);
+      expect(predecessorSatisfied(S.SENT_TO_CLIENT, 'CLIENT_APPROVAL')).toBe(false);
+      expect(predecessorSatisfied(S.CLIENT_APPROVED, 'CLIENT_APPROVAL')).toBe(true);
+      expect(predecessorSatisfied(null, 'CLIENT_APPROVAL')).toBe(true);
+    });
+  });
+
+  describe('start', () => {
+    it('requires the input package', () => {
+      expect(evaluateTransition(A.START, ctx({ inputPackageReady: false }), admin)).toMatchObject({
+        ok: false,
+        code: 'INPUT_PACKAGE_NOT_READY',
+      });
+    });
+
+    it('requires an assigned partner', () => {
+      expect(evaluateTransition(A.START, ctx({ partnerId: null }), admin)).toMatchObject({
+        ok: false,
+        code: 'PARTNER_NOT_ASSIGNED',
+      });
+    });
+
+    it('the assigned partner may start; another partner may not', () => {
+      expect(evaluateTransition(A.START, ctx(), partner)).toMatchObject({
+        ok: true,
+        to: S.IN_PROGRESS,
+      });
+      expect(evaluateTransition(A.START, ctx(), otherPartner)).toMatchObject({
+        ok: false,
+        code: 'TRANSITION_FORBIDDEN',
+      });
+    });
+  });
+
+  describe('deliver', () => {
+    it('requires a submission for the current revision', () => {
+      expect(evaluateTransition(A.DELIVER, ctx({ state: S.IN_PROGRESS }), partner)).toMatchObject({
+        ok: false,
+        code: 'SUBMISSION_REQUIRED',
+      });
+      expect(
+        evaluateTransition(
+          A.DELIVER,
+          ctx({ state: S.IN_PROGRESS, hasSubmissionForRevision: true }),
+          partner,
+        ),
+      ).toMatchObject({ ok: true, to: S.DELIVERED, reworkSource: null });
+    });
+  });
+
+  describe('review', () => {
+    it('partners can never approve or reject', () => {
+      for (const action of [A.APPROVE, A.REJECT, A.START_REVIEW]) {
+        expect(evaluateTransition(action, ctx({ state: S.DELIVERED }), partner)).toMatchObject({
+          ok: false,
+          code: 'TRANSITION_FORBIDDEN',
+        });
+      }
+    });
+
+    it('a future internal reviewer can approve, but not send to the client', () => {
+      expect(evaluateTransition(A.APPROVE, ctx({ state: S.IN_REVIEW }), reviewer)).toMatchObject({
+        ok: true,
+      });
+      expect(
+        evaluateTransition(A.SEND_TO_CLIENT, ctx({ state: S.APPROVED }), reviewer),
+      ).toMatchObject({
+        ok: false,
+        code: 'TRANSITION_FORBIDDEN',
+      });
+    });
+
+    it('every rejection needs category and reason, and returns to Em execução with revision +1', () => {
+      expect(
+        evaluateTransition(A.REJECT, ctx({ state: S.IN_REVIEW }), admin, { reason: 'x' }),
+      ).toMatchObject({
+        ok: false,
+        code: 'REJECTION_REASON_REQUIRED',
+      });
+      expect(
+        evaluateTransition(A.REJECT, ctx({ state: S.IN_REVIEW }), admin, {
+          rejectionCategoryId: 'c',
+          reason: '  ',
+        }),
+      ).toMatchObject({ ok: false, code: 'REJECTION_REASON_REQUIRED' });
+      expect(
+        evaluateTransition(A.REJECT, ctx({ state: S.IN_REVIEW }), admin, {
+          rejectionCategoryId: 'c',
+          reason: 'Falta aterramento',
+        }),
+      ).toEqual({
+        ok: true,
+        to: S.IN_PROGRESS,
+        revisionIncrement: true,
+        reworkSource: ReworkSource.INTERNAL,
+      });
+    });
+  });
+
+  describe('client', () => {
+    it('only the admin registers sending and the client answer', () => {
+      expect(
+        evaluateTransition(A.SEND_TO_CLIENT, ctx({ state: S.APPROVED }), partner),
+      ).toMatchObject({ ok: false });
+      expect(evaluateTransition(A.SEND_TO_CLIENT, ctx({ state: S.APPROVED }), admin)).toMatchObject(
+        {
+          ok: true,
+          to: S.SENT_TO_CLIENT,
+        },
+      );
+      expect(
+        evaluateTransition(A.CLIENT_APPROVE, ctx({ state: S.SENT_TO_CLIENT }), admin),
+      ).toMatchObject({
+        ok: true,
+        to: S.CLIENT_APPROVED,
+      });
+    });
+
+    it('client return goes back to Em execução with revision +1', () => {
+      expect(
+        evaluateTransition(A.CLIENT_RETURN, ctx({ state: S.SENT_TO_CLIENT }), admin, {
+          rejectionCategoryId: 'c',
+          reason: 'Ponderação do cliente',
+        }),
+      ).toEqual({
+        ok: true,
+        to: S.IN_PROGRESS,
+        revisionIncrement: true,
+        reworkSource: ReworkSource.CLIENT,
+      });
+    });
+  });
+
+  describe('invalid moves', () => {
+    it('refuses skipping steps', () => {
+      expect(
+        evaluateTransition(A.SEND_TO_CLIENT, ctx({ state: S.IN_PROGRESS }), admin),
+      ).toMatchObject({
+        ok: false,
+        code: 'TRANSITION_NOT_ALLOWED',
+      });
+      expect(evaluateTransition(A.APPROVE, ctx({ state: S.TODO }), admin)).toMatchObject({
+        ok: false,
+        code: 'TRANSITION_NOT_ALLOWED',
+      });
+    });
+
+    it('maps kanban drags to actions', () => {
+      expect(actionForMove(S.TODO, S.IN_PROGRESS)).toBe(A.START);
+      expect(actionForMove(S.IN_REVIEW, S.IN_PROGRESS)).toBe(A.REJECT);
+      expect(actionForMove(S.SENT_TO_CLIENT, S.IN_PROGRESS)).toBe(A.CLIENT_RETURN);
+      expect(actionForMove(S.TODO, S.APPROVED)).toBeNull();
+      expect(actionForMove(S.BLOCKED, S.IN_PROGRESS)).toBeNull();
+    });
+
+    it('partners only get start / deliver', () => {
+      expect(availableActions(ctx(), partner)).toEqual([A.START]);
+      expect(availableActions(ctx({ state: S.IN_PROGRESS }), partner)).toEqual([A.DELIVER]);
+      expect(availableActions(ctx({ state: S.DELIVERED }), partner)).toEqual([]);
+      expect(availableActions(ctx({ state: S.DELIVERED }), admin)).toEqual([
+        A.START_REVIEW,
+        A.APPROVE,
+        A.REJECT,
+      ]);
+    });
+  });
+
+  it('names files with the standard pattern', () => {
+    expect(revisionLabel(0)).toBe('REV00');
+    expect(revisionLabel(12)).toBe('REV12');
+    expect(standardFileName('SPO-Água Branca', 'PRE-SOLUCAO', 1, '.XLSX')).toBe(
+      'SPO-AGUA-BRANCA_PRE-SOLUCAO_REV01.xlsx',
+    );
+  });
+});

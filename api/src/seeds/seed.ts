@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 
+import { INestApplicationContext } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import * as bcrypt from 'bcryptjs';
 import * as dotenv from 'dotenv';
@@ -7,8 +8,13 @@ import { DataSource } from 'typeorm';
 
 import { AppModule } from '../app.module';
 import { UserRole } from '../common/types/cls-user';
+import { DeliverableType } from '../modules/catalog/entities/catalog.entities';
 import { Partner, PartnerKind } from '../modules/partners/entities/partner.entity';
 import { PartnersService } from '../modules/partners/partners.service';
+import { DependencyTrigger, Project } from '../modules/projects/entities/project.entities';
+import { ProjectsService } from '../modules/projects/projects.service';
+import { SiteImportService } from '../modules/sites/site-import.service';
+import { SitesService } from '../modules/sites/sites.service';
 import { User } from '../modules/users/entities/user.entity';
 import { BCRYPT_ROUNDS, UsersService } from '../modules/users/users.service';
 
@@ -99,6 +105,161 @@ function assertLocalDatabase() {
   }
 }
 
+const CITIES: [string, string, string][] = [
+  ['SP', 'Campinas', 'Interior SP'],
+  ['SP', 'Santos', 'Litoral SP'],
+  ['SP', 'São Paulo', 'Capital SP'],
+  ['RJ', 'Niterói', 'Grande Rio'],
+  ['RJ', 'Petrópolis', 'Serra RJ'],
+  ['MG', 'Uberlândia', 'Triângulo MG'],
+  ['MG', 'Belo Horizonte', 'Capital MG'],
+  ['PR', 'Londrina', 'Norte PR'],
+  ['BA', 'Salvador', 'Capital BA'],
+  ['PE', 'Recife', 'Capital PE'],
+];
+
+/** Deterministic pseudo-random sequence, so the demo is the same on every machine. */
+function rng(seed: number) {
+  let x = seed;
+  return () => {
+    x = (x * 1103515245 + 12345) % 2147483648;
+    return x / 2147483648;
+  };
+}
+
+interface DemoProject {
+  name: string;
+  nickname: string;
+  clientName: string;
+  vendorName: string | null;
+  confidential: boolean;
+  dependencyTrigger: DependencyTrigger;
+  pipeline: { code: string; sla: number }[];
+  prefix: string;
+  sites: number;
+  months: string[];
+}
+
+const DEMO_PROJECTS: DemoProject[] = [
+  {
+    name: 'Rollout Norte 2026',
+    nickname: 'Projeto Aurora',
+    clientName: 'Operadora Fictícia A',
+    vendorName: 'Fornecedor Exemplo',
+    confidential: true,
+    dependencyTrigger: DependencyTrigger.INTERNAL_APPROVAL,
+    pipeline: [
+      { code: 'PRE-SOLUCAO', sla: 5 },
+      { code: 'PPI', sla: 10 },
+    ],
+    prefix: 'AUR',
+    sites: 120,
+    months: ['11/2026', '12/2026', '01/2027', '02/2027'],
+  },
+  {
+    name: 'Expansão Litoral',
+    nickname: 'Projeto Maré',
+    clientName: 'Operadora Fictícia B',
+    vendorName: null,
+    confidential: false,
+    dependencyTrigger: DependencyTrigger.CLIENT_APPROVAL,
+    pipeline: [
+      { code: 'TSSR', sla: 3 },
+      { code: 'PRE-SOLUCAO', sla: 5 },
+      { code: 'PPI', sla: 10 },
+    ],
+    prefix: 'MAR',
+    sites: 60,
+    months: ['12/2026', '01/2027'],
+  },
+];
+
+async function seedProjects(
+  app: INestApplicationContext,
+  ds: DataSource,
+  partnerIds: Map<string, string>,
+  log: (msg: string) => void,
+) {
+  const projects = app.get(ProjectsService);
+  const importer = app.get(SiteImportService);
+  const sites = app.get(SitesService);
+  const types = await ds.getRepository(DeliverableType).find();
+  const typeId = new Map(types.map((t) => [t.code, t.id]));
+  const scopes = ['Site novo', 'Expansão', 'Capacidade', 'Swap', 'Modernização'];
+  const partners = [...partnerIds.values()];
+
+  for (const [index, demo] of DEMO_PROJECTS.entries()) {
+    if (await ds.getRepository(Project).existsBy({ name: demo.name })) continue;
+    const project = await projects.create({
+      name: demo.name,
+      nickname: demo.nickname,
+      clientName: demo.clientName,
+      vendorName: demo.vendorName,
+      confidential: demo.confidential,
+      dependencyTrigger: demo.dependencyTrigger,
+      startDate: '2026-09-01',
+      endDate: '2027-03-31',
+      pipeline: demo.pipeline.map((p) => ({
+        deliverableTypeId: typeId.get(p.code)!,
+        slaBusinessDays: p.sla,
+      })),
+    });
+    const rand = rng(42 + index);
+    const rows = Array.from({ length: demo.sites }, (_, i) => {
+      const [uf, city, region] = CITIES[Math.floor(rand() * CITIES.length)];
+      const n = String(i + 1).padStart(4, '0');
+      return {
+        line: i + 2,
+        clientCode: `${demo.prefix}-${n}`,
+        siteCode: `${uf}${demo.prefix.slice(0, 2)}${n}`,
+        name: `${city} ${['Centro', 'Norte', 'Sul', 'Leste', 'Oeste'][i % 5]} ${i + 1}`,
+        uf,
+        city,
+        region,
+        structureType: rand() > 0.6 ? 'Rooftop' : 'Greenfield',
+        towerOwner: ['Torres Exemplo', 'Infra Demo', null][i % 3],
+        latitude: (-10 - rand() * 15).toFixed(6),
+        longitude: (-38 - rand() * 12).toFixed(6),
+        scope: scopes[Math.floor(rand() * scopes.length)],
+        target: demo.months[Math.floor((i / demo.sites) * demo.months.length)],
+        demandReceivedAt: `2026-${String(9 + Math.floor(rand() * 3)).padStart(2, '0')}-${String(1 + Math.floor(rand() * 27)).padStart(2, '0')}`,
+      };
+    });
+    await importer.commit({ projectId: project.id, rows }, null);
+    const ids: { id: string }[] = await ds.query(
+      `SELECT id FROM sites WHERE project_id = $1 ORDER BY client_code`,
+      [project.id],
+    );
+    const siteIds = ids.map((r) => r.id);
+    // Most sites have the input package ready and a company assigned; a few stay in demand.
+    const ready = siteIds.slice(0, Math.floor(siteIds.length * 0.85));
+    await sites.bulk({ projectId: project.id, siteIds: ready, action: 'PACKAGE_READY' });
+    const assigned = siteIds.slice(0, Math.floor(siteIds.length * 0.9));
+    const chunk = Math.ceil(assigned.length / partners.length);
+    for (const [i, partnerId] of partners.entries()) {
+      const part = assigned.slice(i * chunk, (i + 1) * chunk);
+      if (part.length)
+        await sites.bulk({
+          projectId: project.id,
+          siteIds: part,
+          action: 'ASSIGN_PARTNER',
+          partnerId,
+        });
+    }
+    for (const [i, deliverable] of project.pipeline.entries()) {
+      const plannedDate = `2026-${String(10 + i).padStart(2, '0')}-${15 + i}`;
+      await sites.bulk({
+        projectId: project.id,
+        siteIds,
+        action: 'SET_DATES',
+        projectDeliverableId: deliverable.id,
+        plannedDate,
+      });
+    }
+    log(`project ${demo.name} created with ${siteIds.length} sites`);
+  }
+}
+
 async function run() {
   dotenv.config();
   assertLocalDatabase();
@@ -133,7 +294,7 @@ async function run() {
         .update(user.id, { passwordHash: await bcrypt.hash(demo.password, BCRYPT_ROUNDS) });
       log(`user ${demo.email} created`);
     }
-    // --- domain demo data goes here (through the services, idempotent) ---
+    await seedProjects(app, ds, partnerIds, log);
     log('done');
   } finally {
     await app.close();
