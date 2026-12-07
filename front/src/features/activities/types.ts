@@ -62,6 +62,9 @@ export interface FileItem {
   note: string | null;
   uploadedAt: string | null;
   uploadedBy: string | null;
+  /** Input package: named slot (null = "Outros") and the task it is restricted to (null = whole site). */
+  field?: { id: string; name: string } | null;
+  activity?: { id: string; deliverableName: string } | null;
 }
 
 export interface ActivityCard {
@@ -115,6 +118,8 @@ export interface ActivityDetail extends ActivityCard {
   inputPackage: FileItem[];
   rejectionCategories: { id: string; name: string }[];
   allowedExtensions: string[];
+  /** Admin only: the project's attachment fields. */
+  attachmentFields: { id: string; name: string }[];
   history: ActivityHistoryItem[];
 }
 

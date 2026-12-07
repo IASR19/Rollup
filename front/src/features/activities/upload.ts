@@ -8,7 +8,11 @@ import type { FileItem } from './types';
  * parts already stored (the upload id is remembered in localStorage).
  */
 
-export type UploadTarget = { purpose: 'SUBMISSION'; activityId: string } | { purpose: 'INPUT_PACKAGE'; siteId: string };
+export type UploadTarget =
+  | { purpose: 'SUBMISSION'; activityId: string }
+  | { purpose: 'REVIEW_ATTACHMENT'; activityId: string }
+  /** Input package: optional attachment field and restriction to one task of the site. */
+  | { purpose: 'INPUT_PACKAGE'; siteId: string; fieldId?: string | null; activityId?: string | null };
 
 export interface UploadProgress {
   loaded: number;
@@ -26,7 +30,8 @@ const URL_BATCH = 20;
 const RETRIES = 3;
 
 function targetKey(t: UploadTarget) {
-  return t.purpose === 'SUBMISSION' ? `a:${t.activityId}` : `s:${t.siteId}`;
+  if (t.purpose === 'INPUT_PACKAGE') return `s:${t.siteId}:${t.activityId ?? '-'}:${t.fieldId ?? '-'}`;
+  return `${t.purpose === 'SUBMISSION' ? 'a' : 'r'}:${t.activityId}`;
 }
 
 /** Key identifying "this file to this target" across page reloads. */

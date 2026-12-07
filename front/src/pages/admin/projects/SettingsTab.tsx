@@ -385,6 +385,16 @@ export default function SettingsTab() {
             qc.setQueryData(projectKeys.detail(project.id), data);
           }}
         />
+        <LabelListEditor
+          title="Campos de anexo"
+          subtitle="Nomes dos anexos do pacote de entrada (ex.: Projeto antigo, TSSR, Pasta de fotos). O executor vê os arquivos agrupados por eles."
+          initial={project.attachmentFields}
+          saveLabel="Salvar campos"
+          onSave={async (list) => {
+            const data = await api.put<ProjectDetail>(`/projects/${project.id}/attachment-fields`, { items: list });
+            qc.setQueryData(projectKeys.detail(project.id), data);
+          }}
+        />
         {project.pipeline.length > 0 ? <ChecklistPanel project={project} /> : <StatusChip label="Defina o pipeline para criar checklists" />}
       </Box>
     </TwoCol>

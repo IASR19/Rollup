@@ -6,6 +6,7 @@ import { Link as RouterLink, useParams } from 'react-router-dom';
 
 import { useAuth } from '@/context/AuthContext';
 import { FileList, UploadBox } from '@/features/activities/FileList';
+import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
 import { activityKeys, useActivity } from '@/features/activities/queries';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { ACTION_LABEL, type ActivityDetail, type ActivityHistoryItem, type FileItem, type TransitionAction } from '@/features/activities/types';
@@ -347,9 +348,16 @@ export default function ActivityPage() {
             </PanelBody>
           </Panel>
           <Panel>
-            <PanelHead title="Pacote de entrada" subtitle="Material de referência do site enviado pela equipe Rollup." />
-            <PanelBody sx={{ display: 'flex', flexDirection: 'column' }}>
-              <FileList files={a.inputPackage} zipName={`${a.site.siteCode}_pacote-de-entrada.zip`} empty="Nenhum arquivo no pacote de entrada." />
+            <PanelHead title="Anexos da tarefa" subtitle="Material de referência enviado pela equipe Rollup, por campo." />
+            <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+              {isAdmin && <PackageUploader siteId={a.site.id} fixedActivityId={a.id} fields={a.attachmentFields} allowed={a.allowedExtensions} onUploaded={() => void refresh()} />}
+              <PackageView
+                files={a.inputPackage}
+                fields={a.attachmentFields}
+                zipName={`${a.site.siteCode}_${a.deliverable.code}_anexos.zip`}
+                onDelete={isAdmin ? removeFile : undefined}
+                empty="Nenhum anexo para esta tarefa ainda."
+              />
             </PanelBody>
           </Panel>
           <Panel>

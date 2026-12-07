@@ -4,7 +4,8 @@ import { ArrowLeft, PackageCheck, PackageX, Pencil, Trash2, Unlock } from 'lucid
 import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 
-import { FileList, UploadBox } from '@/features/activities/FileList';
+import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
+import { useLookups } from '@/features/projects/queries';
 import {
   type ActivityState,
   FLOW_LABEL,
@@ -57,11 +58,25 @@ function describeEvent(e: SiteHistoryItem, deliverable: string | undefined): str
   }
 }
 
-/** Admin controls of one step: situation in the site's flow and early delivery release. */
-function StepFlow({ siteId, a }: { siteId: string; a: SiteActivity }) {
+/** The executor changes only until the delivery (same rule as the API). */
+const REASSIGNABLE: string[] = ['BLOCKED', 'TODO', 'IN_PROGRESS'];
+
+/** Admin controls of one step: executor, situation in the site's flow and early delivery release. */
+function StepFlow({ siteId, a, partners }: { siteId: string; a: SiteActivity; partners: { id: string; name: string; active: boolean }[] }) {
   const qc = useQueryClient();
   const toast = useToast();
   const refresh = () => qc.invalidateQueries({ queryKey: ['site', siteId] });
+  const canReassign = REASSIGNABLE.includes(a.state);
+  const assign = useMutation({
+    mutationFn: (partnerId: string) => api.patch(`/activities/${a.id}`, { partnerId: partnerId || null }),
+    onSuccess: async (_res, partnerId) => {
+      await refresh();
+      void qc.invalidateQueries({ queryKey: ['sites'] });
+      toast(partnerId ? `${a.deliverableName} atribuído a ${partners.find((p) => p.id === partnerId)?.name ?? 'executor'}.` : `${a.deliverableName} ficou sem executor.`);
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const options = partners.filter((p) => p.active || p.id === a.partner?.id);
   const flow = useMutation({
     mutationFn: (status: FlowStatus) => api.put(`/activities/${a.id}/flow`, { status }),
     onSuccess: refresh,
@@ -77,7 +92,17 @@ function StepFlow({ siteId, a }: { siteId: string; a: SiteActivity }) {
   });
   return (
     <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-end', flexWrap: 'wrap', gridColumn: { sm: '2 / -1' } }}>
-      <Box sx={{ minWidth: 220, flex: '0 1 260px' }}>
+      <Box sx={{ minWidth: 200, flex: '0 1 240px' }}>
+        <SelectInput
+          label="Executor"
+          value={a.partner?.id ?? ''}
+          disabled={!canReassign || assign.isPending}
+          help={canReassign ? undefined : 'Depois da entrega o executor não muda.'}
+          onValueChange={(v) => assign.mutate(v)}
+          options={[{ value: '', label: 'Sem executor' }, ...options.map((p) => ({ value: p.id, label: p.name }))]}
+        />
+      </Box>
+      <Box sx={{ minWidth: 200, flex: '0 1 240px' }}>
         <SelectInput
           label="Situação no fluxo"
           value={flowStatusOf(a.state)}
@@ -150,6 +175,7 @@ export default function SitePage() {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState<'DELETE' | 'PACKAGE_READY' | 'PACKAGE_NOT_READY' | null>(null);
+  const lookups = useLookups();
   const site = useQuery({
     queryKey: ['site', siteId],
     queryFn: () => api.get<SiteDetail>(`/sites/${siteId}`),
@@ -304,7 +330,7 @@ export default function SitePage() {
                       {a.forecastDate && <div>Previsão do executor: {formatDay(a.forecastDate)}</div>}
                       {a.actualDate && <div>Concluído: {formatDay(a.actualDate)}</div>}
                     </Box>
-                    <StepFlow siteId={s.id} a={a} />
+                    <StepFlow siteId={s.id} a={a} partners={lookups.data?.partners ?? []} />
                   </Box>
                 );
               })}
@@ -326,15 +352,18 @@ export default function SitePage() {
           }}
         >
           <Panel>
-            <PanelHead title="Pacote de entrada" subtitle="Referências e fotos do levantamento que o executor baixa para produzir." />
+            <PanelHead title="Pacote de entrada" subtitle="Anexos que o executor baixa para produzir, por campo. Podem valer para o site inteiro ou só para uma tarefa." />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-              <UploadBox
-                target={{ purpose: 'INPUT_PACKAGE', siteId: s.id }}
+              <PackageUploader
+                siteId={s.id}
+                fields={s.attachmentFields}
+                tasks={s.activities.filter((a) => a.state !== 'NOT_APPLICABLE').map((a) => ({ id: a.id, name: a.deliverableName }))}
                 allowed={settings.data?.allowedExtensions}
                 onUploaded={() => void qc.invalidateQueries({ queryKey: ['site', s.id] })}
-                label="Adicionar arquivos ao pacote"
               />
-              <FileList
+              <PackageView
+                showTask
+                fields={s.attachmentFields}
                 files={s.inputPackage}
                 zipName={`${s.siteCode}_pacote-de-entrada.zip`}
                 empty="Nenhum arquivo no pacote ainda."

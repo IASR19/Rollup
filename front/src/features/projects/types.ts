@@ -88,6 +88,7 @@ export interface ProjectDetail extends ProjectSummary {
   pipeline: PipelineItem[];
   targets: { id: string; month: string; siteCount: number }[];
   rejectionCategories: { id: string; label: string; active: boolean }[];
+  attachmentFields: { id: string; label: string; active: boolean }[];
   checklist: {
     id: string;
     deliverableTypeId: string;
@@ -171,6 +172,7 @@ export interface SiteDetail extends Omit<SiteRow, 'activities'> {
   pipeline: PipelineItem[];
   activities: SiteActivity[];
   inputPackage: FileItem[];
+  attachmentFields: { id: string; name: string }[];
   history: SiteHistoryItem[];
 }
 
