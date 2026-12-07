@@ -118,6 +118,30 @@ export class RejectionCategory extends BaseEntity {
   active: boolean;
 }
 
+/**
+ * Named slot of the input package of a project ("Projeto antigo", "TSSR", "Pasta de fotos"…):
+ * the admin files each attachment under one so the executor finds it by name.
+ */
+@Entity('attachment_fields')
+@Index('UQ_attachment_fields_name', ['projectId', 'name'], { unique: true })
+export class AttachmentField extends BaseEntity {
+  @Column({ name: 'project_id', type: 'uuid' })
+  projectId: string;
+
+  @ManyToOne(() => Project, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'project_id' })
+  project?: Project;
+
+  @Column({ type: 'varchar', length: 80 })
+  name: string;
+
+  @Column({ type: 'int', default: 0 })
+  position: number;
+
+  @Column({ type: 'boolean', default: true })
+  active: boolean;
+}
+
 /** Review checklist item for one deliverable type of a project. */
 @Entity('checklist_items')
 @Index('IDX_checklist_items_project_type', ['projectId', 'deliverableTypeId'])

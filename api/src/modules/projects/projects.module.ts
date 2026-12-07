@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import {
+  AttachmentField,
   ChecklistItem,
   Project,
   ProjectDeliverable,
@@ -22,6 +23,7 @@ import { ProjectsService } from './projects.service';
       Target,
       RejectionCategory,
       ChecklistItem,
+      AttachmentField,
     ]),
   ],
   controllers: [ProjectsController, LookupsController],

@@ -307,7 +307,10 @@ export class ActivitiesService {
     const partnerView = user.role === UserRole.PARTNER;
     const [submissions, inputPackage, events, categories, pipeline] = await Promise.all([
       this.files.list({ activityId: id, kind: FileKind.SUBMISSION }, partnerView),
-      this.files.list({ siteId: row.site_id, kind: FileKind.INPUT_PACKAGE }, partnerView),
+      this.files.list(
+        { siteId: row.site_id, kind: FileKind.INPUT_PACKAGE, packageFor: id },
+        partnerView,
+      ),
       this.ds.query<EventRow[]>(
         `SELECT e.id, e.kind, e.from_state, e.to_state, e.revision, e.action, e.reason, e.data, e.created_at,
                 u.name AS user_name, u.role AS user_role, rc.name AS category
@@ -352,6 +355,14 @@ export class ActivitiesService {
       checklist:
         user.role === UserRole.ADMIN
           ? await this.reviews.checklistFor(row.project_id, row.deliverable_type_id)
+          : [],
+      // Admin: named slots to file task attachments under.
+      attachmentFields:
+        user.role === UserRole.ADMIN
+          ? await this.ds.query<{ id: string; name: string }[]>(
+              `SELECT id, name FROM attachment_fields WHERE project_id = $1 AND active = true AND deleted_at IS NULL ORDER BY position, name`,
+              [row.project_id],
+            )
           : [],
       pendingAttachments:
         user.role === UserRole.ADMIN

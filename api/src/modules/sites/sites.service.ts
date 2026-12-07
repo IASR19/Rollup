@@ -274,6 +274,10 @@ export class SitesService {
       pipeline,
       activities,
       inputPackage: await this.files.list({ siteId: id, kind: FileKind.INPUT_PACKAGE }),
+      attachmentFields: await this.ds.query<{ id: string; name: string }[]>(
+        `SELECT id, name FROM attachment_fields WHERE project_id = $1 AND active = true AND deleted_at IS NULL ORDER BY position, name`,
+        [project.id],
+      ),
       history: events.map((e) => ({
         id: e.id,
         activityId: e.activity_id,

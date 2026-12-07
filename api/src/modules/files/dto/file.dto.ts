@@ -28,9 +28,19 @@ export class StartUploadDto {
   @IsUUID()
   siteId?: string;
 
-  @ValidateIf((o: StartUploadDto) => o.purpose !== 'INPUT_PACKAGE')
+  /** Required except for the input package, where it narrows the file to one task of the site. */
+  @ValidateIf(
+    (o: StartUploadDto) =>
+      o.purpose !== 'INPUT_PACKAGE' || (o.activityId !== undefined && o.activityId !== null),
+  )
   @IsUUID()
-  activityId?: string;
+  activityId?: string | null;
+
+  /** Input package: attachment field of the project ("Projeto antigo", "TSSR"…); empty = "Outros". */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID()
+  fieldId?: string | null;
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()

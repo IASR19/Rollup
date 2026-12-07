@@ -19,6 +19,7 @@ import {
   UpdateProjectDto,
 } from './dto/project.dto';
 import {
+  AttachmentField,
   ChecklistItem,
   DEFAULT_REJECTION_CATEGORIES,
   Project,
@@ -84,7 +85,7 @@ export class ProjectsService {
 
   async get(id: string) {
     const project = await this.ensureExists(id);
-    const [pipeline, targets, categories, checklist, siteCount] = await Promise.all([
+    const [pipeline, targets, categories, checklist, siteCount, fields] = await Promise.all([
       this.pipeline(id),
       this.ds.getRepository(Target).find({ where: { projectId: id }, order: { month: 'ASC' } }),
       this.ds
@@ -97,6 +98,7 @@ export class ProjectsService {
         `SELECT COUNT(*)::int AS n FROM sites WHERE project_id = $1 AND deleted_at IS NULL`,
         [id],
       ),
+      this.attachmentFields(id),
     ]);
     const targetCounts: { target_id: string; n: number }[] = await this.ds.query(
       `SELECT target_id, COUNT(*)::int AS n FROM sites WHERE project_id = $1 AND deleted_at IS NULL AND target_id IS NOT NULL GROUP BY target_id`,
@@ -113,6 +115,7 @@ export class ProjectsService {
         siteCount: perTarget.get(t.id) ?? 0,
       })),
       rejectionCategories: categories.map((c) => ({ id: c.id, label: c.name, active: c.active })),
+      attachmentFields: fields,
       checklist: checklist.map((c) => ({
         id: c.id,
         deliverableTypeId: c.deliverableTypeId,
@@ -333,6 +336,47 @@ export class ProjectsService {
     const res = await this.ds.getRepository(Target).delete({ id: targetId, projectId });
     if (!res.affected) throw new ResourceNotFoundException('Meta');
     await this.audit.record('target.delete', 'target', targetId, { projectId });
+  }
+
+  attachmentFields(projectId: string) {
+    return this.ds
+      .getRepository(AttachmentField)
+      .find({ where: { projectId }, order: { position: 'ASC', name: 'ASC' } })
+      .then((rows) => rows.map((f) => ({ id: f.id, label: f.name, active: f.active })));
+  }
+
+  /** Named slots of the input package. Fields in use are deactivated, never deleted. */
+  async setAttachmentFields(projectId: string, dto: NamedListDto) {
+    await withTransaction(this.ds, async (manager) => {
+      await this.ensureExists(projectId, manager);
+      const repo = manager.getRepository(AttachmentField);
+      const current = await repo.findBy({ projectId });
+      for (const [position, item] of dto.items.entries()) {
+        const existing = item.id ? current.find((c) => c.id === item.id) : undefined;
+        if (existing)
+          await repo.update(existing.id, {
+            name: item.label,
+            position,
+            active: item.active ?? true,
+          });
+        else
+          await repo.insert({ projectId, name: item.label, position, active: item.active ?? true });
+      }
+      const kept = new Set(dto.items.map((i) => i.id).filter(Boolean));
+      for (const c of current) if (!kept.has(c.id)) await repo.update(c.id, { active: false });
+      await this.audit.record(
+        'project.attachment_fields',
+        'project',
+        projectId,
+        undefined,
+        manager,
+      );
+    }).catch((e) => {
+      throw isUniqueViolation(e)
+        ? new ConflictException(CommonErrorCodes.CONFLICT, 'Há campos de anexo com o mesmo nome.')
+        : e;
+    });
+    return this.get(projectId);
   }
 
   // --- rejection categories / checklists ---

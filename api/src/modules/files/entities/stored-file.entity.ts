@@ -2,6 +2,7 @@ import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { Activity } from '../../activities/entities/activity.entities';
+import { AttachmentField } from '../../projects/entities/project.entities';
 import { Site } from '../../sites/entities/site.entity';
 
 export enum FileKind {
@@ -62,6 +63,14 @@ export class StoredFile extends BaseEntity {
   revision: number | null;
 
   /** Review the attachment belongs to (phase 4). */
+  /** Input package: named slot of the project (attachment field), null = "Outros". */
+  @Column({ name: 'field_id', type: 'uuid', nullable: true })
+  fieldId: string | null;
+
+  @ManyToOne(() => AttachmentField, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'field_id' })
+  field?: AttachmentField | null;
+
   @Column({ name: 'review_id', type: 'uuid', nullable: true })
   reviewId: string | null;
 

@@ -75,6 +75,11 @@ export class ProjectsController {
     return this.projects.removeTarget(id, targetId);
   }
 
+  @Put(':id/attachment-fields')
+  setAttachmentFields(@Param('id', ParseUUIDPipe) id: string, @Body() dto: NamedListDto) {
+    return this.projects.setAttachmentFields(id, dto);
+  }
+
   @Put(':id/rejection-categories')
   setRejectionCategories(@Param('id', ParseUUIDPipe) id: string, @Body() dto: NamedListDto) {
     return this.projects.setRejectionCategories(id, dto);

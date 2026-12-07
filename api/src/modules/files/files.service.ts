@@ -53,6 +53,9 @@ export interface FileView {
   note: string | null;
   uploadedAt: Date | null;
   uploadedBy: string | null;
+  /** Input package: named slot (null = "Outros") and the task it is restricted to (null = whole site). */
+  field?: { id: string; name: string } | null;
+  activity?: { id: string; deliverableName: string } | null;
 }
 
 @Injectable()
@@ -113,16 +116,38 @@ export class FilesService {
     let activityId: string | null = null;
     let revision: number | null = null;
     let kind: FileKind;
+    let fieldId: string | null = null;
     if (dto.purpose === 'INPUT_PACKAGE') {
       if (user.role !== UserRole.ADMIN)
         throw new UnauthorizedOperationException('Só o administrador monta o pacote de entrada.');
-      const site: unknown[] = await this.ds.query(
-        `SELECT 1 FROM sites WHERE id = $1 AND deleted_at IS NULL`,
+      const site: { project_id: string }[] = await this.ds.query(
+        `SELECT project_id FROM sites WHERE id = $1 AND deleted_at IS NULL`,
         [dto.siteId],
       );
       if (!site.length) throw new ResourceNotFoundException('Site');
       siteId = dto.siteId!;
       kind = FileKind.INPUT_PACKAGE;
+      if (dto.activityId) {
+        // Attachment for one task only (e.g. the old project for the PPI).
+        const own: unknown[] = await this.ds.query(
+          `SELECT 1 FROM activities WHERE id = $1 AND site_id = $2 AND deleted_at IS NULL`,
+          [dto.activityId, siteId],
+        );
+        if (!own.length) throw new ResourceNotFoundException('Atividade');
+        activityId = dto.activityId;
+      }
+      if (dto.fieldId) {
+        const field: unknown[] = await this.ds.query(
+          `SELECT 1 FROM attachment_fields WHERE id = $1 AND project_id = $2 AND active = true AND deleted_at IS NULL`,
+          [dto.fieldId, site[0].project_id],
+        );
+        if (!field.length)
+          throw new BusinessException(
+            CommonErrorCodes.VALIDATION_FAILED,
+            'Campo de anexo inválido para este projeto.',
+          );
+        fieldId = dto.fieldId;
+      }
     } else if (dto.purpose === 'REVIEW_ATTACHMENT') {
       // Marked-up file of the reviewer; linked to the review when the decision is registered.
       if (user.role !== UserRole.ADMIN)
@@ -169,6 +194,7 @@ export class FilesService {
       siteId,
       activityId,
       revision,
+      fieldId,
       partnerId: user.role === UserRole.PARTNER ? user.partnerId : null,
       originalName: dto.fileName,
       displayName: dto.fileName,
@@ -318,7 +344,8 @@ export class FilesService {
   private async canSee(file: StoredFile, user: ClsUser) {
     if (user.role === UserRole.ADMIN) return true;
     if (user.role !== UserRole.PARTNER || !user.partnerId) return false;
-    if (file.kind === FileKind.INPUT_PACKAGE) {
+    if (file.kind === FileKind.INPUT_PACKAGE && !file.activityId) {
+      // Site-wide material: any executor with a task on the site.
       const rows: unknown[] = await this.ds.query(
         `SELECT 1 FROM activities WHERE site_id = $1 AND partner_id = $2 AND deleted_at IS NULL LIMIT 1`,
         [file.siteId, user.partnerId],
@@ -386,7 +413,14 @@ export class FilesService {
 
   /** Ready files of a site and/or activity, newest first, with the uploader name. */
   async list(
-    filter: { siteId?: string; activityId?: string; kind?: FileKind; unlinked?: boolean },
+    filter: {
+      siteId?: string;
+      activityId?: string;
+      kind?: FileKind;
+      unlinked?: boolean;
+      /** Input package seen from a task: site-wide files plus the ones of this task. */
+      packageFor?: string;
+    },
     partnerViewer = false,
   ): Promise<FileView[]> {
     const where = [`f.status = 'READY'`, 'f.deleted_at IS NULL'];
@@ -395,12 +429,18 @@ export class FilesService {
     if (filter.activityId) where.push(`f.activity_id = $${params.push(filter.activityId)}`);
     if (filter.kind) where.push(`f.kind = $${params.push(filter.kind)}`);
     if (filter.unlinked) where.push('f.review_id IS NULL');
+    if (filter.packageFor)
+      where.push(`(f.activity_id IS NULL OR f.activity_id = $${params.push(filter.packageFor)})`);
     const rows: (Record<string, unknown> & { id: string })[] = await this.ds.query(
       `SELECT f.id, f.kind, f.display_name, f.original_name, f.extension, f.size_bytes, f.revision, f.note, f.uploaded_at,
-              u.name AS user_name, u.role AS user_role
+              u.name AS user_name, u.role AS user_role, af.id AS field_id, af.name AS field_name,
+              f.activity_id, dt.name AS activity_deliverable
          FROM files f LEFT JOIN users u ON u.id = f.created_by
+         LEFT JOIN attachment_fields af ON af.id = f.field_id
+         LEFT JOIN activities fa ON fa.id = f.activity_id
+         LEFT JOIN deliverable_types dt ON dt.id = fa.deliverable_type_id
         WHERE ${where.join(' AND ')}
-        ORDER BY f.revision DESC NULLS LAST, f.uploaded_at DESC`,
+        ORDER BY f.revision DESC NULLS LAST, af.position NULLS LAST, f.uploaded_at DESC`,
       params,
     );
     return rows.map((r) => ({
@@ -417,6 +457,11 @@ export class FilesService {
         partnerViewer && r.user_role === 'ADMIN'
           ? 'Equipe Rollup'
           : ((r.user_name as string | null) ?? null),
+      field: r.field_id ? { id: r.field_id as string, name: r.field_name as string } : null,
+      activity:
+        r.kind === FileKind.INPUT_PACKAGE && r.activity_id
+          ? { id: r.activity_id as string, deliverableName: r.activity_deliverable as string }
+          : null,
     }));
   }
 

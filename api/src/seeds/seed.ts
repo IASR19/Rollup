@@ -53,6 +53,9 @@ const DEMO_EXECUTORS: { name: string; email: string; company: string | null }[] 
 ];
 const EXECUTOR_PASSWORD = 'Parceiro123';
 
+/** Named slots of the input package (per project). */
+const DEMO_ATTACHMENT_FIELDS = ['Projeto antigo', 'TSSR', 'Pasta de fotos', 'Planta do site'];
+
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 
 /**
@@ -156,7 +159,15 @@ async function seedProjects(
   const partners = [...partnerIds.values()];
 
   for (const [index, demo] of DEMO_PROJECTS.entries()) {
-    if (await ds.getRepository(Project).existsBy({ name: demo.name })) continue;
+    const existing = await ds.getRepository(Project).findOneBy({ name: demo.name });
+    if (existing) {
+      // Later seed additions for projects created by an older seed.
+      if (!(await projects.attachmentFields(existing.id)).length)
+        await projects.setAttachmentFields(existing.id, {
+          items: DEMO_ATTACHMENT_FIELDS.map((label) => ({ label })),
+        });
+      continue;
+    }
     const project = await projects.create({
       name: demo.name,
       nickname: demo.nickname,
@@ -170,6 +181,9 @@ async function seedProjects(
         deliverableTypeId: typeId.get(p.code)!,
         slaBusinessDays: p.sla,
       })),
+    });
+    await projects.setAttachmentFields(project.id, {
+      items: DEMO_ATTACHMENT_FIELDS.map((label) => ({ label })),
     });
     const rand = rng(42 + index);
     const rows = Array.from({ length: demo.sites }, (_, i) => {
