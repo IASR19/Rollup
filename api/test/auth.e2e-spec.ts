@@ -118,9 +118,10 @@ describe('Auth and permissions baseline', () => {
     expect(created.body.executor).toMatchObject({
       name: 'Pessoa PJ',
       company: { id: company.body.id, name: 'Empresa Ficticia' },
-      login: { email: 'pj@e2e.test', status: 'PENDING' },
+      login: { email: 'pj@e2e.test', status: 'TEMPORARY' },
     });
-    expect(created.body.accessLink.url).toContain('/acesso/');
+    // Temporary password, shown once to the admin.
+    expect(created.body.temporaryPassword).toMatch(/^(?=.*[A-Za-z])(?=.*\d).{12}$/);
     // Without a company (PJ contract with the person only).
     const solo = await http(ctx.app, ctx.admin)
       .post('/partners')

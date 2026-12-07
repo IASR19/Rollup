@@ -2,14 +2,19 @@ import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsEmail,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
 } from 'class-validator';
+
+import { PASSWORD_MESSAGE, PASSWORD_RULE } from '../../users/dto/user.dto';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const trimOrNull = ({ value }: { value: unknown }) => {
@@ -28,7 +33,10 @@ const email = ({ value }: { value: unknown }) =>
 const DOCUMENT_RULE = /^(\d{11}|\d{14})$/;
 const DOCUMENT_MESSAGE = 'Informe um CNPJ (14 dígitos) ou CPF (11 dígitos).';
 
-/** Executor + login in one step: the person receives an access link to set the password. */
+/**
+ * Executor + login in one step: the login gets a temporary password (shown once to the admin) that
+ * must be changed at the first sign-in.
+ */
 export class CreatePartnerDto {
   @Transform(trim)
   @IsString()
@@ -109,6 +117,73 @@ export class UpdatePartnerDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+}
+
+/** Shared sign-up link (admin). */
+export class CreateSignupLinkDto {
+  @IsOptional()
+  @Transform(trimOrNull)
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(120)
+  label?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID('4', { message: 'Empresa inválida.' })
+  companyId?: string | null;
+
+  /** Days the link stays valid. */
+  @IsOptional()
+  @IsInt()
+  @Min(1, { message: 'Validade mínima de 1 dia.' })
+  @Max(90, { message: 'Validade máxima de 90 dias.' })
+  days?: number;
+
+  /** Maximum sign-ups through the link; empty = no limit (until it expires). */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(1, { message: 'O limite deve ser de pelo menos 1 cadastro.' })
+  @Max(1000)
+  maxUses?: number | null;
+}
+
+/** Public sign-up through a shared link: the person creates their own executor and login. */
+export class SignupDto {
+  @IsString()
+  @MinLength(10)
+  @MaxLength(64)
+  token: string;
+
+  @Transform(trim)
+  @IsString()
+  @MinLength(2, { message: 'Informe o seu nome.' })
+  @MaxLength(120)
+  name: string;
+
+  @Transform(email)
+  @IsEmail({}, { message: 'Informe um e-mail válido.' })
+  @MaxLength(180)
+  email: string;
+
+  @IsString()
+  @MaxLength(200)
+  @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE })
+  password: string;
+
+  @IsOptional()
+  @Transform(digitsOrNull)
+  @ValidateIf((_, v) => v !== null)
+  @Matches(DOCUMENT_RULE, { message: DOCUMENT_MESSAGE })
+  document?: string | null;
+
+  @IsOptional()
+  @Transform(trimOrNull)
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(30)
+  contactPhone?: string | null;
 }
 
 export class CreateCompanyDto {

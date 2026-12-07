@@ -63,6 +63,27 @@ export class UpdateUserDto {
   active?: boolean;
 }
 
+/** Admin sets a new password for a user (sessions and pending links are revoked). */
+export class SetPasswordDto {
+  @IsString()
+  @MaxLength(200)
+  @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE })
+  password: string;
+}
+
+/** Signed-in user changes their own password. */
+export class ChangePasswordDto {
+  @IsString()
+  @MinLength(1, { message: 'Informe a senha atual.' })
+  @MaxLength(200)
+  currentPassword: string;
+
+  @IsString()
+  @MaxLength(200)
+  @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE })
+  newPassword: string;
+}
+
 export class AcceptAccessDto {
   @IsString()
   @MinLength(20)

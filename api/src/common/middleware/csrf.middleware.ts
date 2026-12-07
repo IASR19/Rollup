@@ -12,7 +12,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
  * Double-submit CSRF check for every state-changing request made by the internal app.
- * Public visitor routes (/public/*), login and the cron endpoint are exempt: they don't rely on
+ * Public visitor routes (/public/*), login, sign-up and the cron endpoint are exempt: they don't rely on
  * ambient cookies for authorization.
  */
 @Injectable()
@@ -21,6 +21,7 @@ export class CsrfMiddleware implements NestMiddleware {
     /\/public\//,
     /\/auth\/login$/,
     /\/auth\/access\/accept$/,
+    /\/auth\/signup$/,
     /\/cron\//,
     /\/health$/,
     // Dev-only local storage: authorized by a short-lived HMAC token in the URL, like an S3 presigned URL.

@@ -45,6 +45,13 @@ export class User extends BaseEntity {
   @Column({ name: 'locked_until', type: 'timestamptz', nullable: true })
   lockedUntil: Date | null;
 
+  /**
+   * Set when the password was chosen by the admin (temporary password on creation or a reset):
+   * the person must define their own password before using anything else (checked on the server).
+   */
+  @Column({ name: 'must_change_password', type: 'boolean', default: false })
+  mustChangePassword: boolean;
+
   @Column({ name: 'last_login_at', type: 'timestamptz', nullable: true })
   lastLoginAt: Date | null;
 }

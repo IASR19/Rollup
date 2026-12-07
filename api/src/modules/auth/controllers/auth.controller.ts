@@ -5,18 +5,23 @@ import type { Request, Response } from 'express';
 
 import { Permission } from '../../../common/auth/permissions';
 import { ClsUser } from '../../../common/types/cls-user';
-import { AcceptAccessDto } from '../../users/dto/user.dto';
+import { SignupDto } from '../../partners/dto/partner.dto';
+import { PartnersService } from '../../partners/partners.service';
+import { AcceptAccessDto, ChangePasswordDto } from '../../users/dto/user.dto';
 import { REFRESH_COOKIE } from '../auth.constants';
 import { clearSessionCookies, setSessionCookies } from '../auth.cookies';
 import { CurrentUser, RequirePermissions } from '../decorators/permissions.decorator';
-import { Public } from '../decorators/public.decorator';
+import { AllowPendingPassword, Public } from '../decorators/public.decorator';
 import { LoginDto, SessionResponseDto } from '../dto/auth.dto';
 import { AuthService } from '../services/auth.service';
 
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly partners: PartnersService,
+  ) {}
 
   @Public()
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
@@ -81,8 +86,55 @@ export class AuthController {
     return { accessToken: session.accessToken, user: session.user };
   }
 
+  /** Public: what a shared sign-up link offers (company name and deadline). */
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Get('signup/:token')
+  describeSignup(@Param('token') token: string) {
+    return this.partners.describeSignupLink(token);
+  }
+
+  /** Public: an executor signs up through a shared link and is signed in. */
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('signup')
+  @HttpCode(200)
+  async signup(
+    @Body() dto: SignupDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<SessionResponseDto> {
+    const userId = await this.partners.signup(dto);
+    const session = await this.auth.openSession(userId);
+    setSessionCookies(res, session.refreshToken, session.remember);
+    return { accessToken: session.accessToken, user: session.user };
+  }
+
+  /** Own password change (every role). Other sessions end; this one is renewed. */
   @ApiBearerAuth()
   @RequirePermissions(Permission.SESSION)
+  @AllowPendingPassword()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('password')
+  @HttpCode(200)
+  async changePassword(
+    @Body() dto: ChangePasswordDto,
+    @CurrentUser() user: ClsUser,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<SessionResponseDto> {
+    const session = await this.auth.changePassword(
+      user.id,
+      dto.currentPassword,
+      dto.newPassword,
+      req.cookies?.[REFRESH_COOKIE],
+    );
+    setSessionCookies(res, session.refreshToken, session.remember);
+    return { accessToken: session.accessToken, user: session.user };
+  }
+
+  @ApiBearerAuth()
+  @RequirePermissions(Permission.SESSION)
+  @AllowPendingPassword()
   @Get('me')
   me(@CurrentUser() user: ClsUser) {
     return this.auth.me(user.id);

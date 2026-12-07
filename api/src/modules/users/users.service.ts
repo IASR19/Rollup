@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import * as bcrypt from 'bcryptjs';
 import { DataSource, Repository } from 'typeorm';
 
 import { CommonErrorCodes } from '../../common/constants/error-codes';
@@ -19,7 +20,7 @@ import { UserTokenPurpose } from './entities/user-token.entity';
 
 export const BCRYPT_ROUNDS = 12;
 
-export type UserStatus = 'PENDING' | 'ACTIVE' | 'LOCKED' | 'INACTIVE';
+export type UserStatus = 'PENDING' | 'ACTIVE' | 'LOCKED' | 'INACTIVE' | 'TEMPORARY';
 
 interface UserRow {
   user: User;
@@ -34,7 +35,9 @@ function view({ user, hasPassword, locked }: UserRow) {
       ? 'PENDING'
       : locked
         ? 'LOCKED'
-        : 'ACTIVE';
+        : user.mustChangePassword
+          ? 'TEMPORARY'
+          : 'ACTIVE';
   return {
     id: user.id,
     name: user.name,
@@ -217,6 +220,37 @@ export class UsersService {
         { fields: Object.keys(patch), role: patch.role, active: patch.active },
         manager,
       );
+    });
+    return this.get(id);
+  }
+
+  /**
+   * Admin defines a new password for a user: every open session of that user ends, pending access
+   * links stop working and a temporary lockout is cleared. The password itself is never logged.
+   */
+  async setPassword(id: string, password: string, actor: ClsUser) {
+    if (id === actor.id)
+      throw new BusinessException(
+        CommonErrorCodes.VALIDATION_FAILED,
+        'Para trocar a sua própria senha, use "Minha senha" no menu.',
+      );
+    const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    await withTransaction(this.ds, async (manager) => {
+      const repo = manager.getRepository(User);
+      if (!(await repo.existsBy({ id }))) throw new ResourceNotFoundException('Usuário');
+      // The admin knows this password: the person defines their own at the next login.
+      await repo.update(id, {
+        passwordHash,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        mustChangePassword: true,
+      });
+      await repo.increment({ id }, 'tokenVersion', 1);
+      await manager.query(
+        `UPDATE user_tokens SET revoked_at = now() WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`,
+        [id],
+      );
+      await this.audit.record('user.password_set', 'user', id, undefined, manager);
     });
     return this.get(id);
   }
