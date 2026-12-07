@@ -28,14 +28,11 @@ export class PipelineSyncService {
   async syncSites(manager: EntityManager, siteIds: string[], actorId: string | null = null) {
     if (!siteIds.length) return;
 
-    // 1. Missing activities (new sites or a deliverable added to the pipeline). A new activity
-    //    inherits the partner already assigned to the site, if any.
+    // 1. Missing activities (new sites or a deliverable added to the pipeline). Tasks are created
+    //    without an executor and assigned later (each step may go to a different person).
     await manager.query(
-      `INSERT INTO activities (project_id, site_id, project_deliverable_id, deliverable_type_id, state, partner_id, created_by)
-       SELECT s.project_id, s.id, pd.id, pd.deliverable_type_id, 'BLOCKED', (
-                SELECT a2.partner_id FROM activities a2
-                 WHERE a2.site_id = s.id AND a2.deleted_at IS NULL AND a2.partner_id IS NOT NULL
-                 ORDER BY a2.created_at LIMIT 1), $2
+      `INSERT INTO activities (project_id, site_id, project_deliverable_id, deliverable_type_id, state, created_by)
+       SELECT s.project_id, s.id, pd.id, pd.deliverable_type_id, 'BLOCKED', $2
          FROM sites s
          JOIN project_deliverables pd ON pd.project_id = s.project_id
         WHERE s.id = ANY($1) AND s.deleted_at IS NULL

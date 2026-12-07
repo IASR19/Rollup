@@ -7,7 +7,7 @@ import { NotificationsService, Outbox } from '../notifications/notifications.ser
 import { FLOW_EDITABLE_STATES, FlowStatus } from '../pipeline/pipeline.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 
-/** States in which the company responsible for an activity may still be changed. */
+/** States in which the executor of a task may still be set or changed (nothing delivered yet). */
 const REASSIGNABLE = `('BLOCKED','TODO','IN_PROGRESS')`;
 
 export interface PlanningScope {
@@ -123,9 +123,14 @@ export class ActivityPlanningService {
     return { updated: rows.length, skipped: activityIds.length - rows.length };
   }
 
+  /**
+   * Sets (or clears) the executor of tasks. Tasks are created without one and assigned later;
+   * only steps not delivered yet can change hands. The executor is told in-app.
+   * Scope: sites (optionally one step) or explicit task ids (selection on the board).
+   */
   async assignPartner(
     manager: EntityManager,
-    scope: PlanningScope,
+    scope: PlanningScope | { activityIds: string[] },
     partnerId: string | null,
     actorId: string | null,
     outbox?: Outbox,
@@ -140,38 +145,33 @@ export class ActivityPlanningService {
       if (!rows[0].active)
         throw new BusinessException(
           CommonErrorCodes.PARTNER_INACTIVE,
-          'Este parceiro está inativo.',
+          'Este executor está inativo.',
         );
     }
-    const [updated, total] = await Promise.all([
-      manager.query(
-        `WITH before AS (
-           SELECT id, partner_id FROM activities
-            WHERE site_id = ANY($1) AND deleted_at IS NULL
-              AND ($2::uuid IS NULL OR project_deliverable_id = $2)
-              AND state IN ${REASSIGNABLE}
-              AND partner_id IS DISTINCT FROM $3::uuid
-            FOR UPDATE
-         ), changed AS (
-           UPDATE activities a SET partner_id = $3, updated_at = now(), updated_by = $4
-             FROM before b
-            WHERE a.id = b.id
-           RETURNING a.id, a.project_id, a.site_id, a.revision, b.partner_id AS previous
-         )
-         INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, revision, action, data, created_by)
-         SELECT id, project_id, site_id, $3, 'ASSIGN', revision, 'ASSIGN',
-                jsonb_build_object('from', previous, 'to', $3::uuid), $4
-           FROM changed
-         RETURNING activity_id`,
-        [scope.siteIds, scope.projectDeliverableId ?? null, partnerId, actorId],
-      ),
-      manager.query(
-        `SELECT COUNT(*)::int AS n FROM activities
-          WHERE site_id = ANY($1) AND deleted_at IS NULL AND ($2::uuid IS NULL OR project_deliverable_id = $2)`,
-        [scope.siteIds, scope.projectDeliverableId ?? null],
-      ),
-    ]);
-    const changed = (updated as unknown[]).length;
+    const ids = 'activityIds' in scope ? scope.activityIds : await this.activityIds(manager, scope);
+    if (!ids.length) return { updated: 0, skipped: 0, total: 0 };
+    const updated: unknown[] = await manager.query(
+      `WITH before AS (
+         SELECT id, partner_id FROM activities
+          WHERE id = ANY($1) AND deleted_at IS NULL
+            AND state IN ${REASSIGNABLE}
+            AND partner_id IS DISTINCT FROM $2::uuid
+          ORDER BY id
+          FOR UPDATE
+       ), changed AS (
+         UPDATE activities a SET partner_id = $2, updated_at = now(), updated_by = $3
+           FROM before b
+          WHERE a.id = b.id
+         RETURNING a.id, a.project_id, a.site_id, a.revision, b.partner_id AS previous
+       )
+       INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, revision, action, data, created_by)
+       SELECT id, project_id, site_id, $2, 'ASSIGN', revision, 'ASSIGN',
+              jsonb_build_object('from', previous, 'to', $2::uuid), $3
+         FROM changed
+       RETURNING activity_id`,
+      [ids, partnerId, actorId],
+    );
+    const changed = updated.length;
     if (partnerId && changed)
       await this.notifications.notifyPartner(
         manager,
@@ -180,18 +180,17 @@ export class ActivityPlanningService {
           kind: 'ASSIGNED',
           title:
             changed === 1 ? 'Nova atividade para você' : `${changed} novas atividades para você`,
-          body: 'Confira os prazos e o pacote de entrada em Minhas atividades.',
+          body: 'Confira os prazos e os anexos em Minhas atividades.',
           link: '/parceiro',
         },
         outbox,
       );
-    const unchangedOrLocked: { n: number }[] = await manager.query(
+    const locked: { n: number }[] = await manager.query(
       `SELECT COUNT(*)::int AS n FROM activities
-        WHERE site_id = ANY($1) AND deleted_at IS NULL AND ($2::uuid IS NULL OR project_deliverable_id = $2)
-          AND state NOT IN ${REASSIGNABLE}`,
-      [scope.siteIds, scope.projectDeliverableId ?? null],
+        WHERE id = ANY($1) AND deleted_at IS NULL AND state NOT IN ${REASSIGNABLE}`,
+      [ids],
     );
-    return { updated: changed, skipped: unchangedOrLocked[0]?.n ?? 0, total: total[0]?.n ?? 0 };
+    return { updated: changed, skipped: locked[0]?.n ?? 0, total: ids.length };
   }
 
   async setDates(

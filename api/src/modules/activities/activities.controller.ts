@@ -22,6 +22,7 @@ import {
 import { ActivitiesService } from './activities.service';
 import {
   ActivityListQuery,
+  AssignActivitiesDto,
   FlowDto,
   ForecastDto,
   TransitionDto,
@@ -38,14 +39,22 @@ import {
 export class ActivitiesController {
   constructor(private readonly activities: ActivitiesService) {}
 
-  /** Admin board (every company). */
+  /** Admin board (every executor). */
   @Get()
   @RequireAdmin()
   board(@Query() q: ActivityListQuery, @CurrentUser() user: ClsUser) {
     return this.activities.list(q, user);
   }
 
-  /** "Minhas atividades": activities of the user's company. */
+  /** Assigns (or unassigns) the executor of the tasks selected on the board. */
+  @Post('assign')
+  @HttpCode(200)
+  @RequireAdmin()
+  assign(@Body() dto: AssignActivitiesDto, @CurrentUser() user: ClsUser) {
+    return this.activities.assign(dto, user);
+  }
+
+  /** "Minhas atividades": the executor's own activities. */
   @Get('mine')
   @RequirePermissions(Permission.ASSIGNED_WORK)
   mine(@Query() q: ActivityListQuery, @CurrentUser() user: ClsUser) {

@@ -38,6 +38,7 @@ import { dueDateSql, overdueSql } from './activity.sql';
 import { ActivityPlanningService } from './activity-planning.service';
 import {
   ActivityListQuery,
+  AssignActivitiesDto,
   BOARD_LIMIT,
   ForecastDto,
   TransitionDto,
@@ -258,7 +259,54 @@ export class ActivitiesService {
       items: rows.slice(0, BOARD_LIMIT).map((r) => this.card(r, user)),
       truncated,
       limit: BOARD_LIMIT,
+      ...(user.role === UserRole.ADMIN ? { unassigned: await this.unassignedCount(q, user) } : {}),
     };
+  }
+
+  /** Open tasks with no executor yet, with the board filters except the executor one. */
+  private async unassignedCount(q: ActivityListQuery, user: ClsUser) {
+    const params: unknown[] = [];
+    const where = this.filters({ ...q, partnerId: undefined, open: true }, user, params);
+    const rows: { n: number }[] = await this.ds.query(
+      `SELECT COUNT(*)::int AS n FROM activities a
+         JOIN sites s ON s.id = a.site_id
+        WHERE ${where.join(' AND ')} AND a.partner_id IS NULL`,
+      params,
+    );
+    return rows[0]?.n ?? 0;
+  }
+
+  async assign(dto: AssignActivitiesDto, user: ClsUser) {
+    const outbox: Outbox = [];
+    const ids = [...new Set(dto.activityIds)];
+    const result = await withTransaction(this.ds, async (manager) => {
+      const owned: { n: number }[] = await manager.query(
+        `SELECT COUNT(*)::int AS n FROM activities WHERE id = ANY($1) AND project_id = $2 AND deleted_at IS NULL`,
+        [ids, dto.projectId],
+      );
+      if ((owned[0]?.n ?? 0) !== ids.length)
+        throw new BusinessException(
+          CommonErrorCodes.VALIDATION_FAILED,
+          'Algumas tarefas selecionadas não existem mais ou são de outro projeto. Atualize o quadro.',
+        );
+      const res = await this.planning.assignPartner(
+        manager,
+        { activityIds: ids },
+        dto.partnerId,
+        user.id,
+        outbox,
+      );
+      await this.audit.record(
+        'activities.assign',
+        'project',
+        dto.projectId,
+        { partnerId: dto.partnerId, ...res },
+        manager,
+      );
+      return res;
+    });
+    await this.notifications.flush(outbox);
+    return result;
   }
 
   /** Counters for the partner's home: what needs action and what is late. */
@@ -627,7 +675,13 @@ export class ActivitiesService {
             CommonErrorCodes.TRANSITION_NOT_ALLOWED,
             'Depois da entrega não é possível trocar o executor.',
           );
-        await this.planning.assignPartner(manager, scope, dto.partnerId, user.id, outbox);
+        await this.planning.assignPartner(
+          manager,
+          { activityIds: [id] },
+          dto.partnerId,
+          user.id,
+          outbox,
+        );
       }
       if (dto.plannedDate !== undefined || dto.replannedDate !== undefined)
         await this.planning.setDates(

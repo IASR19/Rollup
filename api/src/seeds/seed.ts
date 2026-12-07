@@ -212,7 +212,7 @@ async function seedProjects(
       [project.id],
     );
     const siteIds = ids.map((r) => r.id);
-    // Most sites have the input package ready and a company assigned; a few stay in demand.
+    // Most sites have the input package ready and an executor assigned; a few stay unassigned.
     const ready = siteIds.slice(0, Math.floor(siteIds.length * 0.85));
     await sites.bulk({ projectId: project.id, siteIds: ready, action: 'PACKAGE_READY' });
     const assigned = siteIds.slice(0, Math.floor(siteIds.length * 0.9));

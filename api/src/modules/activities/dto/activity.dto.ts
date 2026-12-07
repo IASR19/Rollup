@@ -1,6 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -15,6 +16,9 @@ import {
 } from 'class-validator';
 
 import { ActivityState, TransitionAction } from '../../pipeline/pipeline.rules';
+
+/** Most tasks assigned in one board selection. */
+const BOARD_SELECTION_MAX = 3000;
 
 const trimOrNull = ({ value }: { value: unknown }) => {
   if (typeof value !== 'string') return value;
@@ -146,6 +150,24 @@ export class UpdateActivityDto {
   @ValidateIf((o: UpdateActivityDto) => o.partnerId !== null)
   @IsUUID()
   partnerId?: string | null;
+}
+
+/** Board selection: set (or clear, with null) the executor of many tasks of one project. */
+export class AssignActivitiesDto {
+  @IsUUID()
+  projectId: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Selecione ao menos uma tarefa.' })
+  @ArrayMaxSize(BOARD_SELECTION_MAX, {
+    message: `Selecione no máximo ${BOARD_SELECTION_MAX} tarefas.`,
+  })
+  @IsUUID('all', { each: true })
+  activityIds: string[];
+
+  @ValidateIf((o: AssignActivitiesDto) => o.partnerId !== null)
+  @IsUUID()
+  partnerId: string | null;
 }
 
 /** Cards returned at once by the board (filters narrow bigger projects). */
