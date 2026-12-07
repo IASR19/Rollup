@@ -1,0 +1,40 @@
+# Local services for development.
+# PostgreSQL runs natively (see README); this file provides the S3-compatible storage (MinIO)
+# used from phase 3 on (input packages and deliverables, uploaded directly by signed URL).
+#
+#   docker compose up -d        → MinIO API on :9000, console on http://localhost:9001
+#
+# Development-only credentials. Never reuse them anywhere else.
+services:
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    ports:
+      - '9000:9000'
+      - '9001:9001'
+    environment:
+      MINIO_ROOT_USER: rollup-dev
+      MINIO_ROOT_PASSWORD: rollup-dev-secret
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Creates the private bucket once MinIO is up.
+  minio-setup:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 rollup-dev rollup-dev-secret &&
+      mc mb --ignore-existing local/rollup-files &&
+      mc anonymous set none local/rollup-files
+      "
+
+volumes:
+  minio-data:

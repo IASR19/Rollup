@@ -63,12 +63,12 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: app
-          POSTGRES_PASSWORD: app-ci
-          POSTGRES_DB: app-ci
+          POSTGRES_USER: rollup
+          POSTGRES_PASSWORD: rollup-ci
+          POSTGRES_DB: rollup-ci
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U app -d app-ci"
+          --health-cmd "pg_isready -U rollup -d rollup-ci"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -77,9 +77,9 @@ jobs:
     env:
       DATABASE_HOST: localhost
       DATABASE_PORT: '5432'
-      DATABASE_USER: app
-      DATABASE_PASSWORD: app-ci
-      DATABASE_NAME: app-ci
+      DATABASE_USER: rollup
+      DATABASE_PASSWORD: rollup-ci
+      DATABASE_NAME: rollup-ci
       DATABASE_SSL: 'false'
       JWT_SECRET: ci-only-access-secret-0123456789abcdefghijklmnop
       JWT_REFRESH_SECRET: ci-only-refresh-secret-0123456789abcdefghijklm

@@ -1,0 +1,194 @@
+import { Box, Drawer, IconButton, useMediaQuery, useTheme } from '@mui/material';
+import { Building2, LayoutGrid, ListChecks, LogOut, Menu, PieChart, Users, X } from 'lucide-react';
+import { type ReactNode, Suspense, useState } from 'react';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+
+import { RollupLogo } from '@/components/brand/Logo';
+import { useAuth } from '@/context/AuthContext';
+import { ROLE_LABEL } from '@/lib/roles';
+import type { Role } from '@/shared/api/client';
+import { LoadingBlock } from '@/shared/ui/States';
+import { tokens } from '@/theme/tokens';
+
+interface NavItem {
+  to: string;
+  label: string;
+  icon: ReactNode;
+  end?: boolean;
+}
+
+const iconProps = { size: 18, strokeWidth: 2 } as const;
+
+const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
+  ADMIN: [
+    { title: 'Operação', items: [{ to: '/admin', label: 'Visão geral', icon: <LayoutGrid {...iconProps} />, end: true }] },
+    {
+      title: 'Administração',
+      items: [
+        { to: '/admin/usuarios', label: 'Usuários', icon: <Users {...iconProps} /> },
+        { to: '/admin/parceiros', label: 'Parceiros', icon: <Building2 {...iconProps} /> },
+      ],
+    },
+  ],
+  PARTNER: [{ title: 'Trabalho', items: [{ to: '/parceiro', label: 'Minhas atividades', icon: <ListChecks {...iconProps} />, end: true }] }],
+  PMO: [{ title: 'Acompanhamento', items: [{ to: '/pmo', label: 'Painéis', icon: <PieChart {...iconProps} />, end: true }] }],
+};
+
+function SideNav({ onNavigate }: { onNavigate?: () => void }) {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  if (!user) return null;
+  const groups = NAV[user.role];
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', background: tokens.navy, color: tokens.navText }}>
+      <Box sx={{ px: 2.75, pt: 3, pb: 3.5 }}>
+        <RollupLogo size={26} />
+      </Box>
+      <Box component="nav" aria-label="Navegação principal" sx={{ flex: 1, overflowY: 'auto', px: 1.5 }}>
+        {groups.map((group) => (
+          <Box key={group.title} sx={{ mb: 2.5 }}>
+            <Box
+              sx={{
+                px: 1.5,
+                mb: 0.75,
+                fontFamily: tokens.fontDisplay,
+                fontSize: 10.5,
+                fontWeight: 700,
+                letterSpacing: '0.12em',
+                textTransform: 'uppercase',
+                color: '#6F87A3',
+              }}
+            >
+              {group.title}
+            </Box>
+            {group.items.map((item) => (
+              <Box
+                key={item.to}
+                component={NavLink}
+                to={item.to}
+                end={item.end}
+                onClick={onNavigate}
+                sx={{
+                  position: 'relative',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1.5,
+                  height: 40,
+                  px: 1.5,
+                  borderRadius: `${tokens.radiusSm}px`,
+                  fontFamily: tokens.fontDisplay,
+                  fontSize: 14,
+                  fontWeight: 600,
+                  color: tokens.navText,
+                  transition: 'background-color .15s, color .15s',
+                  '&:hover': { background: 'rgba(255,255,255,.05)', color: '#FFFFFF' },
+                  '&.active': { background: tokens.navActiveBg, color: '#FFFFFF' },
+                  // Active marker: a slanted lime bar, echoing the bars of the symbol.
+                  '&.active::before': {
+                    content: '""',
+                    position: 'absolute',
+                    left: -6,
+                    top: 10,
+                    bottom: 10,
+                    width: 4,
+                    borderRadius: 1,
+                    background: tokens.accent,
+                    transform: 'skewX(-14deg)',
+                  },
+                  '&.active svg': { color: tokens.accent },
+                  '&:focus-visible': { outline: `2px solid ${tokens.accent}`, outlineOffset: 2 },
+                }}
+              >
+                {item.icon}
+                {item.label}
+              </Box>
+            ))}
+          </Box>
+        ))}
+      </Box>
+      <Box sx={{ borderTop: `1px solid ${tokens.navyLine}`, p: 2, display: 'flex', alignItems: 'center', gap: 1.25 }}>
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Box sx={{ color: '#FFFFFF', fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</Box>
+          <Box sx={{ fontSize: 12, color: '#8FA3BA', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {user.partner ? user.partner.name : ROLE_LABEL[user.role]}
+          </Box>
+        </Box>
+        <IconButton
+          aria-label="Sair"
+          title="Sair"
+          onClick={async () => {
+            await logout();
+            navigate('/entrar', { replace: true });
+          }}
+          sx={{ color: '#8FA3BA', '&:hover': { color: '#FFFFFF', background: 'rgba(255,255,255,.06)' } }}
+        >
+          <LogOut size={18} />
+        </IconButton>
+      </Box>
+    </Box>
+  );
+}
+
+/** Authenticated layout: navy sidebar on desktop, top bar + drawer on phones. */
+export default function AppShell() {
+  const theme = useTheme();
+  const mobile = useMediaQuery(theme.breakpoints.down('md'));
+  const [open, setOpen] = useState(false);
+
+  return (
+    <Box sx={{ minHeight: '100vh', display: 'flex', background: tokens.canvas }}>
+      {mobile ? (
+        <>
+          <Box
+            component="header"
+            sx={{
+              position: 'fixed',
+              inset: '0 0 auto 0',
+              height: tokens.headerHeight,
+              zIndex: 10,
+              background: tokens.navy,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              px: 2,
+            }}
+          >
+            <RollupLogo size={22} />
+            <IconButton aria-label="Abrir menu" onClick={() => setOpen(true)} sx={{ color: '#FFFFFF' }}>
+              <Menu size={22} />
+            </IconButton>
+          </Box>
+          <Drawer open={open} onClose={() => setOpen(false)} PaperProps={{ sx: { width: 272, background: tokens.navy, border: 0 } }}>
+            <Box sx={{ position: 'relative', height: '100%' }}>
+              <IconButton aria-label="Fechar menu" onClick={() => setOpen(false)} sx={{ position: 'absolute', top: 18, right: 10, color: '#8FA3BA', zIndex: 1 }}>
+                <X size={20} />
+              </IconButton>
+              <SideNav onNavigate={() => setOpen(false)} />
+            </Box>
+          </Drawer>
+        </>
+      ) : (
+        <Box component="aside" sx={{ width: tokens.sidebarWidth, flexShrink: 0, position: 'sticky', top: 0, height: '100vh' }}>
+          <SideNav />
+        </Box>
+      )}
+      <Box
+        component="main"
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          px: { xs: 2, sm: 3, lg: 5 },
+          pt: { xs: `${tokens.headerHeight + 20}px`, md: 4.5 },
+          pb: 6,
+        }}
+      >
+        <Box sx={{ maxWidth: 1320, mx: 'auto' }}>
+          <Suspense fallback={<LoadingBlock />}>
+            <Outlet />
+          </Suspense>
+        </Box>
+      </Box>
+    </Box>
+  );
+}

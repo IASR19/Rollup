@@ -27,7 +27,7 @@
     { "src": "/fonts/(.*)", "headers": { "Cache-Control": "public, max-age=31536000, immutable" }, "dest": "/front/fonts/$1" },
     { "src": "/icons/(.*)", "dest": "/front/icons/$1" },
     { "src": "/brand/(.*)", "dest": "/front/brand/$1" },
-    { "src": "/favicon.png", "dest": "/front/favicon.png" },
+    { "src": "/favicon.svg", "dest": "/front/favicon.svg" },
     { "src": "/manifest.webmanifest", "dest": "/front/manifest.webmanifest" },
     { "src": "/sw.js", "headers": { "Cache-Control": "no-cache" }, "dest": "/front/sw.js" },
     { "src": "/(.*)", "dest": "/front/index.html" }
