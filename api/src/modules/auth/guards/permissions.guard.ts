@@ -35,7 +35,7 @@ export class PermissionsGuard implements CanActivate {
     );
     const allowed =
       required && required.length > 0
-        ? required.every((p) => roleHas(user.role, p))
+        ? required.some((p) => roleHas(user.role, p))
         : user.role === UserRole.ADMIN;
     if (!allowed) throw new UnauthorizedOperationException();
     return true;

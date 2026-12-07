@@ -18,6 +18,8 @@ interface AuthState {
   /** Executor sign-up through a shared link; signs the person in. */
   signup: (data: SignupData) => Promise<SessionUser>;
   logout: () => Promise<void>;
+  /** The guided tour was shown (started or skipped): it stops opening by itself, on any device. */
+  markTutorialSeen: () => void;
 }
 
 export interface SignupData {
@@ -113,9 +115,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [queryClient]);
 
+  const markTutorialSeen = useCallback(() => {
+    setUser((u) => (u && !u.tutorialSeen ? { ...u, tutorialSeen: true } : u));
+    // If this fails (network), the tour simply opens by itself again at the next sign-in.
+    api.post('/auth/tutorial').catch(() => undefined);
+  }, []);
+
   const value = useMemo(
-    () => ({ user, loading, login, acceptAccess, changePassword, requestPasswordCode, confirmPasswordChange, signup, logout }),
-    [user, loading, login, acceptAccess, changePassword, requestPasswordCode, confirmPasswordChange, signup, logout],
+    () => ({ user, loading, login, acceptAccess, changePassword, requestPasswordCode, confirmPasswordChange, signup, logout, markTutorialSeen }),
+    [user, loading, login, acceptAccess, changePassword, requestPasswordCode, confirmPasswordChange, signup, logout, markTutorialSeen],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

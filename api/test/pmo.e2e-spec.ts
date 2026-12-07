@@ -48,9 +48,9 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
   });
   afterAll(() => teardown(ctx));
 
-  it('only the admin sees the numbers and imports the sheet', async () => {
+  it('only the admin imports the sheet; the PMO reads the numbers', async () => {
     const pmo = await userSession(ctx, UserRole.PMO);
-    await http(ctx.app, pmo.session).get('/pmo/summary').expect(403);
+    await http(ctx.app, pmo.session).get('/pmo/summary').expect(200);
     await http(ctx.app, pmo.session)
       .post('/pmo/imports')
       .send({ fileName: 'x.xlsm', rows: [row('E2E1')] })
@@ -287,9 +287,9 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     expect(seen).not.toContain('Detentora do gabinete');
     expect(seen).toContain('Observação do site: Chave com a [cliente]; portão 2');
 
-    // "Exportar para reunião": admin only, says whether someone executes but never who.
+    // "Exportar para reunião": admin and PMO (read-only), says whether someone executes but never who.
     const pmoUser = await userSession(ctx, UserRole.PMO);
-    await http(ctx.app, pmoUser.session).get(`/projects/${secret.id}/meeting-report`).expect(403);
+    await http(ctx.app, pmoUser.session).get(`/projects/${secret.id}/meeting-report`).expect(200);
     await http(ctx.app, executor.session).get(`/projects/${secret.id}/meeting-report`).expect(403);
     const report = (await admin.get(`/projects/${secret.id}/meeting-report`).expect(200)).body;
     expect(report.today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -353,7 +353,7 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     expect(await keys('ovbk=none&kind=SN')).toEqual(['PA2']);
     await admin.get('/pmo/sites?metaMonth=2027-13').expect(400);
 
-    // The PMO account reads the Painel (aggregates only), nothing else of the PMO sheet.
+    // The PMO account reads the Painel and the PMTS list (read-only), but brings nothing.
     const pmo = http(ctx.app, (await userSession(ctx, UserRole.PMO)).session);
     const panel = (await pmo.get('/pmo/panel?kind=SN&uf=CE').expect(200)).body;
     expect(panel.total).toBe(1);
@@ -377,8 +377,9 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     expect((await pmo.get('/pmo/panel?inSheet=no').expect(200)).body.total).toBe(5);
     // Not a list: no pagination.
     await pmo.get('/pmo/panel?page=2').expect(400);
-    await pmo.get('/pmo/summary').expect(403);
-    await pmo.get('/pmo/sites').expect(403);
+    await pmo.get('/pmo/summary').expect(200);
+    await pmo.get('/pmo/sites').expect(200);
+    await pmo.post('/pmo/pull').send({}).expect(403);
     const executor = await userSession(ctx, UserRole.PARTNER, (await createPartner(ctx)).id);
     await http(ctx.app, executor.session).get('/pmo/panel').expect(403);
   });

@@ -73,7 +73,7 @@ export default function PartnerDashboardPage() {
               { label: 'Aprovadas pelo cliente', value: formatInt(data.data.work.clientApproved), sub: `${data.data.work.approvedThisMonth} neste mês` },
             ]}
           />
-          <Panel>
+          <Panel tour="partner-receivable">
             <PanelHead title="A receber" subtitle="Documentos aprovados pelo cliente que ainda não entraram em um fechamento." />
             <PanelBody flush>
               <DataTable
@@ -86,7 +86,7 @@ export default function PartnerDashboardPage() {
               />
             </PanelBody>
           </Panel>
-          <Panel>
+          <Panel tour="partner-payments">
             <PanelHead title="Pagamentos recebidos" subtitle="Um fechamento por mês. Clique para ver os documentos pagos." />
             <PanelBody flush>
               <DataTable

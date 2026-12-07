@@ -12,8 +12,13 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
+import { Permission } from '../../common/auth/permissions';
 import { ClsUser } from '../../common/types/cls-user';
-import { CurrentUser, RequireAdmin } from '../auth/decorators/permissions.decorator';
+import {
+  CurrentUser,
+  RequireAdmin,
+  RequirePermissions,
+} from '../auth/decorators/permissions.decorator';
 import { CreateUserDto, SetPasswordDto, UpdateUserDto } from './dto/user.dto';
 import { UsersService } from './users.service';
 
@@ -25,11 +30,13 @@ export class UsersController {
   constructor(private readonly users: UsersService) {}
 
   @Get()
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   list() {
     return this.users.list();
   }
 
   @Get(':id')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   get(@Param('id', ParseUUIDPipe) id: string) {
     return this.users.get(id);
   }

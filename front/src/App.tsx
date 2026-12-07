@@ -27,7 +27,6 @@ const FinancePage = lazy(() => import('@/pages/admin/FinancePage'));
 const PmoPage = lazy(() => import('@/pages/admin/PmoPage'));
 const PartnerHomePage = lazy(() => import('@/pages/partner/PartnerHomePage'));
 const PartnerDashboardPage = lazy(() => import('@/pages/partner/PartnerDashboardPage'));
-const PmoHomePage = lazy(() => import('@/pages/pmo/PmoHomePage'));
 
 /**
  * Route map. UX guards only — every permission is enforced again by the API.
@@ -72,9 +71,22 @@ export function App() {
           </Route>
         </Route>
 
+        {/* The PMO reads the admin pages under /pmo: no Financeiro, no import tabs, no editing. */}
         <Route element={<RequireRole roles={['PMO']} />}>
           <Route path="pmo" element={<AppShell />}>
-            <Route index element={<PmoHomePage />} />
+            <Route index element={<AdminHomePage />} />
+            <Route path="usuarios" element={<UsersPage />} />
+            <Route path="parceiros" element={<PartnersPage />} />
+            <Route path="cadastros" element={<CatalogPage />} />
+            <Route path="pmo" element={<PmoPage />} />
+            <Route path="projetos" element={<ProjectsPage />} />
+            <Route path="projetos/:projectId" element={<ProjectLayout />}>
+              <Route index element={<SitesTab />} />
+              <Route path="configuracao" element={<SettingsTab />} />
+            </Route>
+            <Route path="sites/:siteId" element={<SitePage />} />
+            <Route path="quadro" element={<BoardPage />} />
+            <Route path="atividades/:activityId" element={<ActivityPage />} />
           </Route>
         </Route>
 

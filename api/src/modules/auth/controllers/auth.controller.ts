@@ -179,4 +179,13 @@ export class AuthController {
   me(@CurrentUser() user: ClsUser) {
     return this.auth.me(user.id);
   }
+
+  /** The guided tour was shown (started or skipped): it stops opening by itself. Own account only. */
+  @ApiBearerAuth()
+  @RequirePermissions(Permission.SESSION)
+  @Post('tutorial')
+  @HttpCode(200)
+  markTutorialSeen(@CurrentUser() user: ClsUser) {
+    return this.auth.markTutorialSeen(user.id);
+  }
 }

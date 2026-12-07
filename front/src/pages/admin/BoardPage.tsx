@@ -18,6 +18,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
+import { useArea } from '@/context/area';
 import { activityKeys, useBoard, useTransition } from '@/features/activities/queries';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { ACTION_LABEL, type ActivityCard, actionForMove, NEEDS_REASON, targetState, type TransitionAction } from '@/features/activities/types';
@@ -100,6 +101,27 @@ function DraggableCard({ card, onOpen }: { card: ActivityCard; onOpen: (c: Activ
   );
 }
 
+/** Read-only (PMO): the card only opens the task; nothing to drag. */
+function OpenCard({ card, onOpen }: { card: ActivityCard; onOpen: (c: ActivityCard) => void }) {
+  return (
+    <Box
+      role="button"
+      tabIndex={0}
+      aria-label={`${card.site.siteCode}, ${card.deliverable.name}, ${STATE_LABEL[card.state]}. Enter abre.`}
+      onClick={() => onOpen(card)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen(card);
+        }
+      }}
+      sx={{ outline: 'none', '&:focus-visible > div': { outline: `2px solid ${tokens.primary}`, outlineOffset: 1 } }}
+    >
+      <CardBody card={card} />
+    </Box>
+  );
+}
+
 /** Selection mode: a click picks the card for the assignment bar instead of opening it. */
 function SelectableCard({ card, selected, onToggle }: { card: ActivityCard; selected: boolean; onToggle: (c: ActivityCard) => void }) {
   const selectable = ASSIGNABLE.includes(card.state);
@@ -160,6 +182,7 @@ function Column({
   onOpen,
   selection,
   onToggle,
+  readOnly,
 }: {
   state: ActivityState;
   cards: ActivityCard[];
@@ -169,6 +192,8 @@ function Column({
   /** Set while selecting cards to assign. */
   selection: Set<string> | null;
   onToggle: (c: ActivityCard) => void;
+  /** PMO: cards open the task and are never dragged. */
+  readOnly: boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: state, disabled: !allowed });
   const [shown, setShown] = useState(COLUMN_PAGE);
@@ -202,7 +227,13 @@ function Column({
         {cards
           .slice(0, shown)
           .map((c) =>
-            selection ? <SelectableCard key={c.id} card={c} selected={selection.has(c.id)} onToggle={onToggle} /> : <DraggableCard key={c.id} card={c} onOpen={onOpen} />,
+            selection ? (
+              <SelectableCard key={c.id} card={c} selected={selection.has(c.id)} onToggle={onToggle} />
+            ) : readOnly ? (
+              <OpenCard key={c.id} card={c} onOpen={onOpen} />
+            ) : (
+              <DraggableCard key={c.id} card={c} onOpen={onOpen} />
+            ),
           )}
         {cards.length > shown && (
           <Button size="small" variant="link" onClick={() => setShown((n) => n + COLUMN_PAGE)}>
@@ -218,6 +249,7 @@ function Column({
 export default function BoardPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const { base, canEdit } = useArea();
   const toast = useToast();
   const lookups = useLookups();
   const transition = useTransition();
@@ -338,7 +370,7 @@ export default function BoardPage() {
     );
   };
 
-  const open = (c: ActivityCard) => navigate(`/admin/atividades/${c.id}`);
+  const open = (c: ActivityCard) => navigate(`${base}/atividades/${c.id}`);
   const unassignedOpen = (board.data?.items ?? []).filter((c) => !c.partner && ASSIGNABLE.includes(c.state));
   const activeFilters = FILTERS.some((k) => params.get(k));
   const pipeline = project.data?.pipeline ?? [];
@@ -349,7 +381,7 @@ export default function BoardPage() {
         title="Quadro"
         subtitle="Arraste o cartão para a próxima etapa. Só as colunas permitidas para aquele cartão aceitam o movimento; reprovar pede categoria e motivo."
       />
-      <Panel sx={{ mb: 2, p: 2 }}>
+      <Panel sx={{ mb: 2, p: 2 }} tour="board-filters">
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: '1.3fr 1fr 1fr 1.2fr auto' }, gap: 1.5, alignItems: 'end' }}>
           <SelectInput
             label="Projeto"
@@ -458,9 +490,11 @@ export default function BoardPage() {
               </Panel>
             ) : (
               <>
-                <Button size="small" variant="outline" startIcon={<UserPlus size={15} />} onClick={() => setSelection(new Set())}>
-                  Selecionar tarefas
-                </Button>
+                {canEdit && (
+                  <Button size="small" variant="outline" startIcon={<UserPlus size={15} />} onClick={() => setSelection(new Set())} data-tour="board-select">
+                    Selecionar tarefas
+                  </Button>
+                )}
                 {(board.data.unassigned ?? 0) > 0 && params.get('partnerId') !== 'none' && (
                   <Button size="small" variant="link" onClick={() => setParam('partnerId', 'none')}>
                     {board.data.unassigned === 1 ? '1 tarefa aberta sem executor' : `${formatInt(board.data.unassigned ?? 0)} tarefas abertas sem executor`}
@@ -475,7 +509,7 @@ export default function BoardPage() {
             </Note>
           )}
           <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragged(null)}>
-            <Box sx={{ display: 'flex', gap: 1.25, overflowX: 'auto', pb: 1.5, alignItems: 'flex-start' }} aria-busy={transition.isPending}>
+            <Box sx={{ display: 'flex', gap: 1.25, overflowX: 'auto', pb: 1.5, alignItems: 'flex-start' }} aria-busy={transition.isPending} data-tour="board-columns">
               {STATE_ORDER.map((s) => (
                 <Column
                   key={s}
@@ -486,6 +520,7 @@ export default function BoardPage() {
                   onOpen={open}
                   selection={selection}
                   onToggle={toggle}
+                  readOnly={!canEdit}
                 />
               ))}
             </Box>

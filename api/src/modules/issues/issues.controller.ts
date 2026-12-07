@@ -29,7 +29,7 @@ export class IssuesController {
   constructor(private readonly issues: IssuesService) {}
 
   @Get()
-  @RequirePermissions(Permission.ASSIGNED_WORK)
+  @RequirePermissions(Permission.ASSIGNED_WORK, Permission.OVERSIGHT_READ)
   list(@Query() q: IssueListQuery, @CurrentUser() user: ClsUser) {
     return this.issues.list(q, user);
   }

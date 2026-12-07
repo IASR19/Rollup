@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { projectKeys, useDeliverableTypes } from '@/features/projects/queries';
 import type { DeliverableTypeItem, ProjectDetail } from '@/features/projects/types';
 import { suggestDocumentCode } from '@/lib/document-code';
@@ -17,6 +18,7 @@ import { tokens } from '@/theme/tokens';
 
 import type { ProjectOutletContext } from './ProjectLayout';
 import { projectBody, ProjectFields, projectForm, type ProjectForm } from './ProjectsPage';
+import { SettingsView } from './SettingsView';
 
 function useSaveProject(projectId: string) {
   const qc = useQueryClient();
@@ -459,6 +461,8 @@ function ChecklistPanel({ project }: { project: ProjectDetail }) {
 export default function SettingsTab() {
   const { project } = useOutletContext<ProjectOutletContext>();
   const qc = useQueryClient();
+  const { canEdit } = useArea();
+  if (!canEdit) return <SettingsView project={project} />;
   return (
     <TwoCol ratio="1.2fr 1fr">
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>

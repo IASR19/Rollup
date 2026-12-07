@@ -4,6 +4,7 @@ import { ArrowDownToLine, ChartColumnBig, FileSpreadsheet, History, Sheet } from
 import { type ChangeEvent, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { EsteiraChart, MonthBar, PoBars, SeriesLegend, StageFunnel, UfBars } from '@/features/pmo/charts';
 import { ExcelPanel } from '@/features/pmo/ExcelPanel';
 import { single } from '@/features/pmo/slicers';
@@ -33,6 +34,8 @@ const order = (key: string | null) => (key ? NEXT_STEPS.indexOf(key as NextStep)
  */
 export default function PmoPage() {
   const qc = useQueryClient();
+  // The PMO reads the panel; importing the sheet and bringing PMTS into a project are the admin's.
+  const { canEdit } = useArea();
   const toast = useToast();
   const projects = useProjects();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -83,22 +86,29 @@ export default function PmoPage() {
         subtitle={
           s?.lastImport
             ? `Dados de ${s.lastImport.fileName}, importada em ${formatDateShort(s.lastImport.createdAt)}${s.lastImport.by ? ` por ${s.lastImport.by}` : ''}.`
-            : 'Importe a planilha diária do PMO para ver os números e trazer os sites para um projeto.'
+            : canEdit
+              ? 'Importe a planilha diária do PMO para ver os números e trazer os sites para um projeto.'
+              : 'Os números aparecem aqui quando o admin importar a planilha diária do PMO.'
         }
         actions={
           <Box sx={{ display: 'flex', gap: 1 }}>
             <Button variant="outline" startIcon={<History size={16} />} onClick={() => setHistory(true)}>
               Histórico
             </Button>
-            <Button
-              variant="cta"
-              startIcon={busy ? <CircularProgress size={14} color="inherit" /> : <FileSpreadsheet size={16} />}
-              disabled={busy}
-              onClick={() => fileInput.current?.click()}
-            >
-              {phase === 'reading' ? 'Lendo a planilha…' : phase === 'sending' ? 'Enviando…' : 'Importar planilha'}
-            </Button>
-            <input ref={fileInput} type="file" accept=".xlsm,.xlsx" hidden onChange={onFile} />
+            {canEdit && (
+              <>
+                <Button
+                  variant="cta"
+                  startIcon={busy ? <CircularProgress size={14} color="inherit" /> : <FileSpreadsheet size={16} />}
+                  disabled={busy}
+                  onClick={() => fileInput.current?.click()}
+                  data-tour="pmo-import"
+                >
+                  {phase === 'reading' ? 'Lendo a planilha…' : phase === 'sending' ? 'Enviando…' : 'Importar planilha'}
+                </Button>
+                <input ref={fileInput} type="file" accept=".xlsm,.xlsx" hidden onChange={onFile} />
+              </>
+            )}
           </Box>
         }
       />
@@ -116,6 +126,7 @@ export default function PmoPage() {
         onChange={(_, v: number) => setParams(v === 1 ? { aba: 'excel' } : {}, { replace: true })}
         sx={{ mb: -1, borderBottom: `1px solid ${tokens.line}` }}
         aria-label="Visões do Painel PMO"
+        data-tour="pmo-tabs"
       >
         <Tab label="Visão do Rollup" icon={<ChartColumnBig size={15} />} iconPosition="start" />
         <Tab label="Como no Excel" icon={<Sheet size={15} />} iconPosition="start" />
@@ -132,9 +143,11 @@ export default function PmoPage() {
           <EmptyState
             title="Nenhuma planilha importada ainda."
             action={
-              <Button variant="cta" startIcon={<ArrowDownToLine size={16} />} onClick={() => fileInput.current?.click()} disabled={busy}>
-                Importar a planilha do PMO
-              </Button>
+              canEdit && (
+                <Button variant="cta" startIcon={<ArrowDownToLine size={16} />} onClick={() => fileInput.current?.click()} disabled={busy}>
+                  Importar a planilha do PMO
+                </Button>
+              )
             }
           >
             Use sempre o mesmo modelo (aba BASE). A cada importação o painel mostra o que mudou e você traz para o projeto só o que é novo ou foi atualizado.
@@ -238,15 +251,17 @@ export default function PmoPage() {
           <PmtsPicker
             picker={picker}
             projectName={project?.name}
-            subtitle="Escolha o projeto para ver o que é novo, o que mudou desde que foi trazido e o que já está em dia."
+            subtitle={canEdit ? 'Escolha o projeto para ver o que é novo, o que mudou desde que foi trazido e o que já está em dia.' : undefined}
             projectSelect={
-              <SelectInput
-                label="Comparar com o projeto"
-                value={projectId}
-                placeholder="Nenhum"
-                options={[{ value: '', label: 'Nenhum' }, ...(projects.data?.items ?? []).filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }))]}
-                onValueChange={setProjectId}
-              />
+              canEdit && (
+                <SelectInput
+                  label="Comparar com o projeto"
+                  value={projectId}
+                  placeholder="Nenhum"
+                  options={[{ value: '', label: 'Nenhum' }, ...(projects.data?.items ?? []).filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }))]}
+                  onValueChange={setProjectId}
+                />
+              )
             }
           />
         </>

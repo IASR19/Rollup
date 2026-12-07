@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { DataSource, EntityManager } from 'typeorm';
 
+import { seesAll } from '../../common/auth/permissions';
 import { CommonErrorCodes } from '../../common/constants/error-codes';
 import {
   BusinessException,
@@ -99,7 +100,9 @@ export class FilesService {
     );
     const a = rows[0];
     if (!a) return null;
-    if (user.role !== UserRole.ADMIN && a.partner_id !== user.partnerId) return null;
+    // A task with no executor has partner_id null: only an executor's own non-null id matches.
+    if (user.role !== UserRole.ADMIN && (!user.partnerId || a.partner_id !== user.partnerId))
+      return null;
     return a;
   }
 
@@ -340,9 +343,12 @@ export class FilesService {
     });
   }
 
-  /** May this user download this file? Partners: only what belongs to their company's work. */
+  /**
+   * May this user download this file? Admin and PMO: every file (the PMO reads all the work).
+   * Partners: only what belongs to their company's work.
+   */
   private async canSee(file: StoredFile, user: ClsUser) {
-    if (user.role === UserRole.ADMIN) return true;
+    if (seesAll(user.role)) return true;
     if (user.role !== UserRole.PARTNER || !user.partnerId) return false;
     if (file.kind === FileKind.INPUT_PACKAGE && !file.activityId) {
       // Site-wide material: any executor with a task on the site.

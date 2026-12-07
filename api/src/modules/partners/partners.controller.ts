@@ -35,11 +35,13 @@ export class PartnersController {
   }
 
   @Get()
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   list() {
     return this.partners.list();
   }
 
   @Get(':id')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   get(@Param('id', ParseUUIDPipe) id: string) {
     return this.partners.get(id);
   }
@@ -64,6 +66,7 @@ export class CompaniesController {
   constructor(private readonly partners: PartnersService) {}
 
   @Get()
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   list() {
     return this.partners.listCompanies();
   }

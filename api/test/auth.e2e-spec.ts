@@ -8,6 +8,7 @@ import {
   login,
   setupApp,
   teardown,
+  TEST_PASSWORD,
   TestContext,
   userSession,
 } from './helpers';
@@ -25,11 +26,51 @@ describe('Auth and permissions baseline', () => {
     const partner = await createPartner(ctx);
     const p = await userSession(ctx, UserRole.PARTNER, partner.id);
     const pmo = await userSession(ctx, UserRole.PMO);
-    for (const s of [p.session, pmo.session]) {
-      const res = await http(ctx.app, s).get('/users');
-      expect(res.status).toBe(403);
-      expect(JSON.stringify(res.body)).not.toContain('@e2e.test');
+    const res = await http(ctx.app, p.session).get('/users');
+    expect(res.status).toBe(403);
+    expect(JSON.stringify(res.body)).not.toContain('@e2e.test');
+    // The PMO reads the users list (OVERSIGHT_READ) but creates nobody.
+    await http(ctx.app, pmo.session).get('/users').expect(200);
+    expect(
+      (
+        await http(ctx.app, pmo.session)
+          .post('/users')
+          .send({ name: 'X', email: 'x@e2e.test', role: 'PMO' })
+      ).status,
+    ).toBe(403);
+  });
+
+  it('the guided tour opens once per account: every role marks only its own', async () => {
+    const partner = await createPartner(ctx);
+    const people = [
+      await userSession(ctx, UserRole.ADMIN),
+      await userSession(ctx, UserRole.PARTNER, partner.id),
+      await userSession(ctx, UserRole.PMO),
+    ];
+    for (const p of people) {
+      expect((await http(ctx.app, p.session).get('/auth/me')).body.tutorialSeen).toBe(false);
+      const res = await http(ctx.app, p.session).post('/auth/tutorial').expect(200);
+      expect(res.body).toEqual({ tutorialSeen: true });
+      expect((await http(ctx.app, p.session).get('/auth/me')).body.tutorialSeen).toBe(true);
     }
+    // Only the caller's account changes; the first date is kept on a second call.
+    const [first] = await ctx.ds.query(`SELECT tutorial_seen_at FROM users WHERE id = $1`, [
+      people[0].id,
+    ]);
+    await http(ctx.app, people[0].session).post('/auth/tutorial').expect(200);
+    const [again] = await ctx.ds.query(`SELECT tutorial_seen_at FROM users WHERE id = $1`, [
+      people[0].id,
+    ]);
+    expect(again.tutorial_seen_at).toEqual(first.tutorial_seen_at);
+    const other = await userSession(ctx, UserRole.PMO);
+    expect((await http(ctx.app, other.session).get('/auth/me')).body.tutorialSeen).toBe(false);
+    // The login answer already carries it.
+    const relog = await http(ctx.app)
+      .post('/auth/login')
+      .send({ email: people[1].email, password: TEST_PASSWORD });
+    expect(relog.body.user.tutorialSeen).toBe(true);
+    // Without a session it never reaches the route (the CSRF check refuses it first).
+    expect((await http(ctx.app).post('/auth/tutorial')).status).toBe(403);
   });
 
   it('mutations without the CSRF header are refused', async () => {

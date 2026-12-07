@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { formatDateShort, formatInt, formatMonth } from '@/lib/format';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { tokens } from '@/theme/tokens';
@@ -68,6 +69,7 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
 
 /** Everything the PMO sheet says about one PMTS. */
 export function PmtsDialog({ site, projectName, onClose }: { site: PmoSite; projectName?: string; onClose: () => void }) {
+  const { base } = useArea();
   return (
     <Dialog open onClose={onClose} PaperProps={{ sx: { maxWidth: 680, width: '100%', p: { xs: 2.5, sm: 3.5 } } }} aria-labelledby="pmts-title">
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2 }}>
@@ -151,7 +153,7 @@ export function PmtsDialog({ site, projectName, onClose }: { site: PmoSite; proj
         <Section title="Nos projetos">
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             {site.projects.map((p) => (
-              <Button key={p.id} component={Link} to={`/admin/projetos/${p.id}?search=${encodeURIComponent(site.pmts)}`} variant="outline" size="small">
+              <Button key={p.id} component={Link} to={`${base}/projetos/${p.id}?search=${encodeURIComponent(site.pmts)}`} variant="outline" size="small">
                 {p.name}
               </Button>
             ))}

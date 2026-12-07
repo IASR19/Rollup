@@ -59,6 +59,12 @@ describe('Tasks first, executors later (e2e)', () => {
     const filtered = await admin.get(`/activities?projectId=${project.id}&partnerId=${diego.id}`);
     expect(filtered.body.items).toHaveLength(pick.length);
     expect(filtered.body.unassigned).toBe(cards.length - pick.length);
+    // The PMO reads the same board, counter included.
+    const pmo = await userSession(ctx, UserRole.PMO);
+    const read = await http(ctx.app, pmo.session)
+      .get(`/activities?projectId=${project.id}`)
+      .expect(200);
+    expect(read.body.unassigned).toBe(cards.length - pick.length);
 
     // The executor sees exactly what was assigned, and was told in-app.
     const mine = await http(ctx.app, d.session).get('/activities/mine').expect(200);

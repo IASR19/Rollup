@@ -4,6 +4,7 @@ import { CalendarDays, ChartColumnBig, CheckCheck, FileSpreadsheet, ListChecks, 
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { useLookups, useScopes } from '@/features/projects/queries';
 import {
   DONE_STATES,
@@ -285,6 +286,7 @@ export default function SitesTab() {
   const { project } = useOutletContext<ProjectOutletContext>();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const { base, canEdit } = useArea();
   const qc = useQueryClient();
   const lookups = useLookups();
   const scopes = useScopes();
@@ -532,87 +534,90 @@ export default function SitesTab() {
         )}
       </Panel>
 
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 1.5,
-          flexWrap: 'wrap',
-          mb: 1.5,
-          minHeight: 40,
-        }}
-      >
-        {selected.size > 0 ? (
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1,
-              flexWrap: 'wrap',
-            }}
-          >
-            <Box component="strong" sx={{ fontSize: 14, mr: 0.5 }}>
-              {plural(selected.size, 'selecionado', 'selecionados')}
-            </Box>
-            {sites.data && selected.size < sites.data.total && (
-              <Button variant="link" onClick={() => selectAll.mutate()} disabled={selectAll.isPending}>
-                Selecionar os {formatInt(sites.data.total)} filtrados
+      {/* Selection, bulk actions and imports change the project: not for the PMO (read-only). */}
+      {canEdit && (
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1.5,
+            flexWrap: 'wrap',
+            mb: 1.5,
+            minHeight: 40,
+          }}
+        >
+          {selected.size > 0 ? (
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+                flexWrap: 'wrap',
+              }}
+            >
+              <Box component="strong" sx={{ fontSize: 14, mr: 0.5 }}>
+                {plural(selected.size, 'selecionado', 'selecionados')}
+              </Box>
+              {sites.data && selected.size < sites.data.total && (
+                <Button variant="link" onClick={() => selectAll.mutate()} disabled={selectAll.isPending}>
+                  Selecionar os {formatInt(sites.data.total)} filtrados
+                </Button>
+              )}
+              <Button size="small" variant="outline" startIcon={<Target size={15} />} onClick={() => setBulk('SET_TARGET')}>
+                Meta
               </Button>
-            )}
-            <Button size="small" variant="outline" startIcon={<Target size={15} />} onClick={() => setBulk('SET_TARGET')}>
-              Meta
+              <Button size="small" variant="outline" startIcon={<UserRound size={15} />} onClick={() => setBulk('ASSIGN_PARTNER')}>
+                Executor
+              </Button>
+              <Button size="small" variant="outline" startIcon={<CalendarDays size={15} />} onClick={() => setBulk('SET_DATES')}>
+                Datas
+              </Button>
+              <Button size="small" variant="outline" startIcon={<ListChecks size={15} />} onClick={() => setBulk('SET_FLOW')}>
+                Fluxo
+              </Button>
+              <Button size="small" variant="outline" startIcon={<Unlock size={15} />} onClick={() => setBulk('RELEASE_DELIVERY')}>
+                Liberar entrega
+              </Button>
+              <Button size="small" variant="outline" startIcon={<PackageCheck size={15} />} onClick={() => setBulk('PACKAGE_READY')}>
+                Pacote pronto
+              </Button>
+              <Button size="small" variant="outline" startIcon={<PackageX size={15} />} onClick={() => setBulk('PACKAGE_NOT_READY')}>
+                Pacote pendente
+              </Button>
+              <Button size="small" variant="outline" startIcon={<Trash2 size={15} />} onClick={() => setBulk('DELETE')} sx={{ color: tokens.danger }}>
+                Excluir
+              </Button>
+              <Button size="small" variant="link" onClick={() => setSelected(new Set())}>
+                Limpar seleção
+              </Button>
+            </Box>
+          ) : (
+            <Box
+              sx={{
+                fontSize: 13,
+                color: tokens.muted,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 0.75,
+              }}
+            >
+              <CheckCheck size={15} /> Marque sites para definir meta, executor, datas ou pacote em massa.
+            </Box>
+          )}
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+            <Button variant="cta" startIcon={<FileSpreadsheet />} onClick={() => navigate('importar')}>
+              Importar planilha
             </Button>
-            <Button size="small" variant="outline" startIcon={<UserRound size={15} />} onClick={() => setBulk('ASSIGN_PARTNER')}>
-              Executor
+            <Button variant="outline" startIcon={<ChartColumnBig />} onClick={() => navigate('pmo')}>
+              Importar do Painel PMO
             </Button>
-            <Button size="small" variant="outline" startIcon={<CalendarDays size={15} />} onClick={() => setBulk('SET_DATES')}>
-              Datas
-            </Button>
-            <Button size="small" variant="outline" startIcon={<ListChecks size={15} />} onClick={() => setBulk('SET_FLOW')}>
-              Fluxo
-            </Button>
-            <Button size="small" variant="outline" startIcon={<Unlock size={15} />} onClick={() => setBulk('RELEASE_DELIVERY')}>
-              Liberar entrega
-            </Button>
-            <Button size="small" variant="outline" startIcon={<PackageCheck size={15} />} onClick={() => setBulk('PACKAGE_READY')}>
-              Pacote pronto
-            </Button>
-            <Button size="small" variant="outline" startIcon={<PackageX size={15} />} onClick={() => setBulk('PACKAGE_NOT_READY')}>
-              Pacote pendente
-            </Button>
-            <Button size="small" variant="outline" startIcon={<Trash2 size={15} />} onClick={() => setBulk('DELETE')} sx={{ color: tokens.danger }}>
-              Excluir
-            </Button>
-            <Button size="small" variant="link" onClick={() => setSelected(new Set())}>
-              Limpar seleção
+            <Button variant="outline" startIcon={<Plus />} onClick={() => setCreating(true)}>
+              Novo site
             </Button>
           </Box>
-        ) : (
-          <Box
-            sx={{
-              fontSize: 13,
-              color: tokens.muted,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 0.75,
-            }}
-          >
-            <CheckCheck size={15} /> Marque sites para definir meta, executor, datas ou pacote em massa.
-          </Box>
-        )}
-        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-          <Button variant="cta" startIcon={<FileSpreadsheet />} onClick={() => navigate('importar')}>
-            Importar planilha
-          </Button>
-          <Button variant="outline" startIcon={<ChartColumnBig />} onClick={() => navigate('pmo')}>
-            Importar do Painel PMO
-          </Button>
-          <Button variant="outline" startIcon={<Plus />} onClick={() => setCreating(true)}>
-            Novo site
-          </Button>
         </Box>
-      </Box>
+      )}
 
       {sites.isPending ? (
         <LoadingBlock />
@@ -630,8 +635,8 @@ export default function SitesTab() {
             columns={columns}
             rows={sites.data.items}
             rowKey={(s) => s.id}
-            onRowClick={(s) => navigate(`/admin/sites/${s.id}`)}
-            selection={{ selected, onChange: setSelected }}
+            onRowClick={(s) => navigate(`${base}/sites/${s.id}`)}
+            selection={canEdit ? { selected, onChange: setSelected } : undefined}
             empty={
               hasFilters ? (
                 <EmptyState title="Nenhum site com esses filtros" />
@@ -639,17 +644,21 @@ export default function SitesTab() {
                 <EmptyState
                   title="Este projeto ainda não tem sites"
                   action={
-                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'center' }}>
-                      <Button variant="cta" onClick={() => navigate(`/admin/projetos/${project.id}/importar`)}>
-                        Importar planilha de demanda
-                      </Button>
-                      <Button variant="outline" onClick={() => navigate(`/admin/projetos/${project.id}/pmo`)}>
-                        Importar do Painel PMO
-                      </Button>
-                    </Box>
+                    canEdit && (
+                      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'center' }}>
+                        <Button variant="cta" onClick={() => navigate('importar')}>
+                          Importar planilha de demanda
+                        </Button>
+                        <Button variant="outline" onClick={() => navigate('pmo')}>
+                          Importar do Painel PMO
+                        </Button>
+                      </Box>
+                    )
                   }
                 >
-                  Importe a planilha do cliente, traga os PMTS do Painel PMO ou cadastre um site de cada vez.
+                  {canEdit
+                    ? 'Importe a planilha do cliente, traga os PMTS do Painel PMO ou cadastre um site de cada vez.'
+                    : 'Os sites aparecem aqui quando o admin importar a demanda do cliente.'}
                 </EmptyState>
               )
             }

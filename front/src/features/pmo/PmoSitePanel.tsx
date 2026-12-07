@@ -2,6 +2,7 @@ import { Box, Button } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { formatDateShort, formatInt, formatMonth } from '@/lib/format';
 import { api } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
@@ -23,6 +24,7 @@ const PO_FIELD: Record<PoKey, keyof PmoOfSite> = {
 
 /** What the PMO sheet says about a site brought from it (nothing when it did not come from it). */
 export function PmoSitePanel({ siteId }: { siteId: string }) {
+  const { base } = useArea();
   const pmo = useQuery({ queryKey: ['pmo', 'by-site', siteId], queryFn: () => api.get<{ pmo: PmoOfSite | null }>(`/pmo/by-site/${siteId}`) });
   const p = pmo.data?.pmo;
   if (!p) return null;
@@ -38,7 +40,7 @@ export function PmoSitePanel({ siteId }: { siteId: string }) {
         {p.outdated && (
           <Note tone="yellow">
             A planilha mudou desde que este site foi trazido{p.changes.length ? ` (${p.changes.join(', ')})` : ''}.{' '}
-            <Box component={Link} to="/admin/pmo" sx={{ color: tokens.primary }}>
+            <Box component={Link} to={`${base}/pmo`} sx={{ color: tokens.primary }}>
               Atualizar no Painel PMO
             </Box>
           </Note>
@@ -60,7 +62,7 @@ export function PmoSitePanel({ siteId }: { siteId: string }) {
             </Box>
           ))}
         </Box>
-        <Button component={Link} to="/admin/pmo" variant="outline" size="small" sx={{ alignSelf: 'flex-start' }}>
+        <Button component={Link} to={`${base}/pmo`} variant="outline" size="small" sx={{ alignSelf: 'flex-start' }}>
           Abrir o Painel PMO
         </Button>
       </PanelBody>

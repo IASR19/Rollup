@@ -83,7 +83,8 @@ export class ProjectsService {
     return p;
   }
 
-  async get(id: string) {
+  /** `prices`: the documents' prices go only to the admin (money is never shown to the PMO). */
+  async get(id: string, { prices }: { prices: boolean } = { prices: true }) {
     const project = await this.ensureExists(id);
     const [pipeline, targets, categories, checklist, siteCount, fields] = await Promise.all([
       this.pipeline(id),
@@ -108,7 +109,7 @@ export class ProjectsService {
     return {
       ...projectView(project),
       siteCount: siteCount[0]?.n ?? 0,
-      pipeline,
+      pipeline: prices ? pipeline : pipeline.map(({ priceCents: _price, ...step }) => step),
       targets: targets.map((t) => ({
         id: t.id,
         month: t.month,

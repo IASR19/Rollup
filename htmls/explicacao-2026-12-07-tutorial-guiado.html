@@ -1,0 +1,851 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Tutorial guiado do Rollup</title>
+<style>
+  :root {
+    --bg: #0b1416; --bg-raised: #101b1e; --border: #223034; --text: #e7edee; --text-dim: #8fa3a8;
+    --accent: #3fb6d8; --accent-2: #52c98f; --warn: #d8a13f; --danger: #d85f5f; --code-bg: #0f1a1c;
+    --serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+    --sans: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    --mono: "SF Mono", Consolas, Monaco, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; }
+  h1, h2, h3 { font-family: var(--serif); letter-spacing: -0.015em; font-weight: 600; }
+  header.top { padding: 28px 32px 0 32px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 5; }
+  .kicker { font-family: var(--mono); text-transform: uppercase; font-size: 11px; letter-spacing: 0.08em; color: var(--text-dim); margin-bottom: 6px; }
+  header.top h1 { font-size: 26px; margin: 0 0 14px 0; }
+  .tabbar { display: flex; gap: 22px; flex-wrap: wrap; }
+  .tabbar.l1 { border-bottom: 1px solid var(--border); }
+  .tabbar button { background: none; border: none; cursor: pointer; font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); padding: 10px 2px 12px 2px; border-bottom: 2px solid transparent; display: flex; align-items: center; gap: 6px; }
+  .tabbar button.active { color: var(--text); border-bottom-color: var(--accent); }
+  .tabbar.l2 button.active { border-bottom-color: var(--accent-2); }
+  .layout { display: flex; align-items: flex-start; }
+  nav.side { width: 220px; flex-shrink: 0; position: sticky; top: 130px; height: calc(100vh - 130px); overflow-y: auto; padding: 24px 16px; border-right: 1px solid var(--border); }
+  nav.side a { display: block; font-size: 13px; color: var(--text-dim); text-decoration: none; padding: 6px 0 6px 10px; border-left: 2px solid transparent; }
+  nav.side a.active { color: var(--text); border-left-color: var(--accent); }
+  main { flex: 1; padding: 32px 40px 120px 40px; max-width: 900px; }
+  section { margin-bottom: 48px; scroll-margin-top: 140px; }
+  section h2 { font-size: 20px; margin-bottom: 4px; }
+  .num { font-family: var(--mono); color: var(--text-dim); font-size: 14px; font-weight: 400; margin-right: 6px; }
+  .card { border-left: 2px solid var(--border); padding-left: 16px; margin: 16px 0; }
+  .analogy { border-left: 2px solid var(--accent-2); background: rgba(82, 201, 143, 0.05); padding: 12px 16px; margin: 16px 0; font-size: 14px; }
+  .analogy strong { color: var(--accent-2); }
+  .model { font-family: var(--mono); font-size: 12px; color: var(--warn); margin: 8px 0 0 0; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 14px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { font-family: var(--mono); font-size: 11px; text-transform: uppercase; color: var(--text-dim); letter-spacing: 0.04em; }
+  td code { word-break: break-word; }
+  dl.glossary { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 8px 0; }
+  dl.glossary dt { font-family: var(--mono); color: var(--accent); margin-top: 12px; font-size: 13px; }
+  dl.glossary dd { margin: 2px 0 0 0; color: var(--text-dim); font-size: 14px; }
+  details { border-bottom: 1px solid var(--border); padding: 12px 0; }
+  summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  details p { color: var(--text-dim); margin: 10px 0 0 0; font-size: 14px; }
+  code, .mono { font-family: var(--mono); }
+  pre { background: var(--code-bg); border: 1px solid var(--border); padding: 12px 14px; overflow-x: auto; font-size: 13px; }
+  .lesson { border: 1px dashed var(--border); border-radius: 6px; background: rgba(63, 182, 216, 0.03); padding: 16px 18px; margin: 16px 0; }
+  .lesson-title { font-family: var(--mono); text-transform: uppercase; font-size: 12px; letter-spacing: 0.06em; display: flex; align-items: center; gap: 8px; color: var(--text-dim); margin-bottom: 14px; }
+  .step { display: flex; gap: 16px; padding: 12px 0; }
+  .step:not(:first-of-type) { border-top: 1px solid var(--border); }
+  .step-label { font-family: var(--mono); font-size: 12px; color: var(--text-dim); width: 64px; flex-shrink: 0; padding-top: 2px; }
+  .step-body { flex: 1; font-size: 14px; }
+  .formula { background: var(--code-bg); color: var(--accent-2); font-family: var(--mono); padding: 8px 12px; margin-top: 8px; display: block; font-size: 13px; white-space: pre-wrap; }
+  .bad { color: var(--danger); } .ok { color: var(--accent-2); }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); margin-bottom: 6px; }
+  .badge::before { content: ""; width: 6px; height: 6px; background: currentColor; }
+  .badge.orange { color: var(--warn); } .badge.green { color: var(--accent-2); }
+  #chat-fab { position: fixed; bottom: 24px; right: 24px; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(0,0,0,0.4); z-index: 10; }
+  #chat-fab svg { width: 22px; height: 22px; color: #06131a; }
+  #chat-panel { position: fixed; bottom: 88px; right: 24px; width: 340px; max-height: 460px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 8px; display: none; flex-direction: column; box-shadow: 0 12px 32px rgba(0,0,0,0.5); font-size: 13px; z-index: 10; }
+  #chat-panel.open { display: flex; }
+  #chat-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  #chat-header span { font-family: var(--mono); text-transform: uppercase; font-size: 11px; color: var(--text-dim); }
+  #chat-close { background: none; border: none; cursor: pointer; color: var(--text-dim); }
+  #chat-close svg { width: 14px; height: 14px; }
+  #chat-log { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .chat-msg { color: var(--text); } .chat-msg.user { color: var(--accent); }
+  #chat-input-row { display: flex; border-top: 1px solid var(--border); }
+  #chat-input { flex: 1; background: none; border: none; color: var(--text); padding: 10px 12px; font-family: var(--sans); font-size: 13px; }
+  #chat-input:focus { outline: none; }
+  #chat-send { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0 12px; }
+  #chat-key-row { padding: 10px 12px; border-top: 1px solid var(--border); display: flex; gap: 6px; }
+  #chat-key-row input { flex: 1; background: var(--code-bg); border: 1px solid var(--border); color: var(--text); padding: 6px 8px; font-family: var(--mono); font-size: 12px; }
+  #chat-key-row button { background: var(--accent); border: none; color: #06131a; padding: 0 10px; cursor: pointer; font-size: 12px; }
+  footer { color: var(--text-dim); font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; border-top: 1px solid var(--border); padding-top: 16px; }
+  @media (max-width: 820px) { nav.side { display: none; } main { padding: 24px 20px 120px 20px; } header.top { padding: 20px 20px 0 20px; } }
+</style>
+<body>
+
+<header class="top">
+  <div class="kicker">tutorial-guiado · Rollup · 07/12/2026 · sem issue (pedido direto) · plano e implementação</div>
+  <h1>Tutorial guiado no primeiro acesso, e sempre à mão no menu</h1>
+  <div class="tabbar l1" id="tabbar-l1">
+    <button data-etapa="dia1">Dia 1</button>
+    <button data-etapa="dia2">Dia 2</button>
+    <button data-etapa="pmo">PMO só leitura</button>
+  </div>
+  <div class="tabbar l2" id="tabbar-l2">
+    <button data-tipo="plano">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="14" height="14"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3v2h6V3M8 10h8M8 14h5"/></svg>
+      Plano
+    </button>
+    <button data-tipo="feito">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="14" height="14"><circle cx="12" cy="12" r="9"/><path d="M8 12l2.5 2.5L16 9"/></svg>
+      O que foi feito
+    </button>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="side" id="side-nav"></nav>
+  <main>
+
+<!-- ============================== DIA 1 · PLANO ============================== -->
+<div class="aba" data-etapa="dia1" data-tipo="plano">
+
+<section id="d1-intro">
+  <h2><span class="num">1/</span>Introdução</h2>
+  <div class="card">
+    <p>Quem entra no Rollup pela primeira vez não sabe por onde começar. A ideia é um <strong>tutorial guiado</strong>: a tela escurece, uma parte por vez fica iluminada e um balão explica para que ela serve.</p>
+    <p>Combinamos quatro regras:</p>
+    <ul>
+      <li>Ele <strong>abre sozinho no primeiro acesso</strong>, sempre. Tem "Começar" e "Pular".</li>
+      <li>Se a pessoa pular, aparece um destaque no botão do tutorial dizendo que ela pode refazer quando quiser.</li>
+      <li>Depois, ele <strong>fica no menu</strong> ("Ver tutorial"), para refazer a qualquer momento.</li>
+      <li>Cada perfil (admin, executor e PMO) tem <strong>o seu</strong> tutorial, que passa por cada tela dele.</li>
+    </ul>
+    <p>O trabalho tem dois dias.</p>
+    <ul>
+      <li><strong>Dia 1:</strong> a base, ou seja, o que o tutorial precisa para existir. Já entrega o tutorial do PMO completo, que é o menor e serve de teste da base.</li>
+      <li><strong>Dia 2:</strong> os tutoriais do admin e do executor.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="d1-glossario">
+  <h2><span class="num">2/</span>Glossário</h2>
+  <dl class="glossary">
+    <dt>Tutorial guiado (tour)</dt><dd>Uma sequência de balões que vão apontando partes reais da tela, uma por vez, com "Próximo", "Voltar" e "Pular".</dd>
+    <dt>Passo</dt><dd>Um balão do tutorial: o que ele ilumina e o texto que ele mostra.</dd>
+    <dt>Pedaço (segmento)</dt><dd>Os passos de uma mesma tela. O tutorial do admin tem um pedaço por tela: Visão geral, Projetos, Quadro…</dd>
+    <dt>Destaque (spotlight)</dt><dd>O efeito de escurecer a tela inteira e deixar só um "buraco" iluminado em volta do item explicado.</dd>
+    <dt>Popup de boas-vindas</dt><dd>A janelinha que abre antes do tutorial, com "Começar" e "Pular".</dd>
+    <dt>Perfil</dt><dd>O tipo de conta: <strong>admin</strong> (equipe Rollup), <strong>executor</strong> (quem produz os documentos) ou <strong>PMO</strong> (só acompanha).</dd>
+    <dt>Banco de dados</dt><dd>Onde o Rollup guarda tudo de forma permanente (contas, projetos, tarefas). Fica no servidor, não no computador da pessoa.</dd>
+    <dt>Navegador / localStorage</dt><dd>O navegador também guarda pequenas coisas, como o tema claro ou escuro, no <em>localStorage</em>. Esse guardado vale só para aquele computador e navegador.</dd>
+    <dt>Migration</dt><dd>Um passo que muda a estrutura do banco. Aqui ela só acrescenta um campo nas contas: "viu o tutorial em".</dd>
+    <dt>API / rota</dt><dd>O "balcão" do servidor. A tela pede coisas a ele por endereços, como <code>/auth/tutorial</code>.</dd>
+    <dt>Sessão</dt><dd>As informações que o servidor devolve no login sobre quem está entrando: nome, perfil e, agora, se já viu o tutorial.</dd>
+    <dt>Estado central</dt><dd>Um único lugar, na tela, que lembra em que ponto do tutorial a pessoa está. Todas as telas consultam esse lugar.</dd>
+    <dt>Etiqueta <code>data-tour</code></dt><dd>Uma marca invisível colocada num item da tela, como <code>data-tour="quadro-filtros"</code>, para o tutorial saber o que iluminar.</dd>
+    <dt>MUI</dt><dd>A biblioteca de componentes visuais que o Rollup já usa (botões, janelas, balões).</dd>
+    <dt>Linha de exemplo</dt><dd>Uma linha falsa, marcada com o selo "Exemplo", que só aparece durante o tutorial numa lista vazia, para a explicação ter o que mostrar.</dd>
+    <dt>Rede / chamada ao servidor</dt><dd>Quando a tela pede algo ao servidor. A linha de exemplo nunca pode gerar uma.</dd>
+    <dt>Permissão (credencial)</dt><dd>Uma autorização que um perfil tem, como "ver o próprio trabalho" ou "ler o que o admin lê" (<code>OVERSIGHT_READ</code>). Cada endereço do servidor diz quais credenciais aceita.</dd>
+    <dt>Porteiro (guard)</dt><dd>A parte do servidor que, antes de cada pedido, confere se o perfil de quem pede tem a credencial que o endereço exige.</dd>
+    <dt>Leitura (GET) e gravação</dt><dd><code>GET</code> é o tipo de pedido que só lê. Criar, editar e apagar usam outros tipos (<code>POST</code>, <code>PATCH</code>, <code>DELETE</code>), que continuam só do admin.</dd>
+    <dt>403</dt><dd>A resposta do servidor para "você não tem permissão para isso".</dd>
+    <dt><code>priceCents</code></dt><dd>O preço de cada documento do projeto, em centavos. É o valor que não pode chegar ao PMO.</dd>
+    <dt>Teste e2e</dt><dd>Teste "de ponta a ponta": liga o servidor de verdade com um banco de teste e faz os pedidos como uma pessoa faria.</dd>
+    <dt>Drift</dt><dd>Diferença entre o banco que as migrations criam e o que o código espera. "Sem drift" quer dizer que não ficou nada faltando.</dd>
+    <dt>Code review</dt><dd>A revisão do código antes de entregar, procurando defeitos.</dd>
+  </dl>
+</section>
+
+<section id="d1-origem">
+  <h2><span class="num">3/</span>Origem do pedido</h2>
+  <div class="card">
+    <p>O pedido foi feito direto na conversa, sem issue: "Esse tutorial tem que aparecer a primeira vez que o usuário entra obrigatoriamente. E depois ele fica de lado sempre quando a pessoa quiser ver de novo".</p>
+    <p>Respostas às perguntas feitas antes do plano:</p>
+    <table>
+      <tr><th>Pergunta</th><th>Resposta</th></tr>
+      <tr><td>Quais perfis têm tutorial?</td><td>Os três: admin, executor e PMO.</td></tr>
+      <tr><td>Dá para pular?</td><td>Sim. Abre sempre no primeiro acesso, mas tem "Pular".</td></tr>
+      <tr><td>Tamanho</td><td>Passa por cada tela do perfil, continuando de uma tela para a outra.</td></tr>
+      <tr><td>Ao pular</td><td>Mostrar que dá para refazer a qualquer momento, apontando onde clicar.</td></tr>
+    </table>
+  </div>
+</section>
+
+<section id="d1-problema">
+  <h2><span class="num">4/</span>O problema</h2>
+  <div class="card">
+    <p>Hoje não existe nada parecido no Rollup. Também <strong>não há onde guardar</strong> "essa pessoa já viu". A única preferência guardada é o tema claro ou escuro, e ela fica no navegador.</p>
+    <p>Se o "já viu" também ficasse no navegador, o tutorial abriria de novo cada vez que a pessoa usasse outro computador ou o celular. Isso contraria o "só na primeira vez".</p>
+  </div>
+  <div class="analogy"><strong>Analogia:</strong> é como anotar "já fiz o treinamento" num post-it colado no monitor. Se a pessoa troca de mesa, o post-it fica para trás. Anotar na ficha do funcionário (o banco) acompanha a pessoa aonde ela for.</div>
+</section>
+
+<section id="d1-quadro">
+  <h2><span class="num">5/</span>Como o tutorial se comporta, passo a passo</h2>
+  <div class="lesson">
+    <div class="lesson-title">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="16" height="16"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/></svg>
+      Quadro de aula · uma executora chamada Ana
+    </div>
+    <div class="step"><div class="step-label">Passo 1</div><div class="step-body">Ana troca a senha provisória e entra pela primeira vez. A sessão diz: <code>viu o tutorial = não</code>.
+      <span class="formula">viu o tutorial? não  →  abre o popup "Bem-vinda ao Rollup"</span></div></div>
+    <div class="step"><div class="step-label">Passo 2</div><div class="step-body"><span class="badge orange">Caminho A · ela pula</span><br>O banco grava "viu em 07/12". A tela escurece só em volta do botão <strong>"Ver tutorial"</strong>, com o balão: "Quando quiser, é só clicar aqui para ver o tutorial de novo". Ela clica em "Entendi" e segue.
+      <span class="formula">banco: viu o tutorial = 07/12  ✓   (não abre sozinho nunca mais)</span></div></div>
+    <div class="step"><div class="step-label">Passo 3</div><div class="step-body"><span class="badge green">Caminho B · ela começa</span><br>O banco também grava "viu em 07/12", e o tutorial roda.
+      <span class="formula">Minhas atividades: passo 1 de 8 → … → passo 5 de 8 (ilumina "Meu painel" no menu)</span></div></div>
+    <div class="step"><div class="step-label">Passo 4</div><div class="step-body">Ela clica no item real "Meu painel" do menu, ou no botão "Ir para Meu painel" do balão. A página muda e o tutorial <strong>continua sozinho</strong>, sem perguntar de novo.
+      <span class="formula">estado central: pedaço = "Meu painel", passo 6 de 8</span></div></div>
+    <div class="step"><div class="step-label">Passo 5</div><div class="step-body">Semanas depois, Ana clica em "Ver tutorial". Abre: "Quer refazer o tutorial?". Ela pula, e nada muda no banco.
+      <span class="formula">refazer + pular  →  banco intacto, destaque no botão "Ver tutorial" de novo</span></div></div>
+  </div>
+  <div class="card"><p>Resumo: o tutorial abre sozinho <strong>uma vez por conta</strong>. Começar ou pular, os dois contam como "visto", porque o objetivo é ele ter aparecido. Depois disso, ele só volta quando a pessoa pede, pelo botão. Ao pular, o próprio tutorial mostra onde fica esse botão.</p></div>
+</section>
+
+<section id="d1-solucao">
+  <h2><span class="num">6/</span>A solução do Dia 1</h2>
+  <div class="card">
+    <p><strong>1. Banco e API.</strong>
+    <ul>
+      <li>Um campo novo em cada conta, <code>tutorial_seen_at</code> ("viu o tutorial em").</li>
+      <li>O login passa a dizer se a pessoa viu.</li>
+      <li>Uma rota nova, <code>POST /auth/tutorial</code>, marca como visto. Ela vale para os três perfis e só mexe na conta de quem chamou.</li>
+      <li>Quem já usa o Rollup hoje começa com o campo vazio, então <strong>também vê uma vez</strong>.</li>
+    </ul></p>
+    <p><strong>2. Estado central.</strong> Um "cérebro" do tutorial, compartilhado pelo app inteiro, lembra:
+    <ul>
+      <li>qual perfil;</li>
+      <li>qual pedaço e qual passo;</li>
+      <li>se está rodando;</li>
+      <li>se o popup está aberto, e se abriu sozinho ou pelo botão.</li>
+    </ul>
+    Ele também guarda uma marca para não abrir o popup duas vezes na mesma visita, quando a tela se redesenha.</p>
+    <p><strong>3. Popup.</strong>
+    <ul>
+      <li>No primeiro acesso: "Bem-vindo(a)… leva uns 2 minutos. Ele só abre sozinho desta vez; depois fica em <em>Ver tutorial</em>, no menu".</li>
+      <li>Pelo botão: só "Quer refazer o tutorial?", sem repetir a explicação de "só desta vez".</li>
+    </ul></p>
+    <p><strong>4. Destaque (spotlight).</strong>
+    <ul>
+      <li>Escurece a tela, recorta o item e mostra o balão com "Voltar", "Próximo", "Pular" e "3 de 8".</li>
+      <li>Acompanha a rolagem e o tamanho da janela.</li>
+      <li>Responde ao teclado: Esc fecha, e o foco vai para o balão.</li>
+      <li>Segue o tema escuro.</li>
+      <li>Se o item não existir naquele momento, o balão fica no centro e o tutorial não trava.</li>
+      <li>Feito com o MUI, <strong>sem biblioteca nova</strong>.</li>
+    </ul></p>
+    <p><strong>5. Botão "Ver tutorial".</strong> É um item no menu lateral, sempre visível, abaixo dos outros. No celular, também fica como ícone na barra de cima, porque lá o menu fica escondido.</p>
+    <p><strong>6. Tutorial do PMO completo:</strong>
+    <ul>
+      <li>o que é o Painel;</li>
+      <li>as segmentações (um clique, Ctrl, Shift, funil);</li>
+      <li>"Limpar filtros";</li>
+      <li>a tabela ✓/✗;</li>
+      <li>o gráfico;</li>
+      <li>o botão "Ver tutorial".</li>
+    </ul>
+    Se a planilha ainda não foi importada, o passo explica o aviso de "ainda não importada".</p>
+  </div>
+  <div class="analogy"><strong>Por que sem biblioteca pronta?</strong> O Rollup não tem nenhuma instalada, e as regras do projeto pedem para não trazer peça nova sem necessidade. Uma biblioteca pronta também chega com a "cara" dela, que destoaria do tema escuro do Rollup. O MUI, que já está no projeto, tem tudo o que é preciso.</div>
+</section>
+
+<section id="d1-arquivos">
+  <h2><span class="num">7/</span>Mapa arquivo por arquivo</h2>
+  <table>
+    <tr><th>Arquivo</th><th>Hoje</th><th>Depois</th><th>Por quê</th></tr>
+    <tr><td><code>api/src/modules/users/entities/user.entity.ts</code></td><td>Conta com nome, perfil, senha provisória…</td><td>Novo campo <code>tutorialSeenAt</code></td><td>Lembrar "já viu" na conta</td></tr>
+    <tr><td><code>api/src/migrations/&lt;novo&gt;</code></td><td>—</td><td>Gerada com <code>migration:generate</code>, só acrescenta a coluna</td><td>Mudar o banco de forma controlada</td></tr>
+    <tr><td><code>api/src/modules/auth/services/auth.service.ts</code></td><td><code>sessionUser</code> devolve nome, perfil, empresa e senha provisória</td><td>Devolve também <code>tutorialSeen</code>, e ganha "marcar como visto"</td><td>A tela sabe no login se abre o popup</td></tr>
+    <tr><td><code>api/src/modules/auth/controllers/auth.controller.ts</code></td><td>Tem <code>/auth/me</code></td><td>Nova rota <code>POST /auth/tutorial</code>, com a mesma permissão do <code>/auth/me</code></td><td>Vale para os três perfis</td></tr>
+    <tr><td><code>api/test/auth.e2e-spec.ts</code></td><td>Testes de login</td><td>Teste novo: marcar como visto por perfil, só a própria conta</td><td>Garantir a regra</td></tr>
+    <tr><td><code>front/src/features/tour/TourContext.tsx</code></td><td>—</td><td>Novo: o estado central</td><td>Um lugar só para a lógica</td></tr>
+    <tr><td><code>front/src/features/tour/TourSpotlight.tsx</code></td><td>—</td><td>Novo: destaque e balão</td><td>Reaproveitado por todas as telas</td></tr>
+    <tr><td><code>front/src/features/tour/TourWelcome.tsx</code></td><td>—</td><td>Novo: popup</td><td>Começar e Pular</td></tr>
+    <tr><td><code>front/src/features/tour/steps.ts</code></td><td>—</td><td>Novo: textos dos passos (PMO no Dia 1)</td><td>Textos num lugar só</td></tr>
+    <tr><td><code>front/src/shared/api/client.ts</code>, <code>context/AuthContext.tsx</code></td><td>Sessão sem "viu o tutorial"</td><td>Com <code>tutorialSeen</code> e atualização ao marcar</td><td>A tela lê o campo novo</td></tr>
+    <tr><td><code>front/src/components/shells/AppShell.tsx</code></td><td>Menu lateral e barra do celular</td><td>Item "Ver tutorial", ícone no celular, etiquetas nos itens do menu</td><td>Botão fixo e continuidade entre telas</td></tr>
+    <tr><td><code>front/src/features/pmo/ExcelPanel.tsx</code>, <code>pages/pmo/PmoHomePage.tsx</code></td><td>Painel do PMO</td><td>Etiquetas <code>data-tour</code></td><td>O que o tutorial do PMO ilumina</td></tr>
+    <tr><td><code>docs/DECISOES.md</code></td><td>Decisões até I75</td><td>I76: tutorial guiado</td><td>Registro</td></tr>
+  </table>
+</section>
+
+<section id="d1-linhas">
+  <h2><span class="num">8/</span>Mapa linha por linha</h2>
+  <table>
+    <tr><th>Onde</th><th>Linhas hoje</th><th>O que entra</th></tr>
+    <tr><td><code>user.entity.ts</code></td><td>52-53 (<code>mustChangePassword</code>)</td><td>Logo abaixo, a coluna <code>tutorial_seen_at</code> (data e hora, pode ser vazia)</td></tr>
+    <tr><td><code>auth.service.ts</code>, <code>sessionUser</code></td><td>471-480</td><td>Mais um campo: <code>tutorialSeen: user.tutorialSeenAt !== null</code></td></tr>
+    <tr><td><code>auth.controller.ts</code>, <code>me</code></td><td>175-181</td><td>Ao lado, <code>markTutorialSeen</code>, com os mesmos decoradores de permissão</td></tr>
+    <tr><td><code>AppShell.tsx</code>, <code>SideNav</code></td><td>148-217 (menu), 219-276 (rodapé)</td><td>Item "Ver tutorial" entre o menu e o rodapé; <code>data-tour="nav-…"</code> em cada item do menu</td></tr>
+    <tr><td><code>AppShell.tsx</code>, barra do celular</td><td>306-324</td><td>Ícone "Ver tutorial" ao lado do botão de menu</td></tr>
+    <tr><td><code>AppShell.tsx</code>, <code>AppShell</code></td><td>298-383</td><td>Monta o popup e o destaque uma vez só, para todas as telas</td></tr>
+  </table>
+  <pre><code>// auth.service.ts, sessionUser (depois)
+mustChangePassword: user.mustChangePassword,
+tutorialSeen: user.tutorialSeenAt !== null,</code></pre>
+  <div class="card"><p>A primeira linha já existe. A segunda é a novidade: transforma "data em que viu, ou vazio" em sim ou não. A tela só precisa saber <em>se</em> a pessoa viu, não <em>quando</em>.</p></div>
+</section>
+
+<section id="d1-validar">
+  <h2><span class="num">9/</span>Como validar</h2>
+  <ul>
+    <li>Testes de API: a rota marca a conta de quem chamou, funciona para os três perfis e não funciona sem login.</li>
+    <li>Migration conferida, sem nada além da coluna nova.</li>
+    <li>No navegador, com a conta PMO do seed:
+      <ul>
+        <li>o tutorial abre sozinho;</li>
+        <li>pular mostra o destaque no botão;</li>
+        <li>recarregar a página não reabre;</li>
+        <li>"Ver tutorial" refaz desde o começo;</li>
+        <li>no celular (390 px), o ícone aparece na barra de cima.</li>
+      </ul>
+    </li>
+  </ul>
+</section>
+
+<section id="d1-faq">
+  <h2><span class="num">10/</span>Perguntas frequentes</h2>
+  <details><summary>Quem já usa o Rollup vai ver o tutorial?</summary><p>Sim, uma vez, no próximo acesso. O tutorial é novidade para todos. Se preferir que só contas novas vejam, a migration pode marcar as contas existentes como "já viu".</p></details>
+  <details><summary>Se eu pular sem querer, perdi o tutorial?</summary><p>Não. O próprio tutorial mostra o botão "Ver tutorial", que fica no menu para sempre.</p></details>
+  <details><summary>Ele abre de novo em outro computador?</summary><p>Não. O "já viu" fica na conta, no banco, e não no navegador.</p></details>
+  <details><summary>E quem entra com senha provisória?</summary><p>Primeiro troca a senha, como hoje. O tutorial abre depois, já dentro do sistema.</p></details>
+  <details><summary>Se um botão da tela mudar de lugar, o tutorial quebra?</summary><p>Não. Ele procura pela etiqueta <code>data-tour</code>, não pela posição nem pela cor. Se a etiqueta sumir, o balão aparece no centro e segue.</p></details>
+</section>
+
+</div>
+
+<!-- ============================== DIA 2 · PLANO ============================== -->
+<div class="aba" data-etapa="dia2" data-tipo="plano">
+
+<section id="d2-intro">
+  <h2><span class="num">1/</span>Introdução</h2>
+  <div class="card"><p>Com a base pronta no Dia 1, o Dia 2 escreve os dois tutoriais maiores (admin e executor), faz o tutorial <strong>continuar de uma tela para a outra</strong> e cria a <strong>linha de exemplo</strong> para o executor que ainda não tem tarefa. Os termos estão no glossário do Dia 1.</p></div>
+</section>
+
+<section id="d2-admin">
+  <h2><span class="num">2/</span>Tutorial do admin (cerca de 20 passos)</h2>
+  <table>
+    <tr><th>Tela</th><th>O que é explicado</th><th>Último passo leva para</th></tr>
+    <tr><td>Visão geral</td><td>Boas-vindas, os números do rollout, o menu</td><td>"Projetos e sites"</td></tr>
+    <tr><td>Projetos e sites</td><td>A lista de projetos, "Novo projeto", o que tem dentro de um projeto (sites, importar planilha, PMO do projeto, configuração do pipeline, SLA e valores)</td><td>"Quadro"</td></tr>
+    <tr><td>Quadro</td><td>Filtros, colunas e arrastar o cartão, "Selecionar tarefas" (atribuir, remover executor, excluir)</td><td>"Painel PMO"</td></tr>
+    <tr><td>Painel PMO</td><td>Abas "Visão do Rollup" e "Como no Excel", Filtros do Painel, esteira</td><td>"Executores"</td></tr>
+    <tr><td>Executores</td><td>"Novo executor": cadastrar ou mandar o link de acesso</td><td>"Financeiro"</td></tr>
+    <tr><td>Financeiro</td><td>Valores por executor, "Fechar mês", fechamentos</td><td>Fim: Usuários e Cadastros no menu, e o botão "Ver tutorial"</td></tr>
+  </table>
+</section>
+
+<section id="d2-executor">
+  <h2><span class="num">3/</span>Tutorial do executor (cerca de 8 passos)</h2>
+  <table>
+    <tr><th>Tela</th><th>O que é explicado</th><th>Último passo leva para</th></tr>
+    <tr><td>Minhas atividades</td><td>Os números, as abas (Para fazer, Atrasadas, Em revisão, Todas), a busca, uma linha da lista. Clicando nela abre a atividade, onde se baixa o pacote, envia o arquivo, informa a previsão e responde pendências.</td><td>"Meu painel"</td></tr>
+    <tr><td>Meu painel</td><td>A receber, pagamentos recebidos</td><td>Fim: o botão "Ver tutorial"</td></tr>
+  </table>
+</section>
+
+<section id="d2-continuidade">
+  <h2><span class="num">4/</span>Continuar de uma tela para a outra</h2>
+  <div class="card">
+    <ul>
+      <li>O último passo de cada tela ilumina o <strong>item real do menu</strong>, e o clique nele passa pelo escurecido.</li>
+      <li>O balão também tem "Ir para &lt;tela&gt;", que funciona sempre, inclusive no celular, onde o menu está escondido.</li>
+      <li>Quando a página nova abre, ela consulta o estado central ("estou no pedaço Quadro") e mostra os próprios passos, sem popup no meio.</li>
+      <li>Se a pessoa sair do caminho (por exemplo, abrir outra tela pelo menu), o tutorial fecha como se tivesse pulado.</li>
+    </ul>
+  </div>
+  <div class="analogy"><strong>Analogia:</strong> é um guia de museu. Em cada sala, ele explica as obras dali. No fim da sala, aponta a porta da próxima e espera você atravessar. Na sala nova, ele continua de onde parou, sem perguntar de novo se você quer a visita.</div>
+</section>
+
+<section id="d2-exemplo">
+  <h2><span class="num">5/</span>Lista vazia: a linha de exemplo</h2>
+  <table>
+    <tr><th>Situação</th><th>Sem o exemplo</th><th>Com o exemplo</th></tr>
+    <tr><td>Executor novo, sem tarefas</td><td>O passo "uma linha da lista" iluminaria uma lista vazia</td><td>Aparece uma linha com o selo <strong>"Exemplo"</strong> e o número "A fazer" mostra 1</td></tr>
+    <tr><td>Clicar na linha de exemplo</td><td>—</td><td>Não abre nada nem chama o servidor. O bloqueio está no código, não só no visual.</td></tr>
+    <tr><td>Avançar, pular ou fechar</td><td>—</td><td>A linha some e a tela volta exatamente ao que era</td></tr>
+    <tr><td>Executor que já tem tarefas</td><td>—</td><td>Sem exemplo: o tutorial usa a primeira linha real</td></tr>
+  </table>
+  <div class="card"><p>Para admin e PMO não há dado inventado. Se a tela estiver vazia (sem projeto, sem planilha), o passo mostra o próprio aviso de vazio e explica o que fazer.</p></div>
+</section>
+
+<section id="d2-arquivos">
+  <h2><span class="num">6/</span>Mapa arquivo por arquivo</h2>
+  <table>
+    <tr><th>Arquivo</th><th>O que entra</th><th>Por quê</th></tr>
+    <tr><td><code>front/src/features/tour/steps.ts</code></td><td>Passos do admin e do executor</td><td>Textos num lugar só</td></tr>
+    <tr><td><code>front/src/features/tour/demo.ts</code></td><td>A linha de exemplo, com id começando por <code>__demo_</code></td><td>Nunca confundir com dado real</td></tr>
+    <tr><td><code>pages/admin/AdminHomePage.tsx</code> (números, linha 106)</td><td>Etiquetas <code>data-tour</code></td><td>Alvos do tutorial</td></tr>
+    <tr><td><code>pages/admin/projects/ProjectsPage.tsx</code> ("Novo projeto", linha 179; lista, linha 188)</td><td>Etiquetas</td><td>Alvos do tutorial</td></tr>
+    <tr><td><code>pages/admin/BoardPage.tsx</code> (filtros e "Selecionar tarefas")</td><td>Etiquetas</td><td>Alvos do tutorial</td></tr>
+    <tr><td><code>pages/admin/PmoPage.tsx</code> (abas, linhas 118-121) e <code>features/pmo/PmtsPicker.tsx</code> (<code>PmoSlicerBar</code>, linha 36)</td><td>Etiquetas</td><td>Alvos do tutorial</td></tr>
+    <tr><td><code>pages/admin/PartnersPage.tsx</code> ("Novo executor", linha 205)</td><td>Etiqueta</td><td>Alvo do tutorial</td></tr>
+    <tr><td><code>pages/admin/FinancePage.tsx</code> ("Fechar mês", linha 92; "Por executor", linha 116)</td><td>Etiquetas</td><td>Alvos do tutorial</td></tr>
+    <tr><td><code>pages/partner/PartnerHomePage.tsx</code> (números, linhas 99-109; lista, linhas 150-165)</td><td>Etiquetas e linha de exemplo</td><td>Lista vazia</td></tr>
+    <tr><td><code>pages/partner/PartnerDashboardPage.tsx</code></td><td>Etiquetas</td><td>Alvos do tutorial</td></tr>
+    <tr><td><code>front/src/features/tour/tour.test.ts</code></td><td>Testes: avançar, pular no automático e no manual, retomar na tela seguinte</td><td>Garantir as regras</td></tr>
+  </table>
+</section>
+
+<section id="d2-validar">
+  <h2><span class="num">7/</span>Como validar</h2>
+  <ul>
+    <li>Rodar build, lint e testes da API e do front.</li>
+    <li>No navegador, com as contas do seed:
+      <ul>
+        <li>admin percorrendo as seis telas pelo clique no menu;</li>
+        <li>executor com tarefas;</li>
+        <li>executor sem tarefas, conferindo o exemplo: aparece com selo, some ao avançar e não gera chamada ao servidor na aba Network;</li>
+        <li>pular no meio, sem nada "grudado" na tela;</li>
+        <li>celular (390 px).</li>
+      </ul>
+    </li>
+    <li>Rodar o <code>/code-review</code> e corrigir os achados.</li>
+  </ul>
+</section>
+
+<section id="d2-faq">
+  <h2><span class="num">8/</span>Perguntas frequentes</h2>
+  <details><summary>A linha de exemplo pode ir para algum relatório?</summary><p>Não. Ela só existe na tela, durante o tutorial. Nunca vai para o servidor e não tem botão que funcione.</p></details>
+  <details><summary>Usuários e Cadastros ficam de fora?</summary><p>Ficam no último passo do admin, que aponta os dois no menu. Passar por elas deixaria o tutorial longo demais para o primeiro contato.</p></details>
+  <details><summary>E a página de uma atividade?</summary><p>O tutorial do executor explica, na linha da lista, o que existe lá dentro. Não entra nela, porque um executor novo ainda não tem atividade para abrir.</p></details>
+</section>
+
+</div>
+
+
+<!-- ============================== DIA 1 · O QUE FOI FEITO ============================== -->
+<div class="aba" data-etapa="dia1" data-tipo="feito">
+
+<section id="d1f-intro">
+  <h2><span class="num">1/</span>O que ficou pronto</h2>
+  <div class="card">
+    <p>A base do tutorial saiu como o plano previa:</p>
+    <ul>
+      <li>o "já viu" é guardado na conta;</li>
+      <li>o popup tem "Começar" e "Pular";</li>
+      <li>o destaque tem balão;</li>
+      <li>o botão "Ver tutorial" está no menu e, no celular, também na barra de cima;</li>
+      <li>o tutorial do PMO ficou completo.</li>
+    </ul>
+    <p>Não foi instalada nenhuma biblioteca nova: tudo foi feito com o MUI, que já estava no projeto. Os termos técnicos estão no glossário do Dia 1 › Plano.</p>
+  </div>
+</section>
+
+<section id="d1f-arquivos">
+  <h2><span class="num">2/</span>Arquivo por arquivo</h2>
+  <table>
+    <tr><th>Arquivo</th><th>O que foi feito</th><th>Por quê</th></tr>
+    <tr><td><code>api/src/modules/users/entities/user.entity.ts</code> (linhas 58-60)</td><td>Coluna <code>tutorial_seen_at</code>: data e hora, pode ficar vazia</td><td>"Já viu" na conta, não no navegador</td></tr>
+    <tr><td><code>api/src/migrations/1796679357661-UserTutorialSeen.ts</code></td><td>Gerada com <code>migration:generate</code>. Só acrescenta a coluna (<code>up</code>) e só a remove (<code>down</code>).</td><td>Mudança de banco controlada</td></tr>
+    <tr><td><code>api/src/modules/auth/services/auth.service.ts</code></td><td>A sessão diz <code>tutorialSeen</code>. Também ganhou <code>markTutorialSeen</code>.</td><td>A tela sabe, já no login, se abre o popup</td></tr>
+    <tr><td><code>api/src/modules/auth/controllers/auth.controller.ts</code> (final do arquivo)</td><td>Rota <code>POST /auth/tutorial</code>, com a mesma permissão de "quem sou eu"</td><td>Vale para os três perfis</td></tr>
+    <tr><td><code>front/src/features/tour/tour.ts</code></td><td>Modelo dos passos e as regras:
+      <ul>
+        <li>"próxima tela" (<code>stepsOf</code>);</li>
+        <li>"passo X de Y" (<code>positionOf</code>);</li>
+        <li>"mudou de página: continua, avança ou encerra" (<code>afterNavigation</code>).</li>
+      </ul></td><td>Regras puras, fáceis de testar</td></tr>
+    <tr><td><code>front/src/features/tour/TourContext.tsx</code></td><td>O estado central: popup, passo atual, pulo, destaque de "Ver tutorial" depois de pular</td><td>Um lugar só para a lógica</td></tr>
+    <tr><td><code>front/src/features/tour/TourSpotlight.tsx</code></td><td>Escurece a tela, recorta o item e posiciona o balão. Responde ao Esc e à rolagem. Se o item não existir, coloca o balão no centro.</td><td>Reaproveitado por todas as telas</td></tr>
+    <tr><td><code>front/src/features/tour/TourWelcome.tsx</code></td><td>O popup, com texto diferente para o primeiro acesso e para o "refazer"</td><td>Começar e Pular</td></tr>
+    <tr><td><code>front/src/context/AuthContext.tsx</code> (linhas 118-121), <code>shared/api/client.ts</code></td><td>A sessão da tela ganhou <code>tutorialSeen</code> e "marcar como visto"</td><td>A tela lê o campo novo</td></tr>
+    <tr><td><code>front/src/components/shells/AppShell.tsx</code></td><td>
+      <ul>
+        <li>Item "Ver tutorial" (linha 184) e ícone na barra do celular (<code>TourIconButton</code>, linha 312).</li>
+        <li>Etiqueta <code>data-tour</code> em cada item do menu.</li>
+        <li>O estilo do item de menu virou uma constante (<code>NAV_ITEM</code>), usada também pelo botão.</li>
+      </ul></td><td>Botão fixo e continuidade entre telas</td></tr>
+  </table>
+</section>
+
+<section id="d1f-codigo">
+  <h2><span class="num">3/</span>O trecho que decide "abre sozinho ou não"</h2>
+  <pre><code>// TourContext.tsx
+const start = () => {
+  if (welcome === 'auto') markTutorialSeen();
+  ...
+};
+const skipWelcome = () => {
+  ...
+  if (welcome === 'auto') markTutorialSeen();
+};</code></pre>
+  <div class="card">
+    <ul>
+      <li><code>welcome === 'auto'</code> quer dizer que o popup abriu sozinho (primeiro acesso).</li>
+      <li>Só nesse caso, começar ou pular grava "viu" na conta (<code>markTutorialSeen</code>).</li>
+      <li>Quando a pessoa abre pelo botão "Ver tutorial", o popup vem com <code>'manual'</code> e nada é gravado.</li>
+    </ul>
+    <p>Para não abrir o popup duas vezes quando a tela se redesenha, uma marca em memória (<code>autoOpened</code>, linha 35) lembra que ele já abriu nesta visita.</p>
+  </div>
+  <pre><code>-- auth.service.ts, markTutorialSeen
+UPDATE users SET tutorial_seen_at = COALESCE(tutorial_seen_at, now()) WHERE id = $1</code></pre>
+  <div class="card"><p><code>COALESCE</code> significa "se já tem data, mantém a primeira". Pedir "marcar como visto" duas vezes não muda a data. O <code>WHERE id = $1</code> usa o id de quem está logado, então ninguém marca a conta de outra pessoa.</p></div>
+</section>
+
+<section id="d1f-diferencas">
+  <h2><span class="num">4/</span>O que saiu diferente do plano</h2>
+  <table>
+    <tr><th>No plano</th><th>Como ficou</th><th>Motivo</th></tr>
+    <tr><td>O tutorial do PMO explicava só o Painel PMO (a planilha)</td><td>Foi reescrito depois, na etapa "PMO só leitura": hoje passa por cinco telas</td><td>O PMO passou a ver tudo o que o admin vê</td></tr>
+    <tr><td>Etiquetas em <code>ExcelPanel.tsx</code> e <code>PmoHomePage.tsx</code></td><td>As de <code>ExcelPanel.tsx</code> foram desfeitas, e <code>PmoHomePage.tsx</code> foi apagada</td><td>O tutorial novo do PMO aponta as abas e os filtros do Painel PMO, que é a mesma tela do admin</td></tr>
+    <tr><td>Se o item não existir, balão no centro</td><td>Mantido. O balão espera 0,7 s pelo item (a tela pode estar carregando) antes de ir para o centro.</td><td>Evitar o balão "piscando" no centro enquanto a lista carrega</td></tr>
+  </table>
+</section>
+
+<section id="d1f-validacao">
+  <h2><span class="num">5/</span>Validação</h2>
+  <table>
+    <tr><th>O que</th><th>Resultado</th></tr>
+    <tr><td>Testes da API (unitários e e2e)</td><td>Tudo passou. O e2e de login confere três coisas: <code>tutorialSeen</code> começa falso; marcar muda só a própria conta; marcar de novo não troca a data.</td></tr>
+    <tr><td>Migration</td><td>Só a coluna nova. A checagem de sobras ("drift") não achou diferença.</td></tr>
+    <tr><td>Testes da tela (<code>tour.test.ts</code>, <code>TourContext.test.tsx</code>)</td><td>Passaram. Cobrem: abre sozinho, pular conta como visto, refazer e pular não grava, Esc fecha, sair da tela encerra.</td></tr>
+    <tr><td>Navegador</td><td>Confirmado no navegador:
+      <ul>
+        <li>abre sozinho;</li>
+        <li>pular mostra o destaque em "Ver tutorial";</li>
+        <li>recarregar não reabre;</li>
+        <li>no celular (390 px) o ícone aparece na barra de cima, sem rolagem para o lado.</li>
+      </ul></td></tr>
+  </table>
+</section>
+
+<section id="d1f-daily">
+  <h2><span class="num">6/</span><span class="kicker" style="display:inline">Daily update</span></h2>
+  <div class="card"><p>Ontem eu fiz a base do tutorial guiado. A conta agora lembra se a pessoa já viu o tutorial. No primeiro acesso ele abre sozinho, com as opções de começar ou pular. Se a pessoa pular, o sistema mostra onde fica o botão para ver de novo. Hoje eu vou montar os tutoriais do admin e do executor, passando de uma tela para a outra.</p></div>
+</section>
+
+</div>
+
+<!-- ============================== DIA 2 · O QUE FOI FEITO ============================== -->
+<div class="aba" data-etapa="dia2" data-tipo="feito">
+
+<section id="d2f-intro">
+  <h2><span class="num">1/</span>O que ficou pronto</h2>
+  <div class="card">
+    <ul>
+      <li><strong>Admin:</strong> seis telas (Visão geral, Projetos e sites, Quadro, Painel PMO, Executores e Financeiro).</li>
+      <li><strong>Executor:</strong> duas telas (Minhas atividades e Meu painel), em 8 passos.</li>
+    </ul>
+    <p>O último passo de cada tela ilumina o item real do menu. Clicar nele, ou em "Ir para &lt;tela&gt;" no balão, abre a próxima tela, e o tutorial continua sozinho.</p>
+  </div>
+</section>
+
+<section id="d2f-arquivos">
+  <h2><span class="num">2/</span>Arquivo por arquivo</h2>
+  <table>
+    <tr><th>Arquivo</th><th>O que foi feito</th></tr>
+    <tr><td><code>front/src/features/tour/steps.ts</code></td><td>Os passos de cada perfil, um pedaço por tela (<code>key: 'home'</code>, <code>'projects'</code>, <code>'board'</code>…)</td></tr>
+    <tr><td><code>front/src/features/tour/demo.ts</code></td><td>A linha de exemplo. O id começa com <code>__demo_</code>, e <code>isDemo</code> reconhece essa linha.</td></tr>
+    <tr><td><code>pages/partner/PartnerHomePage.tsx</code> (linhas 98-105, 179)</td><td>
+      <ul>
+        <li>A linha de exemplo só aparece com o tutorial nesse pedaço e a lista vazia.</li>
+        <li>O número "A fazer" soma 1 junto.</li>
+        <li>Clicar na linha não abre nada (<code>if (!isDemo(a)) navigate(...)</code>).</li>
+        <li>A linha tem o selo "Exemplo".</li>
+      </ul></td></tr>
+    <tr><td><code>pages/admin/*</code>, <code>pages/partner/PartnerDashboardPage.tsx</code>, <code>shared/ui/Layout.tsx</code>, <code>shared/ui/Feedback.tsx</code></td><td>Etiquetas <code>data-tour</code> nos itens explicados. <code>Panel</code> e <code>StatsRail</code> aceitam a etiqueta direto (<code>tour="..."</code>).</td></tr>
+    <tr><td><code>docs/DECISOES.md</code></td><td>Decisão I76: tutorial guiado</td></tr>
+  </table>
+  <pre><code>// PartnerHomePage.tsx
+const demo = useMemo(() =&gt;
+  (tour?.activeSegment === 'activities' &amp;&amp; list.data?.items.length === 0 ? [demoActivity()] : null),
+  [tour?.activeSegment, list.data]);
+const rows = demo ?? list.data?.items ?? [];</code></pre>
+  <div class="card">
+    <p>A linha de exemplo só existe quando as duas condições valem juntas:</p>
+    <ul>
+      <li>o tutorial está explicando a lista (<code>activeSegment === 'activities'</code>);</li>
+      <li>a lista real está vazia.</li>
+    </ul>
+    <p>Quando o tutorial sai desse pedaço, <code>demo</code> volta a ser vazio e a tela mostra de novo só os dados reais.</p>
+  </div>
+</section>
+
+<section id="d2f-validacao">
+  <h2><span class="num">3/</span>Validação</h2>
+  <table>
+    <tr><th>Caso</th><th>Resultado</th></tr>
+    <tr><td>Admin, com dados reais</td><td>Abre sozinho. Pular mostra o destaque em "Ver tutorial", e recarregar não reabre. Percorre as seis telas.</td></tr>
+    <tr><td>Executor com tarefas</td><td>Usa a primeira linha real, sem exemplo. O clique no item real "Meu painel" continua o tutorial em "6 de 8".</td></tr>
+    <tr><td>Celular (390 px)</td><td>Sem rolagem para o lado. O ícone da barra de cima abre "Quer refazer o tutorial?". "Ir para Meu painel" funciona.</td></tr>
+    <tr><td>Executor sem nenhuma tarefa (linha de exemplo)</td><td><strong>Não testado no navegador</strong>, porque não havia uma conta assim com senha conhecida. A regra está no código, coberta pelos testes de tela.</td></tr>
+    <tr><td>Testes e build da tela</td><td>Tipagem ok, lint sem erros, 57 testes passando, build ok</td></tr>
+  </table>
+</section>
+
+<section id="d2f-faq">
+  <h2><span class="num">4/</span>Perguntas frequentes</h2>
+  <details><summary>Se o executor clicar na linha de exemplo, acontece algo?</summary><p>Não. O clique é bloqueado no código (não só escondido), e a linha nunca vai para o servidor.</p></details>
+  <details><summary>E se a pessoa abrir outra tela no meio do tutorial?</summary><p>O tutorial fecha como se ela tivesse pulado e mostra onde fica "Ver tutorial". Nada fica preso na tela.</p></details>
+</section>
+
+<section id="d2f-daily">
+  <h2><span class="num">5/</span><span class="kicker" style="display:inline">Daily update</span></h2>
+  <div class="card"><p>Ontem eu terminei os tutoriais do admin e do executor. O tutorial agora passa de uma tela para a outra quando a pessoa clica no menu. Para quem ainda não tem tarefa, aparece uma linha de exemplo marcada, que some no fim. Hoje eu vou deixar o PMO ver tudo o que o admin vê, só para consulta e sem valores.</p></div>
+</section>
+
+</div>
+
+<!-- ============================== PMO SÓ LEITURA · PLANO ============================== -->
+<div class="aba" data-etapa="pmo" data-tipo="plano">
+
+<section id="pp-intro">
+  <h2><span class="num">1/</span>O pedido</h2>
+  <div class="card">
+    <p>O "Painel PMO" sozinho não fazia sentido para o PMO, porque ele via praticamente só a planilha. O pedido foi: <em>"Eu quero que seja tipo administrativo"</em>. Isso quer dizer:</p>
+    <ul>
+      <li>o PMO vê tudo o que o admin vê;</li>
+      <li>não vê valores em dinheiro;</li>
+      <li>não cria nem edita nada.</li>
+    </ul>
+  </div>
+  <table>
+    <tr><th>Pergunta</th><th>Resposta</th></tr>
+    <tr><td>O PMO baixa os arquivos das tarefas?</td><td>Sim, como o admin</td></tr>
+    <tr><td>Vê Usuários e Cadastros?</td><td>Vê as duas, só leitura</td></tr>
+  </table>
+</section>
+
+<section id="pp-plano">
+  <h2><span class="num">2/</span>O que foi combinado</h2>
+  <table>
+    <tr><th>Tela</th><th>PMO vê</th><th>PMO não tem</th></tr>
+    <tr><td>Visão geral</td><td>Todos os números e gráficos</td><td>—</td></tr>
+    <tr><td>Projetos e sites</td><td>Lista, projeto, sites, página do site, configuração (prazos, metas), "Exportar para reunião"</td><td>Novo projeto, editar, importar, valores em R$</td></tr>
+    <tr><td>Quadro</td><td>Colunas, filtros, cartões, quem está fazendo</td><td>Arrastar cartão, "Selecionar tarefas"</td></tr>
+    <tr><td>Tarefa</td><td>Tudo, inclusive baixar arquivos</td><td>Aprovar, reprovar, mover etapa, anexar, editar datas</td></tr>
+    <tr><td>Painel PMO</td><td>As duas abas</td><td>Importar planilha</td></tr>
+    <tr><td>Executores, Cadastros, Usuários</td><td>Listas e detalhes</td><td>Criar, editar, apagar; links de cadastro (têm um código secreto)</td></tr>
+    <tr><td>Financeiro</td><td><strong>Não aparece</strong></td><td>Tudo</td></tr>
+  </table>
+  <div class="card"><p>Regra principal: <strong>quem garante é o servidor</strong>. A tela só esconde os botões. Se alguém tentar gravar algo como PMO, por exemplo chamando o endereço direto, o servidor recusa.</p></div>
+  <div class="card"><p><strong>Modelo:</strong> <code>opus</code>, a conversa atual, em todas as etapas. É mudança de permissão no servidor, onde um erro abre dado.</p></div>
+</section>
+
+</div>
+
+<!-- ============================== PMO SÓ LEITURA · O QUE FOI FEITO ============================== -->
+<div class="aba" data-etapa="pmo" data-tipo="feito">
+
+<section id="pf-intro">
+  <h2><span class="num">1/</span>O que ficou pronto</h2>
+  <div class="card">
+    <p>O PMO entra e vê o mesmo Rollup do admin, no endereço <code>/pmo/...</code>. Por exemplo, o Painel PMO fica em <code>/pmo/pmo</code>.</p>
+    <ul>
+      <li>O menu é igual ao do admin, sem o Financeiro. O grupo "Administração" virou "Consulta".</li>
+      <li>Não aparece nenhum botão de criar, editar, importar, atribuir, aprovar ou excluir.</li>
+      <li>Nenhum valor em R$ chega à tela do PMO: o servidor nem manda.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="pf-quadro">
+  <h2><span class="num">2/</span>Como o servidor decide quem entra</h2>
+  <div class="lesson">
+    <div class="lesson-title">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="16" height="16"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/></svg>
+      Quadro de aula · o porteiro e as credenciais
+    </div>
+    <div class="step"><div class="step-label">Passo 1</div><div class="step-body">Cada perfil tem um crachá com credenciais.
+      <table>
+        <tr><th>Perfil</th><th>Credenciais</th></tr>
+        <tr><td>Admin</td><td>todas</td></tr>
+        <tr><td>PMO</td><td>sessão, painéis, relatórios e a <strong>nova</strong> "ler o que o admin lê" (<code>OVERSIGHT_READ</code>)</td></tr>
+        <tr><td>Executor</td><td>sessão e "trabalho atribuído a mim" (<code>ASSIGNED_WORK</code>)</td></tr>
+      </table></div></div>
+    <div class="step"><div class="step-label">Passo 2</div><div class="step-body"><span class="badge orange">Antes</span><br>A porta "ver uma tarefa" pedia <strong>todas</strong> as credenciais da lista. Na lista só havia <code>ASSIGNED_WORK</code>, então o PMO não entrava.
+      <span class="formula">exige TODAS de [ASSIGNED_WORK]  →  PMO ✗</span></div></div>
+    <div class="step"><div class="step-label">Passo 3</div><div class="step-body"><span class="badge green">Depois</span><br>O porteiro passou a aceitar <strong>qualquer uma</strong> das credenciais da lista, e a porta lista as duas.
+      <span class="formula">exige QUALQUER UMA de [ASSIGNED_WORK, OVERSIGHT_READ]  →  executor ✓  PMO ✓</span></div></div>
+    <div class="step"><div class="step-label">Passo 4</div><div class="step-body">As portas de gravar (criar, editar, apagar) não mudaram. Elas continuam pedindo a credencial de admin, então o PMO bate e volta.
+      <span class="formula">POST /projects  →  PMO ✗ (403)</span></div></div>
+    <div class="step"><div class="step-label">Passo 5</div><div class="step-body">Do lado de dentro, cada serviço ainda filtra o que cada um vê.
+      <ul>
+        <li>O executor continua vendo só o trabalho dele.</li>
+        <li>O PMO vê tudo, menos o preço dos documentos.</li>
+      </ul>
+      <span class="formula">GET /projects/:id  →  admin: pipeline com priceCents   PMO: pipeline sem priceCents</span></div></div>
+  </div>
+  <div class="card"><p>Resumo: o PMO ganhou uma credencial nova, de leitura. O porteiro passou a aceitar "qualquer uma das credenciais listadas". Só as portas de leitura listam essa credencial. Como as de gravar continuam só do admin, o PMO lê tudo e não muda nada.</p></div>
+  <div class="analogy"><strong>Analogia:</strong> é um visitante com crachá de auditor. Ele entra em todas as salas e abre todas as pastas, mas o crachá não abre o cofre (Financeiro) nem dá caneta para assinar nada.</div>
+</section>
+
+<section id="pf-arquivos">
+  <h2><span class="num">3/</span>Arquivo por arquivo</h2>
+  <table>
+    <tr><th>Arquivo</th><th>Antes</th><th>Depois</th><th>Por quê</th></tr>
+    <tr><td><code>api/src/common/auth/permissions.ts</code></td><td>PMO só com painéis e relatórios</td><td>Nova credencial <code>OVERSIGHT_READ</code>, dada ao admin e ao PMO, e o atalho <code>seesAll(perfil)</code></td><td>Uma regra única para "vê tudo"</td></tr>
+    <tr><td><code>api/src/modules/auth/guards/permissions.guard.ts</code> (linha 38)</td><td><code>required.every(...)</code> (todas)</td><td><code>required.some(...)</code> (qualquer uma)</td><td>Uma porta de leitura serve executor e PMO</td></tr>
+    <tr><td>Controllers de atividades, projetos, sites, Painel PMO, executores, cadastros, usuários, pendências e arquivos</td><td>Leitura só do admin (ou só do executor)</td><td>As rotas <code>GET</code> listam <code>OVERSIGHT_READ</code></td><td>Abrir só leitura</td></tr>
+    <tr><td><code>api/src/modules/projects/projects.service.ts</code> (linhas 86, 112)</td><td>Pipeline sempre com preço</td><td>Preço só quando quem pede é admin</td><td>PMO não vê dinheiro</td></tr>
+    <tr><td><code>api/src/modules/sites/sites.service.ts</code> (linhas 138-141)</td><td>Pipeline do site com preço (a tela não usava)</td><td>Sem preço para todos</td><td>A página do site não mostra dinheiro</td></tr>
+    <tr><td><code>api/src/modules/files/files.service.ts</code></td><td>Baixar: só admin ou o executor dono</td><td>PMO também baixa. Enviar continua só do admin e do executor dono da tarefa.</td><td>Arquivos liberados ao PMO, como combinado</td></tr>
+    <tr><td><code>api/src/modules/activities/activities.service.ts</code> (linha 264)</td><td>Contagem "tarefas sem executor" só para o admin</td><td>Também para o PMO (achado do code review)</td><td>O atalho do quadro aparece para quem lê</td></tr>
+    <tr><td><code>front/src/context/area.ts</code> (novo)</td><td>—</td><td><code>useArea()</code> devolve onde ficam as páginas (<code>/admin</code>, <code>/pmo</code> ou <code>/parceiro</code>), se a pessoa vê tudo e se pode editar</td><td>As páginas do admin servem ao PMO</td></tr>
+    <tr><td><code>front/src/App.tsx</code>, <code>AppShell.tsx</code></td><td>PMO com uma tela só</td><td>Rotas <code>/pmo/...</code> com as páginas do admin. O menu é o do admin sem o Financeiro.</td><td>Mesmo Rollup, sem dinheiro</td></tr>
+    <tr><td>Páginas do admin (projetos, quadro, site, tarefa, Painel PMO, executores, usuários, cadastros)</td><td>Botões sempre visíveis</td><td>Botões de mudança só com <code>canEdit</code> (admin). No quadro, o PMO tem cartões que só abrem a tarefa (<code>OpenCard</code>).</td><td>Tela coerente com o que o servidor permite</td></tr>
+    <tr><td><code>pages/admin/projects/SettingsView.tsx</code> (novo)</td><td>—</td><td>Configuração do projeto só para ler: dados, pipeline com prazos, metas, categorias, checklists, sem R$</td><td>O PMO consulta sem formulário</td></tr>
+    <tr><td><code>pages/shared/ActivityPage.tsx</code></td><td>"Informar previsão" aparecia para quem não era admin. O envio de arquivo ficava liberado numa tarefa sem executor.</td><td>Os dois agora valem só para o executor dono da tarefa (<code>isOwnTask</code>)</td><td>Dois defeitos que o PMO acharia</td></tr>
+    <tr><td><code>front/src/features/tour/steps.ts</code></td><td>Tutorial do PMO só no Painel</td><td>Cinco telas (Visão geral, Projetos, Quadro, Painel PMO, Executores), 16 passos, com textos de consulta</td><td>O tutorial acompanha a mudança</td></tr>
+    <tr><td><code>docs/DECISOES.md</code></td><td>I10: PMO não vê projetos nem tarefas</td><td>I77: PMO lê tudo. A I10 foi riscada como substituída.</td><td>Registro</td></tr>
+  </table>
+</section>
+
+<section id="pf-validacao">
+  <h2><span class="num">4/</span>Validação</h2>
+  <table>
+    <tr><th>O que</th><th>Resultado</th></tr>
+    <tr><td>API: lint, tipagem, unitários, build, drift</td><td>Lint sem erros, tipagem ok, 68 de 68 testes unitários, build ok, sem drift de migration</td></tr>
+    <tr><td>API: e2e</td><td>14 suítes e 69 testes passando. O teste de isolamento confere:
+      <ul>
+        <li>o PMO lê todas as páginas;</li>
+        <li>nenhuma resposta tem <code>priceCents</code>;</li>
+        <li>o PMO recebe 403 em <strong>toda</strong> rota de gravar, porque o teste percorre a lista inteira de rotas do servidor;</li>
+        <li>o PMO recebe 403 no Financeiro e nos links de cadastro.</li>
+      </ul></td></tr>
+    <tr><td>Tela: tipagem, lint, testes, build</td><td>Tudo ok. Um teste novo confere que "Novo projeto" aparece para o admin e não para o PMO.</td></tr>
+    <tr><td>Navegador, como PMO</td><td>
+      <ul>
+        <li>Menu sem Financeiro.</li>
+        <li>Projeto só com as abas Sites e Configuração; configuração sem R$.</li>
+        <li>Site e tarefa sem botões de mudança; arquivo baixado.</li>
+        <li>Quadro sem "Selecionar tarefas"; Painel PMO sem importar.</li>
+        <li>Executores, Usuários e Cadastros só leitura.</li>
+        <li>Todas as chamadas ao servidor foram de leitura.</li>
+        <li>O tutorial passou pelos 16 passos.</li>
+      </ul></td></tr>
+    <tr><td>Navegador, como admin</td><td>Tudo como antes ("Novo projeto" e "Selecionar tarefas" presentes)</td></tr>
+    <tr><td>Code review</td><td>Um achado, corrigido: a contagem "tarefas abertas sem executor" do quadro agora também vai para o PMO, com teste</td></tr>
+  </table>
+</section>
+
+<section id="pf-faq">
+  <h2><span class="num">5/</span>Perguntas frequentes</h2>
+  <details><summary>Se o PMO abrir o endereço do Financeiro direto, vê algo?</summary><p>Não. A tela não tem essa rota para o PMO, e o servidor responde 403 (proibido) em todo <code>/finance</code>.</p></details>
+  <details><summary>O PMO vê o CNPJ/CPF dos executores?</summary><p>Sim, na tela de Executores, como o admin. Foi combinado que ele vê tudo, menos valores. Os links de cadastro, que têm um código secreto, continuam só do admin.</p></details>
+  <details><summary>E o executor, mudou algo para ele?</summary><p>Não. Ele continua vendo só o próprio trabalho. A única diferença é a correção de que "Informar previsão" e o envio de arquivo valem só na tarefa dele.</p></details>
+  <details><summary>Preciso fazer algo em produção?</summary><p>Nada obrigatório. A migration do tutorial roda sozinha no deploy. Se os dados do Painel PMO estiverem velhos, vale importar a planilha de novo.</p></details>
+</section>
+
+<section id="pf-daily">
+  <h2><span class="num">6/</span><span class="kicker" style="display:inline">Daily update</span></h2>
+  <div class="card"><p>Ontem eu deixei a conta PMO igual à do admin, só para consulta. Agora o PMO vê projetos, sites, quadro, tarefas, executores, cadastros e usuários, e baixa os arquivos. Ele não vê nenhum valor em dinheiro e não consegue criar nem mudar nada. O tutorial do PMO também passou a mostrar essas telas.</p></div>
+</section>
+
+</div>
+
+<footer>tutorial-guiado · Rollup · pedido direto, sem issue · plano e implementação de 07/12/2026</footer>
+  </main>
+</div>
+
+
+<button id="chat-fab" title="Tirar dúvida sobre este documento">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+</button>
+<div id="chat-panel">
+  <div id="chat-header">
+    <span>Dúvidas sobre este documento</span>
+    <button id="chat-close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div id="chat-log"></div>
+  <div id="chat-key-row" style="display:none;">
+    <input id="chat-key-input" type="password" placeholder="Cole sua chave da API Gemini" />
+    <button id="chat-key-save">Salvar</button>
+  </div>
+  <div id="chat-input-row">
+    <input id="chat-input" type="text" placeholder="Pergunte algo sobre esta página..." />
+    <button id="chat-send">Enviar</button>
+  </div>
+</div>
+
+<script src="_gemini-key.local.js" onerror="window.GEMINI_API_KEY = window.GEMINI_API_KEY || '';"></script>
+<script>
+  const etapas = document.querySelectorAll('#tabbar-l1 button');
+  let etapa = etapas[etapas.length - 1].dataset.etapa, tipo = document.querySelector('.aba[data-tipo="feito"]') ? 'feito' : 'plano';
+  document.querySelectorAll('#tabbar-l1 button').forEach(b => b.classList.toggle('active', b.dataset.etapa === etapa));
+  document.querySelectorAll('#tabbar-l2 button').forEach(b => b.classList.toggle('active', b.dataset.tipo === tipo));
+  function mostrar() {
+    document.querySelectorAll('.aba').forEach(el => {
+      el.style.display = (el.dataset.etapa === etapa && el.dataset.tipo === tipo) ? 'block' : 'none';
+    });
+    // Só mostra no nível 2 os tipos que existem para a etapa escolhida.
+    document.querySelectorAll('#tabbar-l2 button').forEach(b => {
+      b.style.display = document.querySelector('.aba[data-etapa="' + etapa + '"][data-tipo="' + b.dataset.tipo + '"]') ? 'flex' : 'none';
+    });
+    buildSideNav();
+    window.scrollTo(0, 0);
+  }
+  document.querySelectorAll('#tabbar-l1 button').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('#tabbar-l1 button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active'); etapa = btn.dataset.etapa;
+    if (!document.querySelector('.aba[data-etapa="' + etapa + '"][data-tipo="' + tipo + '"]')) tipo = 'plano';
+    document.querySelectorAll('#tabbar-l2 button').forEach(b => b.classList.toggle('active', b.dataset.tipo === tipo));
+    mostrar();
+  }));
+  document.querySelectorAll('#tabbar-l2 button').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('#tabbar-l2 button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active'); tipo = btn.dataset.tipo; mostrar();
+  }));
+  function buildSideNav() {
+    const container = document.querySelector('.aba[data-etapa="' + etapa + '"][data-tipo="' + tipo + '"]');
+    const nav = document.getElementById('side-nav');
+    nav.innerHTML = '';
+    if (!container) return;
+    container.querySelectorAll('section[id]').forEach(sec => {
+      const h2 = sec.querySelector('h2'); if (!h2) return;
+      const a = document.createElement('a');
+      a.href = '#' + sec.id;
+      a.textContent = h2.textContent.replace(/^\d+\/\s*/, '');
+      nav.appendChild(a);
+    });
+  }
+  mostrar();
+  window.addEventListener('scroll', () => {
+    let current = '';
+    document.querySelectorAll('.aba').forEach(aba => {
+      if (aba.style.display === 'none') return;
+      aba.querySelectorAll('section[id]').forEach(sec => { if (sec.getBoundingClientRect().top < 160) current = sec.id; });
+    });
+    document.querySelectorAll('nav.side a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + current));
+  });
+
+  const fab = document.getElementById('chat-fab');
+  const panel = document.getElementById('chat-panel');
+  const log = document.getElementById('chat-log');
+  const input = document.getElementById('chat-input');
+  const keyRow = document.getElementById('chat-key-row');
+  const keyInput = document.getElementById('chat-key-input');
+  function getKey() { return (window.GEMINI_API_KEY && window.GEMINI_API_KEY.trim()) || localStorage.getItem('gemini_api_key') || ''; }
+  fab.addEventListener('click', () => { panel.classList.toggle('open'); keyRow.style.display = getKey() ? 'none' : 'flex'; });
+  document.getElementById('chat-close').addEventListener('click', () => panel.classList.remove('open'));
+  document.getElementById('chat-key-save').addEventListener('click', () => {
+    const v = keyInput.value.trim();
+    if (v) { localStorage.setItem('gemini_api_key', v); keyRow.style.display = 'none'; }
+  });
+  function addMsg(text, who) {
+    const div = document.createElement('div');
+    div.className = 'chat-msg ' + who;
+    div.textContent = (who === 'user' ? 'Você: ' : 'IA: ') + text;
+    log.appendChild(div); log.scrollTop = log.scrollHeight;
+  }
+  async function sendMessage() {
+    const question = input.value.trim();
+    if (!question) return;
+    const key = getKey();
+    if (!key) { keyRow.style.display = 'flex'; return; }
+    addMsg(question, 'user'); input.value = '';
+    const context = document.querySelector('main').innerText.slice(0, 60000);
+    try {
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=' + key, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'Você responde dúvidas sobre o documento abaixo, em português simples. Documento:\n\n' + context + '\n\nPergunta: ' + question }] }] })
+      });
+      const data = await resp.json();
+      addMsg(data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Não consegui obter resposta agora.', 'ia');
+    } catch (e) { addMsg('Erro ao consultar a IA. Confira sua chave e tente de novo.', 'ia'); }
+  }
+  document.getElementById('chat-send').addEventListener('click', sendMessage);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') sendMessage(); });
+</script>
+</body>
+</html>

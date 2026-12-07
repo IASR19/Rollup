@@ -6,7 +6,8 @@ import { ClsUser } from '../../../common/types/cls-user';
 export const PERMISSIONS_KEY = 'permissions';
 
 /**
- * Grants the route to every role holding ALL the given permissions.
+ * Grants the route to every role holding ANY of the given permissions (a read route can serve
+ * the executor's own work and the oversight roles alike; the service scopes what each one sees).
  * Secure default: an authenticated route WITHOUT this decorator is ADMIN-only.
  */
 export const RequirePermissions = (...permissions: Permission[]) =>

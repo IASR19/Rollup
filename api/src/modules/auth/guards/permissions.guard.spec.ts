@@ -34,10 +34,13 @@ describe('PermissionsGuard', () => {
     expect(guard.canActivate(context(undefined, { [IS_PUBLIC_KEY]: true }))).toBe(true);
   });
 
-  it('requires every listed permission', () => {
-    const meta = { [PERMISSIONS_KEY]: [Permission.SESSION, Permission.ASSIGNED_WORK] };
+  it('lets in a role holding any of the listed permissions', () => {
+    const meta = { [PERMISSIONS_KEY]: [Permission.ASSIGNED_WORK, Permission.OVERSIGHT_READ] };
     expect(guard.canActivate(context(as(UserRole.PARTNER), meta))).toBe(true);
-    expect(() => guard.canActivate(context(as(UserRole.PMO), meta))).toThrow();
+    expect(guard.canActivate(context(as(UserRole.PMO), meta))).toBe(true);
+    expect(guard.canActivate(context(as(UserRole.ADMIN), meta))).toBe(true);
+    const work = { [PERMISSIONS_KEY]: [Permission.ASSIGNED_WORK] };
+    expect(() => guard.canActivate(context(as(UserRole.PMO), work))).toThrow();
   });
 
   it('an empty / null permission list falls back to ADMIN-only', () => {
@@ -55,14 +58,24 @@ describe('role → permission map', () => {
     for (const p of Object.values(Permission)) expect(roleHas(UserRole.ADMIN, p)).toBe(true);
   });
 
-  it('PMO is read-only on aggregates and never works on activities or reviews', () => {
+  it('PMO reads what the admin reads and never works on activities or reviews', () => {
     expect([...ROLE_PERMISSIONS[UserRole.PMO]].sort()).toEqual(
-      [Permission.SESSION, Permission.DASHBOARDS_READ, Permission.REPORTS_READ].sort(),
+      [
+        Permission.SESSION,
+        Permission.DASHBOARDS_READ,
+        Permission.REPORTS_READ,
+        Permission.OVERSIGHT_READ,
+      ].sort(),
     );
   });
 
   it('PARTNER never decides reviews nor reads dashboards/reports', () => {
-    for (const p of [Permission.REVIEW_DECIDE, Permission.DASHBOARDS_READ, Permission.REPORTS_READ])
+    for (const p of [
+      Permission.REVIEW_DECIDE,
+      Permission.DASHBOARDS_READ,
+      Permission.REPORTS_READ,
+      Permission.OVERSIGHT_READ,
+    ])
       expect(roleHas(UserRole.PARTNER, p)).toBe(false);
   });
 });

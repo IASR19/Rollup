@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowRight } from 'lucide-react';
 import { Link as RouterLink } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { useAuth } from '@/context/AuthContext';
 import type { PartnerRow, UsersResponse } from '@/features/admin/types';
 import { api } from '@/shared/api/client';
@@ -79,6 +80,7 @@ function StageStrip() {
 
 export default function AdminHomePage() {
   const { user } = useAuth();
+  const { base } = useArea();
   const users = useQuery({
     queryKey: ['users'],
     queryFn: () => api.get<UsersResponse>('/users'),
@@ -104,6 +106,7 @@ export default function AdminHomePage() {
       ) : (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
           <StatsRail
+            tour="admin-stats"
             items={[
               {
                 label: 'Executores ativos',
@@ -148,10 +151,10 @@ export default function AdminHomePage() {
                 </Typography>
               </Box>
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                <Button component={RouterLink} to="/admin/parceiros" variant="outline" endIcon={<ArrowRight />}>
+                <Button component={RouterLink} to={`${base}/parceiros`} variant="outline" endIcon={<ArrowRight />}>
                   Executores
                 </Button>
-                <Button component={RouterLink} to="/admin/usuarios" variant="outline" endIcon={<ArrowRight />}>
+                <Button component={RouterLink} to={`${base}/usuarios`} variant="outline" endIcon={<ArrowRight />}>
                   Usuários
                 </Button>
               </Box>

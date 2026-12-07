@@ -135,7 +135,10 @@ export class SitesService {
   }
 
   private async deliverableNames(projectId: string) {
-    const pipeline = await this.projects.pipeline(projectId);
+    // The prices stay out: the site pages never show money (and the PMO reads them).
+    const pipeline = (await this.projects.pipeline(projectId)).map(
+      ({ priceCents: _price, ...step }) => step,
+    );
     return { pipeline, names: new Map(pipeline.map((p) => [p.id, p.name])) };
   }
 

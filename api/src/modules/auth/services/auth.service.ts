@@ -476,7 +476,17 @@ export class AuthService {
       role: user.role,
       partner: user.partner ? { id: user.partner.id, name: user.partner.name } : null,
       mustChangePassword: user.mustChangePassword,
+      tutorialSeen: user.tutorialSeenAt !== null,
     };
+  }
+
+  /** The guided tour opened once (started or skipped): it no longer opens by itself. */
+  async markTutorialSeen(userId: string) {
+    await this.users.query(
+      `UPDATE users SET tutorial_seen_at = COALESCE(tutorial_seen_at, now()) WHERE id = $1`,
+      [userId],
+    );
+    return { tutorialSeen: true };
   }
 
   private async issue(user: User, remember: boolean): Promise<IssuedSession> {

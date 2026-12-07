@@ -13,7 +13,8 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
-import { RequireAdmin } from '../auth/decorators/permissions.decorator';
+import { Permission } from '../../common/auth/permissions';
+import { RequireAdmin, RequirePermissions } from '../auth/decorators/permissions.decorator';
 import {
   BulkSitesDto,
   CreateSiteDto,
@@ -31,17 +32,20 @@ export class SitesController {
   constructor(private readonly sites: SitesService) {}
 
   @Get()
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   list(@Query() q: SiteListQuery) {
     return this.sites.list(q);
   }
 
   /** Ids of every site matching the filters (select all across pages). */
   @Get('ids')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   async ids(@Query() q: SiteListQuery) {
     return { ids: await this.sites.listIds(q) };
   }
 
   @Get(':id')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   get(@Param('id', ParseUUIDPipe) id: string) {
     return this.sites.get(id);
   }

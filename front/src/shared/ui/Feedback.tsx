@@ -75,10 +75,11 @@ export interface StatItem {
   color?: string;
 }
 
-/** Metrics rail with dividers (design: .stats-rail). */
-export function StatsRail({ items, sx }: { items: StatItem[]; sx?: SxProps<Theme> }) {
+/** Metrics rail with dividers (design: .stats-rail). `tour` names it for the guided tour (data-tour). */
+export function StatsRail({ items, sx, tour }: { items: StatItem[]; sx?: SxProps<Theme>; tour?: string }) {
   return (
     <Box
+      data-tour={tour}
       sx={[
         (t) => ({
           display: 'grid',

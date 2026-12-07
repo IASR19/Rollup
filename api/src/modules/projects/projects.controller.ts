@@ -41,19 +41,22 @@ export class ProjectsController {
   ) {}
 
   @Get()
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   list() {
     return this.projects.list();
   }
 
   /** Raw facts for "Exportar para reunião" (no executor names). */
   @Get(':id/meeting-report')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   meetingReportData(@Param('id', ParseUUIDPipe) id: string) {
     return this.meetingReport.build(id);
   }
 
   @Get(':id')
-  get(@Param('id', ParseUUIDPipe) id: string) {
-    return this.projects.get(id);
+  @RequirePermissions(Permission.OVERSIGHT_READ)
+  get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: ClsUser) {
+    return this.projects.get(id, { prices: user.role === UserRole.ADMIN });
   }
 
   @Post()

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
+import { useArea } from '@/context/area';
 import { useDeliverableTypes, useScopes } from '@/features/projects/queries';
 import type { CatalogItem, DeliverableTypeItem } from '@/features/projects/types';
 import { formatDay } from '@/lib/format';
@@ -11,7 +12,7 @@ import { type Column, DataTable } from '@/shared/ui/DataTable';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { CheckLine, fieldError, TextInput } from '@/shared/ui/Fields';
 import { FormDialog } from '@/shared/ui/FormDialog';
-import { ActionBar, PageHeading, Panel, PanelBody, PanelHead, TwoCol } from '@/shared/ui/Layout';
+import { ActionBar, Between, PageHeading, Panel, PanelBody, PanelHead, TwoCol } from '@/shared/ui/Layout';
 import { ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
 import { tokens } from '@/theme/tokens';
@@ -73,6 +74,7 @@ function CatalogDialog({ editing, onClose }: { editing: Editing; onClose: () => 
 
 function HolidaysPanel() {
   const qc = useQueryClient();
+  const { canEdit } = useArea();
   const holidays = useQuery({
     queryKey: ['catalog', 'holidays'],
     queryFn: () => api.get<{ items: { date: string; name: string }[] }>('/catalog/holidays'),
@@ -133,28 +135,32 @@ function HolidaysPanel() {
                   {formatDay(h.date)}
                 </Box>
                 <Box sx={{ flex: 1, fontSize: 14 }}>{h.name}</Box>
-                <IconButton size="small" aria-label={`Remover feriado ${h.name}`} onClick={() => remove.mutate(h.date)} disabled={remove.isPending}>
-                  <Trash2 size={15} />
-                </IconButton>
+                {canEdit && (
+                  <IconButton size="small" aria-label={`Remover feriado ${h.name}`} onClick={() => remove.mutate(h.date)} disabled={remove.isPending}>
+                    <Trash2 size={15} />
+                  </IconButton>
+                )}
               </Box>
             ))}
             {!shown.length && <Box sx={{ fontSize: 13, color: tokens.muted }}>Nenhum feriado em {year}.</Box>}
           </Box>
         )}
-        <Box
-          sx={{
-            display: 'grid',
-            gridTemplateColumns: { xs: '1fr', sm: '150px 1fr auto' },
-            gap: 1.25,
-            alignItems: 'flex-end',
-          }}
-        >
-          <TextInput label="Data" type="date" value={date} onValueChange={setDate} />
-          <TextInput label="Nome" value={name} onValueChange={setName} />
-          <Button variant="outline" startIcon={<Plus />} disabled={!date || name.trim().length < 2 || add.isPending} onClick={() => add.mutate()}>
-            Incluir
-          </Button>
-        </Box>
+        {canEdit && (
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', sm: '150px 1fr auto' },
+              gap: 1.25,
+              alignItems: 'flex-end',
+            }}
+          >
+            <TextInput label="Data" type="date" value={date} onValueChange={setDate} />
+            <TextInput label="Nome" value={name} onValueChange={setName} />
+            <Button variant="outline" startIcon={<Plus />} disabled={!date || name.trim().length < 2 || add.isPending} onClick={() => add.mutate()}>
+              Incluir
+            </Button>
+          </Box>
+        )}
         {(add.isError || remove.isError) && <Note tone="red">{errorMessage(add.error ?? remove.error)}</Note>}
       </PanelBody>
     </Panel>
@@ -170,12 +176,26 @@ interface Settings {
 function SettingsPanel() {
   const qc = useQueryClient();
   const toast = useToast();
+  const { canEdit } = useArea();
   const settings = useQuery({
     queryKey: ['catalog', 'settings'],
     queryFn: () => api.get<Settings>('/catalog/settings'),
   });
   if (settings.isPending) return <LoadingBlock />;
   if (settings.isError) return <ErrorBlock error={settings.error} onRetry={() => settings.refetch()} />;
+  if (!canEdit) {
+    const s = settings.data;
+    return (
+      <Panel>
+        <PanelHead title="Configurações gerais" />
+        <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+          <Between label="Extensões aceitas nos envios" value={s.allowedExtensions.join(', ')} />
+          <Between label="Aviso de prazo vencendo" value={s.deadlineWarningDays === 0 ? 'No dia do prazo' : `${s.deadlineWarningDays} dia(s) antes`} />
+          <Between label="Resumo diário por e-mail" value={s.dailyDigestEnabled ? 'Ligado' : 'Desligado'} />
+        </PanelBody>
+      </Panel>
+    );
+  }
   return (
     <SettingsForm
       initial={settings.data}
@@ -241,6 +261,8 @@ function SettingsForm({ initial, onSaved }: { initial: Settings; onSaved: (s: Se
 }
 
 export default function CatalogPage() {
+  // The PMO reads the lists; creating and editing are the admin's.
+  const { canEdit } = useArea();
   const scopes = useScopes();
   const types = useDeliverableTypes();
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -308,9 +330,11 @@ export default function CatalogPage() {
               title="Tipos de documento"
               subtitle="Entram no pipeline de cada projeto."
               actions={
-                <Button size="small" variant="outline" startIcon={<Plus />} onClick={() => setEditing({ kind: 'type', item: null })}>
-                  Novo
-                </Button>
+                canEdit && (
+                  <Button size="small" variant="outline" startIcon={<Plus />} onClick={() => setEditing({ kind: 'type', item: null })}>
+                    Novo
+                  </Button>
+                )
               }
             />
             {types.isPending ? (
@@ -318,7 +342,7 @@ export default function CatalogPage() {
             ) : types.isError ? (
               <ErrorBlock error={types.error} />
             ) : (
-              <DataTable ariaLabel="Tipos de documento" columns={typeColumns} rows={types.data.items} rowKey={(t) => t.id} />
+              <DataTable ariaLabel="Tipos de documento" columns={typeColumns.filter((c) => canEdit || c.key !== 'edit')} rows={types.data.items} rowKey={(t) => t.id} />
             )}
           </Panel>
           <Panel>
@@ -326,9 +350,11 @@ export default function CatalogPage() {
               title="Escopos"
               subtitle="Tipo de trabalho de cada site, usado na importação e nos filtros."
               actions={
-                <Button size="small" variant="outline" startIcon={<Plus />} onClick={() => setEditing({ kind: 'scope', item: null })}>
-                  Novo
-                </Button>
+                canEdit && (
+                  <Button size="small" variant="outline" startIcon={<Plus />} onClick={() => setEditing({ kind: 'scope', item: null })}>
+                    Novo
+                  </Button>
+                )
               }
             />
             {scopes.isPending ? (
@@ -336,7 +362,7 @@ export default function CatalogPage() {
             ) : scopes.isError ? (
               <ErrorBlock error={scopes.error} />
             ) : (
-              <DataTable ariaLabel="Escopos" columns={scopeColumns} rows={scopes.data.items} rowKey={(s) => s.id} />
+              <DataTable ariaLabel="Escopos" columns={scopeColumns.filter((c) => canEdit || c.key !== 'edit')} rows={scopes.data.items} rowKey={(s) => s.id} />
             )}
           </Panel>
           <SettingsPanel />

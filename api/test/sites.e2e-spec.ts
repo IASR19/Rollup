@@ -231,14 +231,18 @@ describe('Sites, import and bulk actions (e2e)', () => {
     expect(res.status).toBe(400);
   });
 
-  it('keeps sites, projects and imports admin-only', async () => {
+  it('keeps sites, projects and imports admin-only (the PMO only reads)', async () => {
     const partner = await createPartner(ctx);
     const p = await userSession(ctx, UserRole.PARTNER, partner.id);
     const pmo = await userSession(ctx, UserRole.PMO);
     const project = await createProject(ctx);
+    expect((await http(ctx.app, p.session).get(`/sites?projectId=${project.id}`)).status).toBe(403);
+    expect((await http(ctx.app, p.session).get('/projects')).status).toBe(403);
+    expect((await http(ctx.app, pmo.session).get(`/sites?projectId=${project.id}`)).status).toBe(
+      200,
+    );
+    expect((await http(ctx.app, pmo.session).get('/projects')).status).toBe(200);
     for (const s of [p.session, pmo.session]) {
-      expect((await http(ctx.app, s).get(`/sites?projectId=${project.id}`)).status).toBe(403);
-      expect((await http(ctx.app, s).get('/projects')).status).toBe(403);
       expect(
         (
           await http(ctx.app, s)

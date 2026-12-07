@@ -73,7 +73,7 @@ export class FilesController {
 
   /** Short-lived signed link (5 min); every download is audited. */
   @Get(':id/download')
-  @RequirePermissions(Permission.ASSIGNED_WORK)
+  @RequirePermissions(Permission.ASSIGNED_WORK, Permission.OVERSIGHT_READ)
   download(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: ClsUser) {
     return this.files.download(id, user);
   }

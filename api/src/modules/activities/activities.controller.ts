@@ -40,9 +40,9 @@ import {
 export class ActivitiesController {
   constructor(private readonly activities: ActivitiesService) {}
 
-  /** Admin board (every executor). */
+  /** Admin board (every executor); the PMO reads it too. */
   @Get()
-  @RequireAdmin()
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   board(@Query() q: ActivityListQuery, @CurrentUser() user: ClsUser) {
     return this.activities.list(q, user);
   }
@@ -80,7 +80,7 @@ export class ActivitiesController {
   }
 
   @Get(':id')
-  @RequirePermissions(Permission.ASSIGNED_WORK)
+  @RequirePermissions(Permission.ASSIGNED_WORK, Permission.OVERSIGHT_READ)
   get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: ClsUser) {
     return this.activities.get(id, user);
   }

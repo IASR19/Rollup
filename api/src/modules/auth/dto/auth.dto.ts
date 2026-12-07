@@ -25,6 +25,8 @@ export class SessionUserDto {
   partner: { id: string; name: string } | null;
   /** The password was set by the admin: the app sends the person to "Trocar senha". */
   mustChangePassword: boolean;
+  /** The guided tour already opened once for this person (it opens by itself only the first time). */
+  tutorialSeen: boolean;
 }
 
 export class SessionResponseDto {

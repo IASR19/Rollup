@@ -1,6 +1,7 @@
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { ModulesContainer } from '@nestjs/core';
+import { randomUUID } from 'crypto';
 
 import { Permission, roleHas } from '../src/common/auth/permissions';
 import { UserRole } from '../src/common/types/cls-user';
@@ -9,10 +10,12 @@ import { IS_PUBLIC_KEY } from '../src/modules/auth/decorators/public.decorator';
 import {
   allKeys,
   createPartner,
+  createProject,
   http,
   setupApp,
   teardown,
   TestContext,
+  uploadSmall,
   userSession,
 } from './helpers';
 
@@ -46,6 +49,8 @@ const PARTNER_ROUTES = [
   'POST /api/auth/password',
   'POST /api/auth/password/code',
   'POST /api/auth/password/confirm',
+  // Marks the user's own guided tour as seen.
+  'POST /api/auth/tutorial',
   'GET /api/partners/me',
   // Own company's work only (scoped in ActivitiesService / FilesService).
   'GET /api/activities/mine',
@@ -74,11 +79,38 @@ const PMO_ROUTES = [
   'POST /api/auth/password',
   'POST /api/auth/password/code',
   'POST /api/auth/password/confirm',
+  'POST /api/auth/tutorial',
   'GET /api/lookups',
   'GET /api/notifications',
   'POST /api/notifications/read',
   // The PMO sheet's Painel as in Excel: aggregates only (esteira and slicer items), read-only.
   'GET /api/pmo/panel',
+  // Reads everything the admin reads (OVERSIGHT_READ): GET only, never money (no /finance,
+  // no prices in the pipeline) nor the signup links (their codes are secret).
+  'GET /api/activities',
+  'GET /api/activities/:id',
+  'GET /api/catalog/deliverable-types',
+  'GET /api/catalog/holidays',
+  'GET /api/catalog/scopes',
+  'GET /api/catalog/settings',
+  'GET /api/companies',
+  'GET /api/files/:id/download',
+  'GET /api/issues',
+  'GET /api/partners',
+  'GET /api/partners/:id',
+  'GET /api/pmo/by-site/:siteId',
+  'GET /api/pmo/imports',
+  'GET /api/pmo/sites',
+  'GET /api/pmo/sites/ids',
+  'GET /api/pmo/summary',
+  'GET /api/projects',
+  'GET /api/projects/:id',
+  'GET /api/projects/:id/meeting-report',
+  'GET /api/sites',
+  'GET /api/sites/:id',
+  'GET /api/sites/ids',
+  'GET /api/users',
+  'GET /api/users/:id',
 ].sort();
 
 interface RouteInfo {
@@ -128,7 +160,8 @@ function reachableBy(routes: RouteInfo[], role: UserRole) {
         !r.isPublic &&
         r.permissions &&
         r.permissions.length > 0 &&
-        r.permissions.every((p) => roleHas(role, p)),
+        // Same rule as the PermissionsGuard: any of the listed permissions.
+        r.permissions.some((p) => roleHas(role, p)),
     )
     .map((r) => r.route)
     .sort();
@@ -160,6 +193,122 @@ describe('Partner and PMO isolation', () => {
 
     it('only the reviewed routes are reachable by PMO', () => {
       expect(reachableBy(inventory(ctx), UserRole.PMO)).toEqual(PMO_ROUTES);
+    });
+  });
+
+  describe('PMO reads like the admin, changes nothing and never sees money', () => {
+    let pmo: Awaited<ReturnType<typeof userSession>>;
+    let projectId: string;
+    let siteId: string;
+    let activityId: string;
+    let fileId: string;
+
+    beforeAll(async () => {
+      pmo = await userSession(ctx, UserRole.PMO);
+      const admin = http(ctx.app, ctx.admin);
+      const project = await createProject(ctx);
+      projectId = project.id;
+      await admin
+        .put(`/projects/${projectId}/pipeline`)
+        .send({
+          items: project.pipeline.map((p) => ({
+            deliverableTypeId: p.deliverableTypeId,
+            slaBusinessDays: 5,
+            priceCents: 123_45,
+          })),
+        })
+        .expect(200);
+      await admin
+        .post('/sites/import/commit')
+        .send({ projectId, rows: [{ line: 2, clientCode: 'PMO-1', siteCode: 'PMO001', uf: 'SP' }] })
+        .expect(200);
+      [siteId] = (await admin.get(`/sites/ids?projectId=${projectId}`)).body.ids as string[];
+      const partner = await createPartner(ctx, 'Empresa PMO');
+      await admin.post('/sites/bulk').send({
+        projectId,
+        siteIds: [siteId],
+        action: 'ASSIGN_PARTNER',
+        partnerId: partner.id,
+        projectDeliverableId: project.pipeline[0].id,
+      });
+      const site = await admin.get(`/sites/${siteId}`).expect(200);
+      activityId = (site.body.activities as { id: string }[])[0].id;
+      const up = await uploadSmall(
+        ctx,
+        ctx.admin,
+        { purpose: 'INPUT_PACKAGE', siteId },
+        'pacote.pdf',
+        Buffer.from('pdf'),
+      );
+      expect(up.status).toBe(200);
+      fileId = up.body.id as string;
+    });
+
+    it('reads projects, sites, the board, a task, executors, catalog and users, and downloads files', async () => {
+      const as = http(ctx.app, pmo.session);
+      for (const url of [
+        '/projects',
+        `/projects/${projectId}`,
+        `/projects/${projectId}/meeting-report`,
+        `/sites?projectId=${projectId}`,
+        `/sites/${siteId}`,
+        `/activities?projectId=${projectId}`,
+        `/activities/${activityId}`,
+        `/issues?activityId=${activityId}`,
+        '/partners',
+        '/companies',
+        '/catalog/deliverable-types',
+        '/catalog/scopes',
+        '/catalog/holidays',
+        '/catalog/settings',
+        '/users',
+        '/pmo/imports',
+      ]) {
+        const res = await as.get(url);
+        expect([url, res.status]).toEqual([url, 200]);
+      }
+      const task = await as.get(`/activities/${activityId}`).expect(200);
+      // Nothing to do on the task: the pipeline rules give the PMO no action.
+      expect(task.body.actions).toEqual([]);
+      const board = await as.get(`/activities?projectId=${projectId}`).expect(200);
+      for (const card of board.body.items as { actions: unknown[] }[])
+        expect(card.actions).toEqual([]);
+      await as.get(`/files/${fileId}/download`).expect(200);
+    });
+
+    it('never receives a price; the admin still does', async () => {
+      const as = http(ctx.app, pmo.session);
+      for (const url of [
+        `/projects/${projectId}`,
+        `/sites/${siteId}`,
+        `/sites?projectId=${projectId}`,
+      ]) {
+        const res = await as.get(url).expect(200);
+        expect([url, allKeys(res.body).has('priceCents')]).toEqual([url, false]);
+      }
+      const admin = await http(ctx.app, ctx.admin).get(`/projects/${projectId}`).expect(200);
+      expect(admin.body.pipeline[0].priceCents).toBe(123_45);
+    });
+
+    it('gets 403 on money, on the signup links and on every write route', async () => {
+      const as = http(ctx.app, pmo.session);
+      for (const url of [
+        '/finance/summary',
+        '/finance/payouts',
+        '/finance/export',
+        '/signup-links',
+      ])
+        expect([url, (await as.get(url)).status]).toEqual([url, 403]);
+      const writes = inventory(ctx).filter(
+        (r) => !r.isPublic && !r.route.startsWith('GET ') && !PMO_ROUTES.includes(r.route),
+      );
+      expect(writes.length).toBeGreaterThan(30);
+      for (const { route } of writes) {
+        const [method, path] = route.split(' ');
+        const url = path.replace(/^\/api/, '').replace(/:\w+/g, randomUUID());
+        const res = await (as as any)[method.toLowerCase()](url).send({});
+        expect([route, res.status]).toEqual([route, 403]);
+      }
     });
   });
 
@@ -210,14 +359,18 @@ describe('Partner and PMO isolation', () => {
       const me = await http(ctx.app, a.session).get('/auth/me').expect(200);
       expect(me.body.partner).toEqual({ id: partnerA.id, name: 'Empresa A' });
       expect([...allKeys(me.body)].sort()).toEqual(
-        ['email', 'id', 'mustChangePassword', 'name', 'partner', 'role'].sort(),
+        ['email', 'id', 'mustChangePassword', 'name', 'partner', 'role', 'tutorialSeen'].sort(),
       );
     });
 
-    it('PMO sees no partner data at all', async () => {
-      for (const url of ['/partners', '/partners/me', `/partners/${partnerA.id}`, '/users']) {
-        expect((await http(ctx.app, pmo.session).get(url)).status).toBe(403);
-      }
+    it('PMO reads the executors but is not one and changes nothing', async () => {
+      expect((await http(ctx.app, pmo.session).get('/partners/me')).status).toBe(403);
+      await http(ctx.app, pmo.session).get('/partners').expect(200);
+      await http(ctx.app, pmo.session).get(`/partners/${partnerA.id}`).expect(200);
+      expect(
+        (await http(ctx.app, pmo.session).patch(`/partners/${partnerA.id}`).send({ name: 'X' }))
+          .status,
+      ).toBe(403);
       const me = await http(ctx.app, pmo.session).get('/auth/me').expect(200);
       expect(me.body.partner).toBeNull();
     });

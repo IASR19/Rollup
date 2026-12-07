@@ -3,6 +3,7 @@ import { ArrowLeft, EyeOff, Presentation } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { Link as RouterLink, Outlet, useLocation, useParams } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { useProject } from '@/features/projects/queries';
 import type { ProjectDetail } from '@/features/projects/types';
 import { formatInt } from '@/lib/format';
@@ -20,8 +21,8 @@ export interface ProjectOutletContext {
 
 const TABS = [
   { to: '', label: 'Sites' },
-  { to: 'importar', label: 'Importar planilha' },
-  { to: 'pmo', label: 'Importar do Painel PMO' },
+  { to: 'importar', label: 'Importar planilha', edits: true },
+  { to: 'pmo', label: 'Importar do Painel PMO', edits: true },
   { to: 'configuracao', label: 'Configuração' },
 ];
 
@@ -29,8 +30,11 @@ export default function ProjectLayout() {
   const { projectId = '' } = useParams();
   const location = useLocation();
   const project = useProject(projectId);
-  const base = `/admin/projetos/${projectId}`;
-  const current = TABS.findIndex((t) => t.to && location.pathname.startsWith(`${base}/${t.to}`));
+  const area = useArea();
+  const base = `${area.base}/projetos/${projectId}`;
+  // The import tabs change the project: not for the PMO (read-only).
+  const tabs = TABS.filter((t) => area.canEdit || !t.edits);
+  const current = tabs.findIndex((t) => t.to && location.pathname.startsWith(`${base}/${t.to}`));
   const tab = current < 0 ? 0 : current;
   const [exporting, setExporting] = useState(false);
 
@@ -42,7 +46,7 @@ export default function ProjectLayout() {
     <>
       <Box
         component={RouterLink}
-        to="/admin/projetos"
+        to={`${area.base}/projetos`}
         sx={{
           display: 'inline-flex',
           alignItems: 'center',
@@ -101,7 +105,7 @@ export default function ProjectLayout() {
         </Suspense>
       )}
       <Tabs value={tab} sx={{ mb: 2.5, borderBottom: `1px solid ${tokens.line}` }} variant="scrollable" allowScrollButtonsMobile aria-label="Seções do projeto">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <Tab key={t.label} label={t.label} component={RouterLink} to={t.to ? `${base}/${t.to}` : base} />
         ))}
       </Tabs>

@@ -19,6 +19,11 @@ export enum Permission {
   DASHBOARDS_READ = 'dashboards.read',
   /** Weekly status report editions (read-only). */
   REPORTS_READ = 'reports.read',
+  /**
+   * Read what the admin reads (projects, sites, activities, files, executors, catalog, users),
+   * never money nor anything secret (signup-link codes). Writes stay ADMIN-only.
+   */
+  OVERSIGHT_READ = 'oversight.read',
 }
 
 export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
@@ -32,8 +37,14 @@ export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
     Permission.SESSION,
     Permission.DASHBOARDS_READ,
     Permission.REPORTS_READ,
+    Permission.OVERSIGHT_READ,
   ]),
 };
+
+/** Roles that read everything the admin reads (the scoping in services treats them alike). */
+export function seesAll(role: UserRole): boolean {
+  return roleHas(role, Permission.OVERSIGHT_READ);
+}
 
 export function roleHas(role: UserRole, permission: Permission): boolean {
   return ROLE_PERMISSIONS[role]?.has(permission) ?? false;

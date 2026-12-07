@@ -4,6 +4,7 @@ import { Building2, KeyRound, Link2, Pencil, Plus, Trash2, UserPlus, X } from 'l
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { DeleteUserDialog } from '@/features/admin/DeleteUserDialog';
 import { SetPasswordDialog } from '@/features/admin/SetPasswordDialog';
 import { CreateSignupLinkDialog, SignupLinksTab } from '@/features/admin/SignupLinks';
@@ -222,9 +223,10 @@ function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCre
   const [linkOpen, setLinkOpen] = useState(false);
   const [passwordFor, setPasswordFor] = useState<PartnerRow | null>(null);
   const [deleting, setDeleting] = useState<PartnerRow | null>(null);
+  const { canEdit } = useArea();
   const partners = useQuery({ queryKey: ['partners'], queryFn: () => api.get<{ items: PartnerRow[] }>('/partners') });
 
-  const columns: Column<PartnerRow>[] = [
+  const allColumns: Column<PartnerRow>[] = [
     { key: 'name', header: 'Executor', primary: true, render: (p) => <CellTitle title={p.name} sub={p.login?.email} /> },
     {
       key: 'company',
@@ -272,20 +274,24 @@ function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCre
       ),
     },
   ];
+  // The PMO reads the list; registering, editing and access are the admin's.
+  const columns = canEdit ? allColumns : allColumns.filter((c) => c.key !== 'actions');
 
   return (
     <>
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1.5 }}>
-        <Button variant="cta" startIcon={<UserPlus />} onClick={() => setChoosing(true)}>
-          Novo executor
-        </Button>
-      </Box>
+      {canEdit && (
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1.5 }}>
+          <Button variant="cta" startIcon={<UserPlus />} onClick={() => setChoosing(true)} data-tour="partners-new">
+            Novo executor
+          </Button>
+        </Box>
+      )}
       {partners.isPending ? (
         <LoadingBlock />
       ) : partners.isError ? (
         <ErrorBlock error={partners.error} onRetry={() => partners.refetch()} />
       ) : (
-        <Panel>
+        <Panel tour="partners-list">
           <DataTable
             ariaLabel="Executores"
             columns={columns}
@@ -373,7 +379,8 @@ function CompanyDialog({ editing, onClose }: { editing: CompanyRow | null; onClo
 
 function CompaniesTab({ companies }: { companies: ReturnType<typeof useCompanies> }) {
   const [dialog, setDialog] = useState<{ editing: CompanyRow | null } | null>(null);
-  const columns: Column<CompanyRow>[] = [
+  const { canEdit } = useArea();
+  const allColumns: Column<CompanyRow>[] = [
     { key: 'name', header: 'Empresa', primary: true, render: (c) => <CellTitle title={c.name} sub={c.notes ?? undefined} /> },
     { key: 'doc', header: 'CNPJ', render: (c) => formatDocument(c.document) },
     { key: 'executors', header: 'Executores ativos', align: 'right', render: (c) => c.executors },
@@ -389,15 +396,18 @@ function CompaniesTab({ companies }: { companies: ReturnType<typeof useCompanies
       ),
     },
   ];
+  const columns = canEdit ? allColumns : allColumns.filter((c) => c.key !== 'actions');
   return (
     <>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, mb: 1.5, flexWrap: 'wrap' }}>
         <Typography sx={{ fontSize: 14, color: 'text.secondary', maxWidth: 560 }}>
           Cadastro opcional para agrupar executores pelo CNPJ da empresa. A empresa não dá acesso a nada: cada executor vê só o que é dele.
         </Typography>
-        <Button variant="cta" startIcon={<Plus />} onClick={() => setDialog({ editing: null })}>
-          Nova empresa
-        </Button>
+        {canEdit && (
+          <Button variant="cta" startIcon={<Plus />} onClick={() => setDialog({ editing: null })}>
+            Nova empresa
+          </Button>
+        )}
       </Box>
       {companies.isPending ? (
         <LoadingBlock />
@@ -425,7 +435,9 @@ function useCompanies() {
 
 export default function PartnersPage() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get('aba') === 'empresas' ? 1 : params.get('aba') === 'links' ? 2 : 0;
+  // The signup links carry a secret code: admin only (the API refuses them to the PMO too).
+  const { canEdit } = useArea();
+  const tab = params.get('aba') === 'empresas' ? 1 : params.get('aba') === 'links' && canEdit ? 2 : 0;
   const companies = useCompanies();
   const [access, setAccess] = useState<TemporaryAccess | null>(null);
   return (
@@ -439,7 +451,7 @@ export default function PartnersPage() {
       >
         <Tab label="Executores" icon={<UserPlus size={15} />} iconPosition="start" />
         <Tab label="Empresas" icon={<Building2 size={15} />} iconPosition="start" />
-        <Tab label="Links de cadastro" icon={<Link2 size={15} />} iconPosition="start" />
+        {canEdit && <Tab label="Links de cadastro" icon={<Link2 size={15} />} iconPosition="start" />}
       </Tabs>
       {tab === 0 ? (
         <ExecutorsTab companies={companies.data?.items ?? []} onCreated={setAccess} />

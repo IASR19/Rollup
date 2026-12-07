@@ -5,6 +5,7 @@ import {
   Columns3,
   FolderKanban,
   Gauge,
+  GraduationCap,
   KeyRound,
   LayoutGrid,
   ListChecks,
@@ -24,6 +25,8 @@ import { RollupLogo } from '@/components/brand/Logo';
 import { useAuth } from '@/context/AuthContext';
 import { useThemeMode } from '@/context/ThemeModeContext';
 import { MyPasswordDialog } from '@/features/account/MyPasswordDialog';
+import { navTarget, TOUR_BUTTON } from '@/features/tour/tour';
+import { TourProvider, useTour } from '@/features/tour/TourContext';
 import { ROLE_LABEL } from '@/lib/roles';
 import type { Role } from '@/shared/api/client';
 import { LoadingBlock } from '@/shared/ui/States';
@@ -110,25 +113,19 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
       ],
     },
   ],
-  PMO: [
-    {
-      title: 'Acompanhamento',
-      items: [
-        {
-          to: '/pmo',
-          label: 'Painel PMO',
-          icon: <ChartColumnBig {...iconProps} />,
-          end: true,
-        },
-      ],
-    },
-  ],
+  PMO: [],
 };
+// The PMO reads the admin pages under /pmo, all but Financeiro (no money for the PMO).
+NAV.PMO = NAV.ADMIN.map((group) => ({
+  title: group.title === 'Administração' ? 'Consulta' : group.title,
+  items: group.items.filter((item) => item.to !== '/admin/financeiro').map((item) => ({ ...item, to: item.to.replace(/^\/admin/, '/pmo') })),
+}));
 
 function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const tour = useTour();
   if (!user) return null;
   const groups = NAV[user.role];
 
@@ -145,7 +142,7 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
       <Box sx={{ px: 2.75, pt: 3, pb: 3.5 }}>
         <RollupLogo size={26} />
       </Box>
-      <Box component="nav" aria-label="Navegação principal" sx={{ flex: 1, overflowY: 'auto', px: 1.5 }}>
+      <Box component="nav" aria-label="Navegação principal" data-tour="nav-menu" sx={{ flex: 1, overflowY: 'auto', px: 1.5 }}>
         {groups.map((group) => (
           <Box key={group.title} sx={{ mb: 2.5 }}>
             <Box
@@ -163,58 +160,29 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
               {group.title}
             </Box>
             {group.items.map((item) => (
-              <Box
-                key={item.to}
-                component={NavLink}
-                to={item.to}
-                end={item.end}
-                onClick={onNavigate}
-                sx={{
-                  position: 'relative',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1.5,
-                  height: 40,
-                  px: 1.5,
-                  borderRadius: `${tokens.radiusSm}px`,
-                  fontFamily: tokens.fontDisplay,
-                  fontSize: 14,
-                  fontWeight: 600,
-                  color: tokens.navText,
-                  transition: 'background-color .15s, color .15s',
-                  '&:hover': {
-                    background: 'rgba(255,255,255,.05)',
-                    color: '#FFFFFF',
-                  },
-                  '&.active': {
-                    background: tokens.navActiveBg,
-                    color: '#FFFFFF',
-                  },
-                  // Active marker: a slanted lime bar, echoing the bars of the symbol.
-                  '&.active::before': {
-                    content: '""',
-                    position: 'absolute',
-                    left: -6,
-                    top: 10,
-                    bottom: 10,
-                    width: 4,
-                    borderRadius: 1,
-                    background: tokens.accent,
-                    transform: 'skewX(-14deg)',
-                  },
-                  '&.active svg': { color: tokens.accent },
-                  '&:focus-visible': {
-                    outline: `2px solid ${tokens.accent}`,
-                    outlineOffset: 2,
-                  },
-                }}
-              >
+              <Box key={item.to} component={NavLink} to={item.to} end={item.end} onClick={onNavigate} data-tour={navTarget(item.to)} sx={NAV_ITEM}>
                 {item.icon}
                 {item.label}
               </Box>
             ))}
           </Box>
         ))}
+      </Box>
+      {/* Always at hand: runs the guided tour again. */}
+      <Box sx={{ px: 1.5, pb: 1.5 }}>
+        <Box
+          component="button"
+          type="button"
+          data-tour={TOUR_BUTTON}
+          onClick={() => {
+            onNavigate?.();
+            tour?.openReplay();
+          }}
+          sx={{ ...NAV_ITEM, width: '100%', border: 0, background: 'none', cursor: 'pointer', textAlign: 'left' }}
+        >
+          <GraduationCap {...iconProps} />
+          Ver tutorial
+        </Box>
       </Box>
       <Box
         sx={{
@@ -277,6 +245,47 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
+/** A menu item (also the "Ver tutorial" button). */
+const NAV_ITEM = {
+  position: 'relative',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 1.5,
+  height: 40,
+  px: 1.5,
+  borderRadius: `${tokens.radiusSm}px`,
+  fontFamily: tokens.fontDisplay,
+  fontSize: 14,
+  fontWeight: 600,
+  color: tokens.navText,
+  transition: 'background-color .15s, color .15s',
+  '&:hover': {
+    background: 'rgba(255,255,255,.05)',
+    color: '#FFFFFF',
+  },
+  '&.active': {
+    background: tokens.navActiveBg,
+    color: '#FFFFFF',
+  },
+  // Active marker: a slanted lime bar, echoing the bars of the symbol.
+  '&.active::before': {
+    content: '""',
+    position: 'absolute',
+    left: -6,
+    top: 10,
+    bottom: 10,
+    width: 4,
+    borderRadius: 1,
+    background: tokens.accent,
+    transform: 'skewX(-14deg)',
+  },
+  '&.active svg': { color: tokens.accent },
+  '&:focus-visible': {
+    outline: `2px solid ${tokens.accent}`,
+    outlineOffset: 2,
+  },
+} as const;
+
 const FOOTER_BUTTON = { color: '#8FA3BA', '&:hover': { color: '#FFFFFF', background: 'rgba(255,255,255,.06)' } };
 
 /** Light/dark switch (kept per browser). The sidebar is navy in both themes. */
@@ -292,12 +301,31 @@ function ThemeToggle() {
 
 /** Authenticated layout: navy sidebar on desktop, top bar + drawer on phones. */
 export default function AppShell() {
+  return (
+    <TourProvider>
+      <Shell />
+    </TourProvider>
+  );
+}
+
+/** On phones the menu is hidden in the drawer: "Ver tutorial" also sits in the top bar. */
+function TourIconButton() {
+  const tour = useTour();
+  return (
+    <IconButton aria-label="Ver tutorial" title="Ver tutorial" data-tour={TOUR_BUTTON} onClick={() => tour?.openReplay()} sx={{ color: '#FFFFFF' }}>
+      <GraduationCap size={21} />
+    </IconButton>
+  );
+}
+
+function Shell() {
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
   const [open, setOpen] = useState(false);
   const { pathname, search } = useLocation();
   // The Kanban board and the PMO sheet's Painel (as wide as in Excel) use the whole width.
-  const wide = pathname === '/admin/quadro' || pathname === '/pmo' || (pathname === '/admin/pmo' && new URLSearchParams(search).get('aba') === 'excel');
+  const page = pathname.replace(/^\/(admin|pmo)(?=\/)/, '');
+  const wide = page === '/quadro' || (page === '/pmo' && new URLSearchParams(search).get('aba') === 'excel');
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', background: tokens.canvas }}>
@@ -318,9 +346,12 @@ export default function AppShell() {
             }}
           >
             <RollupLogo size={22} />
-            <IconButton aria-label="Abrir menu" onClick={() => setOpen(true)} sx={{ color: '#FFFFFF' }}>
-              <Menu size={22} />
-            </IconButton>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+              <TourIconButton />
+              <IconButton aria-label="Abrir menu" onClick={() => setOpen(true)} sx={{ color: '#FFFFFF' }}>
+                <Menu size={22} />
+              </IconButton>
+            </Box>
           </Box>
           <Drawer
             open={open}

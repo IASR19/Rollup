@@ -64,11 +64,22 @@ export function Eyebrow({ children, sx }: { children: ReactNode; sx?: SxProps<Th
   );
 }
 
-/** White bordered surface (design: .panel). */
-export function Panel({ children, sx, component = 'section' }: { children: ReactNode; sx?: SxProps<Theme>; component?: 'section' | 'aside' | 'article' | 'div' }) {
+/** White bordered surface (design: .panel). `tour` names it for the guided tour (data-tour). */
+export function Panel({
+  children,
+  sx,
+  component = 'section',
+  tour,
+}: {
+  children: ReactNode;
+  sx?: SxProps<Theme>;
+  component?: 'section' | 'aside' | 'article' | 'div';
+  tour?: string;
+}) {
   return (
     <Box
       component={component}
+      data-tour={tour}
       sx={[
         {
           background: tokens.white,

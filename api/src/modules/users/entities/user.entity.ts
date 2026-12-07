@@ -54,4 +54,8 @@ export class User extends BaseEntity {
 
   @Column({ name: 'last_login_at', type: 'timestamptz', nullable: true })
   lastLoginAt: Date | null;
+
+  /** When the person first saw (or skipped) the guided tour; null = it opens by itself. */
+  @Column({ name: 'tutorial_seen_at', type: 'timestamptz', nullable: true })
+  tutorialSeenAt: Date | null;
 }

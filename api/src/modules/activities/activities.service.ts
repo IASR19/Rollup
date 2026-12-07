@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 
-import { Permission, roleHas } from '../../common/auth/permissions';
+import { Permission, roleHas, seesAll } from '../../common/auth/permissions';
 import { CommonErrorCodes } from '../../common/constants/error-codes';
 import {
   BusinessException,
@@ -261,7 +261,7 @@ export class ActivitiesService {
       items: rows.slice(0, BOARD_LIMIT).map((r) => this.card(r, user)),
       truncated,
       limit: BOARD_LIMIT,
-      ...(user.role === UserRole.ADMIN ? { unassigned: await this.unassignedCount(q, user) } : {}),
+      ...(seesAll(user.role) ? { unassigned: await this.unassignedCount(q, user) } : {}),
     };
   }
 

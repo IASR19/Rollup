@@ -26,6 +26,7 @@ export class PmoController {
   }
 
   @Get('imports')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   imports() {
     return this.pmo.imports();
   }
@@ -37,21 +38,25 @@ export class PmoController {
   }
 
   @Get('summary')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   summary(@Query() q: PmoFilterQuery) {
     return this.pmo.summary(q);
   }
 
   @Get('sites')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   list(@Query() q: PmoFilterQuery) {
     return this.pmo.list(q);
   }
 
   @Get('sites/ids')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   ids(@Query() q: PmoFilterQuery) {
     return this.pmo.selectableIds(q);
   }
 
   @Get('by-site/:siteId')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   ofSite(@Param('siteId', ParseUUIDPipe) siteId: string) {
     return this.pmo.ofSite(siteId);
   }

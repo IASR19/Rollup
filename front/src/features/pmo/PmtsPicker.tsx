@@ -36,7 +36,7 @@ const muted = (text: string) => (
 export function PmoSlicerBar({ picker }: { picker: PmtsPickerState }) {
   const selection = picker.filters.slicers;
   return (
-    <Panel>
+    <Panel tour="pmo-slicers">
       <PanelHead
         title="Filtros do Painel"
         subtitle="Como as segmentações da planilha: um clique mostra só o item, Ctrl+clique soma ou tira itens, Shift+clique pega um intervalo e o funil limpa. Valem para a página inteira."

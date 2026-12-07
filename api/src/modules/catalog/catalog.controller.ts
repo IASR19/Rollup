@@ -12,8 +12,9 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
+import { Permission } from '../../common/auth/permissions';
 import { ValidationException } from '../../common/exceptions';
-import { RequireAdmin } from '../auth/decorators/permissions.decorator';
+import { RequireAdmin, RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { CatalogService } from './catalog.service';
 import {
   DeliverableTypeDto,
@@ -33,6 +34,7 @@ export class CatalogController {
   constructor(private readonly catalog: CatalogService) {}
 
   @Get('scopes')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   scopes() {
     return this.catalog.listScopes();
   }
@@ -48,6 +50,7 @@ export class CatalogController {
   }
 
   @Get('deliverable-types')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   deliverableTypes() {
     return this.catalog.listDeliverableTypes();
   }
@@ -66,6 +69,7 @@ export class CatalogController {
   }
 
   @Get('holidays')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   holidays() {
     return this.catalog.listHolidays();
   }
@@ -84,6 +88,7 @@ export class CatalogController {
   }
 
   @Get('settings')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
   settings() {
     return this.catalog.settingsView();
   }

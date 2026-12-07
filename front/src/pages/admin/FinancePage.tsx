@@ -88,7 +88,7 @@ export default function FinancePage() {
         title="Financeiro"
         subtitle="O valor de cada documento fica no pipeline do projeto. Ele vira “a receber” quando o cliente aprova e é pago no fechamento do mês."
         actions={
-          <Button variant="cta" startIcon={<CalendarCheck />} onClick={() => setClosing(true)}>
+          <Button variant="cta" startIcon={<CalendarCheck />} onClick={() => setClosing(true)} data-tour="finance-close">
             Fechar mês
           </Button>
         }
@@ -112,13 +112,13 @@ export default function FinancePage() {
               documento não entra no fechamento.
             </Note>
           )}
-          <Panel>
+          <Panel tour="finance-partners">
             <PanelHead title="Por executor" />
             <PanelBody flush>
               <DataTable ariaLabel="Valores por executor" columns={partnerColumns} rows={summary.data.partners} rowKey={(p) => p.id} empty={<EmptyState title="Nenhum executor ainda" />} />
             </PanelBody>
           </Panel>
-          <Panel>
+          <Panel tour="finance-closings">
             <PanelHead
               title="Fechamentos"
               subtitle="Clique em um fechamento para ver os documentos ou cancelá-lo."

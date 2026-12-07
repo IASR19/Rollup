@@ -4,6 +4,7 @@ import { ArrowLeft, PackageCheck, PackageX, Pencil, Trash2, Unlock } from 'lucid
 import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
 import { PmoSitePanel } from '@/features/pmo/PmoSitePanel';
 import { ScopeDetail } from '@/features/projects/ScopeDetail';
@@ -175,6 +176,7 @@ export default function SitePage() {
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
+  const { base, canEdit } = useArea();
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState<'DELETE' | 'PACKAGE_READY' | 'PACKAGE_NOT_READY' | null>(null);
   const lookups = useLookups();
@@ -204,7 +206,7 @@ export default function SitePage() {
       await qc.invalidateQueries({ queryKey: ['sites', s.project.id] });
       if (action === 'DELETE') {
         toast('Site excluído.');
-        navigate(`/admin/projetos/${s.project.id}`);
+        navigate(`${base}/projetos/${s.project.id}`);
         return;
       }
       await qc.invalidateQueries({ queryKey: ['site', s.id] });
@@ -221,7 +223,7 @@ export default function SitePage() {
     <>
       <Box
         component={RouterLink}
-        to={`/admin/projetos/${s.project.id}`}
+        to={`${base}/projetos/${s.project.id}`}
         sx={{
           display: 'inline-flex',
           alignItems: 'center',
@@ -253,14 +255,16 @@ export default function SitePage() {
         }
         subtitle={[s.name, s.city ? `${s.city}/${s.uf}` : s.uf].filter(Boolean).join(' — ')}
         actions={
-          <>
-            <Button variant="outline" startIcon={<Pencil />} onClick={() => setEditing(true)}>
-              Editar
-            </Button>
-            <Button variant="outline" startIcon={<Trash2 />} onClick={() => setConfirm('DELETE')} sx={{ color: tokens.danger }}>
-              Excluir
-            </Button>
-          </>
+          canEdit && (
+            <>
+              <Button variant="outline" startIcon={<Pencil />} onClick={() => setEditing(true)}>
+                Editar
+              </Button>
+              <Button variant="outline" startIcon={<Trash2 />} onClick={() => setConfirm('DELETE')} sx={{ color: tokens.danger }}>
+                Excluir
+              </Button>
+            </>
+          )
         }
       />
       <TwoCol ratio="1.5fr .8fr">
@@ -307,7 +311,7 @@ export default function SitePage() {
                     <Box>
                       <Box
                         component={RouterLink}
-                        to={`/admin/atividades/${a.id}`}
+                        to={`${base}/atividades/${a.id}`}
                         sx={{ fontWeight: 700, color: tokens.ink, textDecoration: 'none', '&:hover': { color: tokens.primary, textDecoration: 'underline' } }}
                       >
                         {a.deliverableName}
@@ -332,7 +336,7 @@ export default function SitePage() {
                       {a.forecastDate && <div>Previsão do executor: {formatDay(a.forecastDate)}</div>}
                       {a.actualDate && <div>Concluído: {formatDay(a.actualDate)}</div>}
                     </Box>
-                    <StepFlow siteId={s.id} a={a} partners={lookups.data?.partners ?? []} />
+                    {canEdit && <StepFlow siteId={s.id} a={a} partners={lookups.data?.partners ?? []} />}
                   </Box>
                 );
               })}
@@ -356,37 +360,47 @@ export default function SitePage() {
           <Panel>
             <PanelHead title="Pacote de entrada" subtitle="Anexos que o executor baixa para produzir, por campo. Podem valer para o site inteiro ou só para uma tarefa." />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-              <PackageUploader
-                siteId={s.id}
-                fields={s.attachmentFields}
-                tasks={s.activities.filter((a) => a.state !== 'NOT_APPLICABLE').map((a) => ({ id: a.id, name: a.deliverableName }))}
-                allowed={settings.data?.allowedExtensions}
-                onUploaded={() => void qc.invalidateQueries({ queryKey: ['site', s.id] })}
-              />
+              {canEdit && (
+                <PackageUploader
+                  siteId={s.id}
+                  fields={s.attachmentFields}
+                  tasks={s.activities.filter((a) => a.state !== 'NOT_APPLICABLE').map((a) => ({ id: a.id, name: a.deliverableName }))}
+                  allowed={settings.data?.allowedExtensions}
+                  onUploaded={() => void qc.invalidateQueries({ queryKey: ['site', s.id] })}
+                />
+              )}
               <PackageView
                 showTask
                 fields={s.attachmentFields}
                 files={s.inputPackage}
                 zipName={`${s.siteCode}_pacote-de-entrada.zip`}
                 empty="Nenhum arquivo no pacote ainda."
-                onDelete={async (f) => {
-                  await api.delete(`/files/${f.id}`);
-                  await qc.invalidateQueries({ queryKey: ['site', s.id] });
-                }}
+                onDelete={
+                  canEdit
+                    ? async (f) => {
+                        await api.delete(`/files/${f.id}`);
+                        await qc.invalidateQueries({ queryKey: ['site', s.id] });
+                      }
+                    : undefined
+                }
               />
               {s.inputPackageReadyAt ? (
                 <>
                   <StatusChip label={`Pronto desde ${formatDateTime(s.inputPackageReadyAt)}`} tone="green" />
-                  <Button variant="outline" startIcon={<PackageX />} onClick={() => setConfirm('PACKAGE_NOT_READY')}>
-                    Voltar para pendente
-                  </Button>
+                  {canEdit && (
+                    <Button variant="outline" startIcon={<PackageX />} onClick={() => setConfirm('PACKAGE_NOT_READY')}>
+                      Voltar para pendente
+                    </Button>
+                  )}
                 </>
               ) : (
                 <>
                   <StatusChip label="Pendente" tone="yellow" />
-                  <Button variant="cta" startIcon={<PackageCheck />} onClick={() => setConfirm('PACKAGE_READY')}>
-                    Marcar como pronto
-                  </Button>
+                  {canEdit && (
+                    <Button variant="cta" startIcon={<PackageCheck />} onClick={() => setConfirm('PACKAGE_READY')}>
+                      Marcar como pronto
+                    </Button>
+                  )}
                 </>
               )}
             </PanelBody>

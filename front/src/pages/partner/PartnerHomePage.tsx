@@ -7,6 +7,8 @@ import { useAuth } from '@/context/AuthContext';
 import { useMyActivities, useMySummary } from '@/features/activities/queries';
 import type { ActivityCard } from '@/features/activities/types';
 import { revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
+import { demoActivity, isDemo } from '@/features/tour/demo';
+import { useTour } from '@/features/tour/TourContext';
 import { formatDay, formatInt } from '@/lib/format';
 import { CellTitle, type Column, DataTable } from '@/shared/ui/DataTable';
 import { Note, StatsRail, StatusChip } from '@/shared/ui/Feedback';
@@ -29,7 +31,10 @@ const columns: Column<ActivityCard>[] = [
     header: 'Site',
     primary: true,
     render: (a) => (
-      <CellTitle title={`${a.site.siteCode} · ${a.deliverable.name}`} sub={[a.site.name, a.site.city ? `${a.site.city}/${a.site.uf}` : a.site.uf].filter(Boolean).join(' — ')} />
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+        {isDemo(a) && <StatusChip label="Exemplo" tone="lime" sx={{ flexShrink: 0 }} />}
+        <CellTitle title={`${a.site.siteCode} · ${a.deliverable.name}`} sub={[a.site.name, a.site.city ? `${a.site.city}/${a.site.uf}` : a.site.uf].filter(Boolean).join(' — ')} />
+      </Box>
     ),
   },
   { key: 'project', header: 'Projeto', render: (a) => a.project.name },
@@ -90,14 +95,21 @@ export default function PartnerHomePage() {
   }, [view, params]);
   const list = useMyActivities(query);
 
+  // While the tour explains this list and it is empty, a sample row (marked "Exemplo") stands in.
+  const tour = useTour();
+  const demo = useMemo(() => (tour?.activeSegment === 'activities' && list.data?.items.length === 0 ? [demoActivity()] : null), [tour?.activeSegment, list.data]);
+  const rows = demo ?? list.data?.items ?? [];
+
   const s = summary.data;
-  const count = (k: 'BLOCKED' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW') => s?.byState[k] ?? 0;
+  // The sample row is "A fazer": the counter shows it too, so the two do not contradict each other.
+  const count = (k: 'BLOCKED' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW') => (s?.byState[k] ?? 0) + (demo && k === 'TODO' ? 1 : 0);
 
   return (
     <>
       <PageHeading eyebrow={user?.partner?.name} title="Minhas atividades" subtitle="Sites e documentos atribuídos a você, ordenados por prazo." />
       {s && (
         <StatsRail
+          tour="partner-stats"
           sx={{ mb: 2.5 }}
           items={[
             { label: 'A fazer', value: formatInt(count('TODO')) },
@@ -114,7 +126,10 @@ export default function PartnerHomePage() {
         </Note>
       )}
       <Panel>
-        <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', px: 2, py: 1.5, borderBottom: `1px solid ${tokens.line}` }}>
+        <Box
+          data-tour="partner-views"
+          sx={{ display: 'flex', gap: 1.5, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', px: 2, py: 1.5, borderBottom: `1px solid ${tokens.line}` }}
+        >
           <Box role="tablist" aria-label="Filtrar atividades" sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
             {VIEWS.map((v) => (
               <Button
@@ -153,18 +168,23 @@ export default function PartnerHomePage() {
           <ErrorBlock error={list.error} onRetry={() => list.refetch()} />
         ) : (
           <>
-            <DataTable
-              ariaLabel="Minhas atividades"
-              columns={columns}
-              rows={list.data.items}
-              rowKey={(a) => a.id}
-              onRowClick={(a) => navigate(`/parceiro/atividades/${a.id}`)}
-              empty={
-                <EmptyState title={view === 'open' ? 'Nada para fazer agora.' : 'Nenhuma atividade nesta visão.'}>
-                  {view === 'open' ? 'Quando o administrador distribuir um site para vocês, ele aparece aqui com o pacote de entrada e o prazo.' : undefined}
-                </EmptyState>
-              }
-            />
+            <Box data-tour="partner-list">
+              <DataTable
+                ariaLabel="Minhas atividades"
+                columns={columns}
+                rows={rows}
+                rowKey={(a) => a.id}
+                // The sample row never opens anything (nor calls the server).
+                onRowClick={(a) => {
+                  if (!isDemo(a)) navigate(`/parceiro/atividades/${a.id}`);
+                }}
+                empty={
+                  <EmptyState title={view === 'open' ? 'Nada para fazer agora.' : 'Nenhuma atividade nesta visão.'}>
+                    {view === 'open' ? 'Quando o administrador distribuir um site para vocês, ele aparece aqui com o pacote de entrada e o prazo.' : undefined}
+                  </EmptyState>
+                }
+              />
+            </Box>
             {list.data.truncated && <Note sx={{ m: 2 }}>Mostrando as {formatInt(list.data.limit)} primeiras. Use a busca para encontrar as demais.</Note>}
           </>
         )}

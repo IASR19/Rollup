@@ -193,6 +193,8 @@ export interface SessionUser {
   partner: { id: string; name: string } | null;
   /** Temporary password (set by the admin): the app only offers "Trocar senha" until it changes. */
   mustChangePassword: boolean;
+  /** The guided tour already opened once for this account (it opens by itself only the first time). */
+  tutorialSeen: boolean;
 }
 
 export const api = {

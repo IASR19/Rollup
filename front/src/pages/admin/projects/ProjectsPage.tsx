@@ -4,6 +4,7 @@ import { EyeOff, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { projectKeys, useProjects } from '@/features/projects/queries';
 import { type DependencyTrigger, type ProjectDetail, type ProjectSummary, TRIGGER_LABEL } from '@/features/projects/types';
 import { formatDay, formatInt } from '@/lib/format';
@@ -129,6 +130,7 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
 export default function ProjectsPage() {
   const projects = useProjects();
   const navigate = useNavigate();
+  const { base, canEdit } = useArea();
   const [creating, setCreating] = useState(false);
 
   const columns: Column<ProjectSummary>[] = [
@@ -175,9 +177,11 @@ export default function ProjectsPage() {
         title="Projetos"
         subtitle="Cada projeto tem o próprio pipeline de documentos, SLA, metas mensais e sites."
         actions={
-          <Button variant="cta" startIcon={<Plus />} onClick={() => setCreating(true)}>
-            Novo projeto
-          </Button>
+          canEdit && (
+            <Button variant="cta" startIcon={<Plus />} onClick={() => setCreating(true)} data-tour="projects-new">
+              Novo projeto
+            </Button>
+          )
         }
       />
       {projects.isPending ? (
@@ -185,14 +189,18 @@ export default function ProjectsPage() {
       ) : projects.isError ? (
         <ErrorBlock error={projects.error} onRetry={() => projects.refetch()} />
       ) : (
-        <Panel>
+        <Panel tour="projects-list">
           <DataTable
             ariaLabel="Projetos"
             columns={columns}
             rows={projects.data.items}
             rowKey={(p) => p.id}
-            onRowClick={(p) => navigate(`/admin/projetos/${p.id}`)}
-            empty={<EmptyState title="Nenhum projeto ainda">Crie o primeiro projeto e depois importe a planilha de demanda do cliente.</EmptyState>}
+            onRowClick={(p) => navigate(`${base}/projetos/${p.id}`)}
+            empty={
+              <EmptyState title="Nenhum projeto ainda">
+                {canEdit ? 'Crie o primeiro projeto e depois importe a planilha de demanda do cliente.' : 'Os projetos aparecem aqui quando o admin criar o primeiro.'}
+              </EmptyState>
+            }
           />
         </Panel>
       )}

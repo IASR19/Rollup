@@ -4,6 +4,7 @@ import { KeyRound, LockKeyhole, Pencil, Trash2, UserPlus, X } from 'lucide-react
 import { type FormEvent, useState } from 'react';
 
 import { useAuth } from '@/context/AuthContext';
+import { useArea } from '@/context/area';
 import { AccessLinkDialog } from '@/features/admin/AccessLinkDialog';
 import { DeleteUserDialog } from '@/features/admin/DeleteUserDialog';
 import { SetPasswordDialog } from '@/features/admin/SetPasswordDialog';
@@ -188,6 +189,8 @@ export default function UsersPage() {
   const [passwordFor, setPasswordFor] = useState<UserRow | null>(null);
   const [deleting, setDeleting] = useState<UserRow | null>(null);
   const { user: me } = useAuth();
+  // The PMO reads the list; invitations, passwords and editing are the admin's.
+  const { canEdit } = useArea();
 
   const users = useQuery({
     queryKey: ['users'],
@@ -200,7 +203,7 @@ export default function UsersPage() {
     onError: (e) => toast(errorMessage(e), 'error'),
   });
 
-  const columns: Column<UserRow>[] = [
+  const allColumns: Column<UserRow>[] = [
     {
       key: 'name',
       header: 'Pessoa',
@@ -262,14 +265,16 @@ export default function UsersPage() {
       ),
     },
   ];
+  const columns = canEdit ? allColumns : allColumns.filter((c) => c.key !== 'actions');
 
   return (
     <>
       <PageHeading
         eyebrow="Administração"
         title="Usuários"
-        subtitle="Quem entra na Rollup. Executores veem apenas as próprias atividades; o PMO só consulta painéis e relatórios."
+        subtitle="Quem entra na Rollup. Executores veem apenas as próprias atividades; o PMO consulta tudo, sem valores, e não altera nada."
         actions={
+          canEdit && (
           <Button
             variant="cta"
             startIcon={<UserPlus />}
@@ -280,6 +285,7 @@ export default function UsersPage() {
           >
             Convidar usuário
           </Button>
+          )
         }
       />
       {users.isPending ? (

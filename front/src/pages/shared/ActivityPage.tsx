@@ -4,6 +4,7 @@ import { ArrowLeft, CalendarClock, Pencil, Unlock } from 'lucide-react';
 import { useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
 
+import { useArea } from '@/context/area';
 import { useAuth } from '@/context/AuthContext';
 import { FileList, UploadBox } from '@/features/activities/FileList';
 import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
@@ -285,7 +286,9 @@ export default function ActivityPage() {
   const { activityId = '' } = useParams();
   const { user } = useAuth();
   const qc = useQueryClient();
-  const isAdmin = user?.role === 'ADMIN';
+  // Admin and PMO see the whole task; only the admin changes it (the PMO reads, server-enforced).
+  const { base, seesAll, canEdit } = useArea();
+  const ownPartner = user?.partner?.id;
   const query = useActivity(activityId);
   const [action, setAction] = useState<TransitionAction | null>(null);
   const [editing, setEditing] = useState<'forecast' | 'planning' | null>(null);
@@ -300,8 +303,10 @@ export default function ActivityPage() {
   };
   const current = a.submissions.filter((f) => f.revision === a.revision);
   const previous = groupByRevision(a.submissions.filter((f) => f.revision !== a.revision));
-  const canUpload = a.state === 'IN_PROGRESS' && (isAdmin || a.partner?.id === user?.partner?.id);
-  const backTo = isAdmin ? `/admin/quadro?projectId=${a.project.id}` : '/parceiro';
+  // An executor only on its own task (a task with no executor matches nobody).
+  const isOwnTask = !!ownPartner && a.partner?.id === ownPartner;
+  const canUpload = a.state === 'IN_PROGRESS' && (canEdit || isOwnTask);
+  const backTo = seesAll ? `${base}/quadro?projectId=${a.project.id}` : '/parceiro';
 
   return (
     <>
@@ -310,7 +315,7 @@ export default function ActivityPage() {
         to={backTo}
         sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, fontSize: 13, color: tokens.muted, textDecoration: 'none', mb: 1.5, '&:hover': { color: tokens.primary } }}
       >
-        <ArrowLeft size={15} /> {isAdmin ? 'Quadro' : 'Minhas atividades'}
+        <ArrowLeft size={15} /> {seesAll ? 'Quadro' : 'Minhas atividades'}
       </Box>
       <PageHeading
         eyebrow={`${a.project.name} · Código do cliente ${a.site.clientCode}`}
@@ -323,7 +328,7 @@ export default function ActivityPage() {
             {a.overdue && <StatusChip label="Atrasado" tone="red" />}
           </Box>
         }
-        subtitle={[a.site.name, a.site.city ? `${a.site.city}/${a.site.uf}` : a.site.uf, isAdmin ? (a.partner?.name ?? 'Sem executor') : null].filter(Boolean).join(' — ')}
+        subtitle={[a.site.name, a.site.city ? `${a.site.city}/${a.site.uf}` : a.site.uf, seesAll ? (a.partner?.name ?? 'Sem executor') : null].filter(Boolean).join(' — ')}
         actions={a.actions.map((act) => {
           const needsFile = act === 'DELIVER' && !a.hasSubmission;
           const button = (
@@ -375,17 +380,17 @@ export default function ActivityPage() {
             />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
               {canUpload && <UploadBox target={{ purpose: 'SUBMISSION', activityId: a.id }} allowed={a.allowedExtensions} onUploaded={() => void refresh()} />}
-              {!canUpload && ['TODO', 'BLOCKED'].includes(a.state) && <Box sx={{ fontSize: 13, color: tokens.muted }}>Inicie a atividade para enviar arquivos.</Box>}
+              {isOwnTask && ['TODO', 'BLOCKED'].includes(a.state) && <Box sx={{ fontSize: 13, color: tokens.muted }}>Inicie a atividade para enviar arquivos.</Box>}
               <FileList
                 files={current}
                 zipName={`${a.site.siteCode}_${a.deliverable.code}_${revisionLabel(a.revision)}.zip`}
-                onDelete={isAdmin ? removeFile : undefined}
+                onDelete={canEdit ? removeFile : undefined}
                 empty="Nenhum arquivo nesta revisão."
               />
               {previous.map(([rev, files]) => (
                 <Box key={rev} sx={{ borderTop: `1px solid ${tokens.line}`, pt: 1.5 }}>
                   <Box sx={{ fontSize: 12, fontWeight: 700, color: tokens.muted, letterSpacing: '0.06em', textTransform: 'uppercase', mb: 0.5 }}>{revisionLabel(rev)}</Box>
-                  <FileList files={files} zipName={`${a.site.siteCode}_${a.deliverable.code}_${revisionLabel(rev)}.zip`} onDelete={isAdmin ? removeFile : undefined} />
+                  <FileList files={files} zipName={`${a.site.siteCode}_${a.deliverable.code}_${revisionLabel(rev)}.zip`} onDelete={canEdit ? removeFile : undefined} />
                 </Box>
               ))}
             </PanelBody>
@@ -401,12 +406,12 @@ export default function ActivityPage() {
           <Panel>
             <PanelHead title="Anexos da tarefa" subtitle="Material de referência enviado pela equipe Rollup, por campo." />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-              {isAdmin && <PackageUploader siteId={a.site.id} fixedActivityId={a.id} fields={a.attachmentFields} allowed={a.allowedExtensions} onUploaded={() => void refresh()} />}
+              {canEdit && <PackageUploader siteId={a.site.id} fixedActivityId={a.id} fields={a.attachmentFields} allowed={a.allowedExtensions} onUploaded={() => void refresh()} />}
               <PackageView
                 files={a.inputPackage}
                 fields={a.attachmentFields}
                 zipName={`${a.site.siteCode}_${a.deliverable.code}_anexos.zip`}
-                onDelete={isAdmin ? removeFile : undefined}
+                onDelete={canEdit ? removeFile : undefined}
                 empty="Nenhum anexo para esta tarefa ainda."
               />
             </PanelBody>
@@ -420,16 +425,16 @@ export default function ActivityPage() {
         </Box>
 
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
-          {isAdmin && <ExecutorPanel key={`${a.id}:${a.partner?.id ?? '-'}`} activity={a} />}
+          {canEdit && <ExecutorPanel key={`${a.id}:${a.partner?.id ?? '-'}`} activity={a} />}
           <Panel>
             <PanelHead
               title="Prazos"
               actions={
-                isAdmin ? (
+                canEdit ? (
                   <Button size="small" variant="outline" startIcon={<Pencil size={15} />} onClick={() => setEditing('planning')}>
                     Editar
                   </Button>
-                ) : ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(a.state) ? (
+                ) : isOwnTask && ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(a.state) ? (
                   <Button size="small" variant="outline" startIcon={<CalendarClock size={15} />} onClick={() => setEditing('forecast')}>
                     Informar previsão
                   </Button>
@@ -455,7 +460,7 @@ export default function ActivityPage() {
               {a.lastDeliveredAt && <Between label="Última entrega" value={formatDateTime(a.lastDeliveredAt)} strong={false} />}
             </PanelBody>
           </Panel>
-          {isAdmin && <FlowPanel activity={a} />}
+          {canEdit && <FlowPanel activity={a} />}
           <Panel>
             <PanelHead title="Documentos do site" />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -466,8 +471,8 @@ export default function ActivityPage() {
                   <StatusChip label={STATE_LABEL[p.state]} tone={STATE_TONE[p.state]} />
                 </Box>
               ))}
-              {isAdmin && (
-                <Box component={RouterLink} to={`/admin/sites/${a.site.id}`} sx={{ fontSize: 13, color: tokens.primary, mt: 0.5 }}>
+              {seesAll && (
+                <Box component={RouterLink} to={`${base}/sites/${a.site.id}`} sx={{ fontSize: 13, color: tokens.primary, mt: 0.5 }}>
                   Abrir o site
                 </Box>
               )}
