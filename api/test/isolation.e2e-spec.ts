@@ -33,9 +33,27 @@ const PUBLIC_ROUTES = [
   'POST /api/auth/login',
   'POST /api/auth/logout',
   'POST /api/auth/refresh',
+  // Dev/test stand-in for the bucket; authorized by the HMAC token of the URL (404 with s3).
+  'GET /api/storage/local/object',
+  'PUT /api/storage/local/part',
 ].sort();
 
-const PARTNER_ROUTES = ['GET /api/auth/me', 'GET /api/partners/me'].sort();
+const PARTNER_ROUTES = [
+  'GET /api/auth/me',
+  'GET /api/partners/me',
+  // Own company's work only (scoped in ActivitiesService / FilesService).
+  'GET /api/activities/mine',
+  'GET /api/activities/mine/summary',
+  'GET /api/activities/:id',
+  'POST /api/activities/:id/transitions',
+  'PUT /api/activities/:id/forecast',
+  'POST /api/files/uploads',
+  'POST /api/files/:id/parts',
+  'GET /api/files/:id/parts',
+  'POST /api/files/:id/complete',
+  'DELETE /api/files/:id/upload',
+  'GET /api/files/:id/download',
+].sort();
 const PMO_ROUTES = ['GET /api/auth/me', 'GET /api/lookups'].sort();
 
 interface RouteInfo {

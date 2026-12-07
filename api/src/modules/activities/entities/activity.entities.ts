@@ -90,6 +90,10 @@ export class Activity extends BaseEntity {
   @Column({ name: 'actual_date', type: 'date', nullable: true })
   actualDate: string | null;
 
+  /** SLA deadline: available date + SLA business days (holidays skipped). Fixed when the clock starts. */
+  @Column({ name: 'sla_due_date', type: 'date', nullable: true })
+  slaDueDate: string | null;
+
   /** Partner's own forecast of delivery. */
   @Column({ name: 'forecast_date', type: 'date', nullable: true })
   forecastDate: string | null;

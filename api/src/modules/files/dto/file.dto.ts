@@ -1,0 +1,88 @@
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
+
+/** 2 GB per file (spec). */
+export const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
+
+export class StartUploadDto {
+  @IsIn(['INPUT_PACKAGE', 'SUBMISSION'])
+  purpose: 'INPUT_PACKAGE' | 'SUBMISSION';
+
+  @ValidateIf((o: StartUploadDto) => o.purpose === 'INPUT_PACKAGE')
+  @IsUUID()
+  siteId?: string;
+
+  @ValidateIf((o: StartUploadDto) => o.purpose === 'SUBMISSION')
+  @IsUUID()
+  activityId?: string;
+
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200, { message: 'Nome de arquivo longo demais (máximo de 200 caracteres).' })
+  fileName: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1, { message: 'O arquivo está vazio.' })
+  @Max(MAX_FILE_BYTES, { message: 'O arquivo passa de 2 GB.' })
+  size: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  @Matches(/^[\w.+-]+\/[\w.+-]+$/, { message: 'Tipo de arquivo inválido.' })
+  contentType?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() || null : value))
+  @IsString()
+  @MaxLength(1000)
+  note?: string | null;
+}
+
+export class PartNumbersDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  @Max(10000, { each: true })
+  partNumbers: number[];
+}
+
+export class CompletedPartDto {
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  partNumber: number;
+
+  @IsString()
+  @MaxLength(200)
+  etag: string;
+}
+
+export class CompleteUploadDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(10000)
+  @ValidateNested({ each: true })
+  @Type(() => CompletedPartDto)
+  parts: CompletedPartDto[];
+}

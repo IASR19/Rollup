@@ -23,6 +23,8 @@ export class CsrfMiddleware implements NestMiddleware {
     /\/auth\/access\/accept$/,
     /\/cron\//,
     /\/health$/,
+    // Dev-only local storage: authorized by a short-lived HMAC token in the URL, like an S3 presigned URL.
+    /\/storage\/local\//,
   ];
 
   use(req: Request, _res: Response, next: NextFunction) {

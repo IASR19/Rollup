@@ -14,8 +14,11 @@ import { AppClsStore } from '../../common/types/cls-user';
 import { todaySaoPaulo } from '../../shared/helpers/business-days';
 import { queryRows } from '../../shared/helpers/sql';
 import { isUniqueViolation, withTransaction } from '../../shared/helpers/transaction';
+import { dueDateSql, overdueSql, STARTED_STATES_SQL } from '../activities/activity.sql';
 import { ActivityPlanningService } from '../activities/activity-planning.service';
 import { AuditService } from '../audit/audit.service';
+import { FileKind } from '../files/entities/stored-file.entity';
+import { FilesService } from '../files/files.service';
 import { ActivityState, STATE_LABEL } from '../pipeline/pipeline.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { ProjectsService } from '../projects/projects.service';
@@ -37,9 +40,6 @@ const SORT_SQL: Record<string, string> = {
   demandReceivedAt: 's.demand_received_at',
   stage: 's.stage',
 };
-
-const STARTED_STATES = `('IN_PROGRESS','DELIVERED','IN_REVIEW','APPROVED','SENT_TO_CLIENT','CLIENT_APPROVED')`;
-const DONE_STATES_SQL = `('APPROVED','SENT_TO_CLIENT','CLIENT_APPROVED')`;
 
 export function escapeLike(value: string) {
   return value.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -100,6 +100,7 @@ export class SitesService {
     private readonly importer: SiteImportService,
     private readonly audit: AuditService,
     private readonly cls: ClsService<AppClsStore>,
+    private readonly files: FilesService,
   ) {}
 
   private actorId(): string | null {
@@ -168,10 +169,7 @@ export class SitesService {
     if (q.partnerId === 'none') act.push('a.partner_id IS NULL');
     else if (q.partnerId) act.push(`a.partner_id = ${p(q.partnerId)}`);
     if (q.state) act.push(`a.state = ${p(q.state)}`);
-    if (q.overdue)
-      act.push(
-        `a.state NOT IN ${DONE_STATES_SQL} AND COALESCE(a.replanned_date, a.planned_date) < ${p(todaySaoPaulo())}::date`,
-      );
+    if (q.overdue) act.push(overdueSql(p(todaySaoPaulo())));
     if (act.length && (q.partnerId || q.state || q.overdue))
       where.push(
         `EXISTS (SELECT 1 FROM activities a WHERE a.site_id = s.id AND a.deleted_at IS NULL AND ${act.join(' AND ')})`,
@@ -225,7 +223,9 @@ export class SitesService {
               to_char(a.planned_date, 'YYYY-MM-DD') AS planned_date,
               to_char(a.replanned_date, 'YYYY-MM-DD') AS replanned_date,
               to_char(a.forecast_date, 'YYYY-MM-DD') AS forecast_date,
-              to_char(a.actual_date, 'YYYY-MM-DD') AS actual_date, a.rework_source
+              to_char(a.actual_date, 'YYYY-MM-DD') AS actual_date,
+              to_char(a.sla_due_date, 'YYYY-MM-DD') AS sla_due_date,
+              to_char(${dueDateSql()}, 'YYYY-MM-DD') AS due_date, a.rework_source
          FROM activities a
          JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
          JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
@@ -270,6 +270,7 @@ export class SitesService {
       project: { id: project.id, name: project.name, dependencyTrigger: project.dependencyTrigger },
       pipeline,
       activities,
+      inputPackage: await this.files.list({ siteId: id, kind: FileKind.INPUT_PACKAGE }),
       history: events.map((e) => ({
         id: e.id,
         activityId: e.activity_id,
@@ -466,7 +467,11 @@ export class SitesService {
           );
           // SLA clock restarts when the package is ready again (work not yet started only).
           await manager.query(
-            `UPDATE activities SET available_at = NULL WHERE site_id = ANY($1) AND state = 'TODO' AND deleted_at IS NULL`,
+            `UPDATE activities
+                SET available_at = NULL, sla_due_date = NULL,
+                    -- a planned date that only mirrored the SLA is recomputed with the new clock
+                    planned_date = CASE WHEN planned_date = sla_due_date THEN NULL ELSE planned_date END
+              WHERE site_id = ANY($1) AND state = 'TODO' AND deleted_at IS NULL`,
             [siteIds],
           );
           await this.sync.refreshStages(manager, siteIds);
@@ -479,7 +484,7 @@ export class SitesService {
             `SELECT s.id FROM sites s
               WHERE s.id = ANY($1)
                 AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.site_id = s.id AND a.deleted_at IS NULL
-                                  AND a.state IN ${STARTED_STATES})`,
+                                  AND a.state IN ${STARTED_STATES_SQL})`,
             [siteIds],
           );
           const ids = removable.map((r) => r.id);
@@ -540,6 +545,8 @@ interface ActivityRow {
   replanned_date: string | null;
   forecast_date: string | null;
   actual_date: string | null;
+  sla_due_date: string | null;
+  due_date: string | null;
   rework_source: string | null;
 }
 
@@ -573,5 +580,7 @@ function activityView(r: ActivityRow) {
     replannedDate: r.replanned_date,
     forecastDate: r.forecast_date,
     actualDate: r.actual_date,
+    slaDueDate: r.sla_due_date,
+    dueDate: r.due_date,
   };
 }

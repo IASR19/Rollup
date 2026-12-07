@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 
+import { addBusinessDaysSql } from '../activities/activity.sql';
+
 /**
  * Keeps activities consistent with the project pipeline and derives what is automatic:
  *  - one activity per (site, project deliverable), created BLOCKED;
@@ -61,6 +63,9 @@ export class PipelineSyncService {
          UPDATE activities a
             SET state = t.new_state::activity_state,
                 available_at = CASE WHEN t.new_state = 'BLOCKED' THEN NULL ELSE a.available_at END,
+                sla_due_date = CASE WHEN t.new_state = 'BLOCKED' THEN NULL ELSE a.sla_due_date END,
+                planned_date = CASE WHEN t.new_state = 'BLOCKED' AND a.planned_date = a.sla_due_date THEN NULL
+                                    ELSE a.planned_date END,
                 updated_at = now()
            FROM target t
           WHERE a.id = t.id AND t.old_state <> t.new_state
@@ -73,12 +78,20 @@ export class PipelineSyncService {
       [siteIds, actorId],
     );
 
-    // 3. SLA clock start.
+    // 3. SLA clock start: deadline = available date + SLA business days; the planned date defaults to it.
     await manager.query(
-      `UPDATE activities a SET available_at = now()
-         FROM sites s
-        WHERE a.site_id = s.id AND a.site_id = ANY($1) AND a.deleted_at IS NULL
-          AND a.state = 'TODO' AND a.available_at IS NULL AND s.input_package_ready_at IS NOT NULL`,
+      `WITH started AS (
+         SELECT a.id, ${addBusinessDaysSql(`(now() AT TIME ZONE 'America/Sao_Paulo')::date`, 'pd.sla_business_days')} AS due
+           FROM activities a
+           JOIN sites s ON s.id = a.site_id
+           JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
+          WHERE a.site_id = ANY($1) AND a.deleted_at IS NULL
+            AND a.state = 'TODO' AND a.available_at IS NULL AND s.input_package_ready_at IS NOT NULL
+       )
+       UPDATE activities a
+          SET available_at = now(), sla_due_date = st.due, planned_date = COALESCE(a.planned_date, st.due)
+         FROM started st
+        WHERE a.id = st.id`,
       [siteIds],
     );
 

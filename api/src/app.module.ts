@@ -17,6 +17,7 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from './modules/auth/guards/permissions.guard';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CronModule } from './modules/cron/cron.module';
+import { FilesModule } from './modules/files/files.module';
 import { MailModule } from './modules/mail/mail.module';
 import { PartnersModule } from './modules/partners/partners.module';
 import { ProjectsModule } from './modules/projects/projects.module';
@@ -54,6 +55,7 @@ import { UsersModule } from './modules/users/users.module';
     CronModule,
     PartnersModule,
     CatalogModule,
+    FilesModule,
     ProjectsModule,
     SitesModule,
     ActivitiesModule,

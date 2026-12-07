@@ -6,6 +6,7 @@ import { timingSafeEqual } from 'crypto';
 import { CommonErrorCodes } from '../../common/constants/error-codes';
 import { AppException } from '../../common/exceptions';
 import { Public } from '../auth/decorators/public.decorator';
+import { FilesService } from '../files/files.service';
 import { PostgresThrottlerStorage } from '../throttle/postgres-throttler.storage';
 
 /**
@@ -18,7 +19,10 @@ import { PostgresThrottlerStorage } from '../throttle/postgres-throttler.storage
 @SkipThrottle()
 @Controller('cron')
 export class CronController {
-  constructor(private readonly throttle: PostgresThrottlerStorage) {}
+  constructor(
+    private readonly throttle: PostgresThrottlerStorage,
+    private readonly files: FilesService,
+  ) {}
 
   @Get('daily')
   async daily(@Headers('authorization') authorization?: string) {
@@ -37,7 +41,7 @@ export class CronController {
       );
 
     const purgedRateLimitWindows = await this.throttle.purgeExpired();
-    // --- add the project's periodic jobs here (e.g. expire pending holds) ---
-    return { purgedRateLimitWindows };
+    const abandonedUploads = await this.files.purgeStaleUploads();
+    return { purgedRateLimitWindows, abandonedUploads };
   }
 }

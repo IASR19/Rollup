@@ -15,17 +15,21 @@ process.env.NODE_ENV = 'test';
 process.env.SWAGGER_ENABLED = 'false';
 process.env.MAIL_DRIVER = 'log';
 process.env.CRON_SECRET = 'e2e-cron-secret-value';
+process.env.STORAGE_DRIVER = 'local';
 
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import * as bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
+import { tmpdir } from 'os';
 import { join } from 'path';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 
 dotenv.config({ path: join(__dirname, '..', '.env') });
+// Files uploaded by the tests go to a temp folder, never to the dev storage.
+process.env.LOCAL_STORAGE_DIR = join(tmpdir(), 'rollup-e2e-storage');
 
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
