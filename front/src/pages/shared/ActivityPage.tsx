@@ -122,12 +122,9 @@ function ForecastDialog({ activity, onClose }: { activity: ActivityDetail; onClo
 function PlanningDialog({ activity, onClose }: { activity: ActivityDetail; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const lookups = useLookups();
   const [planned, setPlanned] = useState(activity.plannedDate ?? '');
   const [replanned, setReplanned] = useState(activity.replannedDate ?? '');
   const [actual, setActual] = useState(activity.actualDate ?? '');
-  const [partnerId, setPartnerId] = useState(activity.partner?.id ?? '');
-  const canReassign = ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(activity.state);
   const done = ['APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'].includes(activity.state);
   const save = useMutation({
     mutationFn: () => {
@@ -135,7 +132,6 @@ function PlanningDialog({ activity, onClose }: { activity: ActivityDetail; onClo
       if (planned !== (activity.plannedDate ?? '')) body.plannedDate = planned || null;
       if (replanned !== (activity.replannedDate ?? '')) body.replannedDate = replanned || null;
       if (actual !== (activity.actualDate ?? '')) body.actualDate = actual || null;
-      if (partnerId !== (activity.partner?.id ?? '')) body.partnerId = partnerId || null;
       return api.patch<ActivityDetail>(`/activities/${activity.id}`, body);
     },
     onSuccess: async (res) => {
@@ -145,7 +141,6 @@ function PlanningDialog({ activity, onClose }: { activity: ActivityDetail; onClo
       onClose();
     },
   });
-  const partners = (lookups.data?.partners ?? []).filter((p) => p.active || p.id === activity.partner?.id);
   return (
     <FormDialog
       title="Planejamento"
@@ -157,14 +152,6 @@ function PlanningDialog({ activity, onClose }: { activity: ActivityDetail; onClo
       submitLabel="Salvar"
       maxWidth={520}
     >
-      <SelectInput
-        label="Executor"
-        value={partnerId}
-        onValueChange={setPartnerId}
-        disabled={!canReassign}
-        help={canReassign ? undefined : 'Depois da entrega o executor não muda.'}
-        options={[{ value: '', label: 'Sem executor' }, ...partners.map((p) => ({ value: p.id, label: p.name }))]}
-      />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
         <TextInput label="Data planejada" type="date" value={planned} onValueChange={setPlanned} />
         <TextInput label="Data replanejada" type="date" value={replanned} onValueChange={setReplanned} />
@@ -178,6 +165,61 @@ function PlanningDialog({ activity, onClose }: { activity: ActivityDetail; onClo
         help={done ? 'Preenchida na aprovação interna; ajuste se precisar.' : 'Preenchida automaticamente na aprovação interna.'}
       />
     </FormDialog>
+  );
+}
+
+/** Admin: who executes this task. Tasks are created without one and assigned later (like an issue's assignee). */
+function ExecutorPanel({ activity }: { activity: ActivityDetail }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const lookups = useLookups();
+  const current = activity.partner?.id ?? '';
+  const [partnerId, setPartnerId] = useState(current);
+  const editable = ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(activity.state);
+  const assign = useMutation({
+    mutationFn: (id: string | null) => api.patch<ActivityDetail>(`/activities/${activity.id}`, { partnerId: id }),
+    onSuccess: (res, id) => {
+      qc.setQueryData(activityKeys.detail(activity.id), res);
+      void qc.invalidateQueries({ queryKey: activityKeys.all });
+      void qc.invalidateQueries({ queryKey: ['sites'] });
+      setPartnerId(res.partner?.id ?? '');
+      toast(id ? `Tarefa atribuída a ${res.partner?.name ?? 'executor'}. Ele foi avisado.` : 'Executor removido da tarefa.');
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const partners = (lookups.data?.partners ?? []).filter((p) => p.active);
+  return (
+    <Panel>
+      <PanelHead title="Executor" />
+      <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+        <Box sx={{ fontSize: 14, fontWeight: activity.partner ? 700 : 400, color: activity.partner ? tokens.ink : tokens.muted }}>
+          {activity.partner?.name ?? 'Ninguém atribuído ainda'}
+        </Box>
+        {editable ? (
+          <>
+            <SelectInput
+              label={activity.partner ? 'Trocar por' : 'Atribuir a'}
+              value={partnerId}
+              onValueChange={setPartnerId}
+              placeholder="Escolha o executor"
+              options={partners.map((p) => ({ value: p.id, label: p.name }))}
+            />
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+              <Button size="small" variant="cta" disabled={!partnerId || partnerId === current || assign.isPending} onClick={() => assign.mutate(partnerId)}>
+                {activity.partner ? 'Trocar executor' : 'Atribuir'}
+              </Button>
+              {activity.partner && (
+                <Button size="small" variant="link" disabled={assign.isPending} onClick={() => assign.mutate(null)} sx={{ color: tokens.danger }}>
+                  Remover executor
+                </Button>
+              )}
+            </Box>
+          </>
+        ) : (
+          <Box sx={{ fontSize: 12.5, color: tokens.muted }}>Depois da entrega o executor não muda.</Box>
+        )}
+      </PanelBody>
+    </Panel>
   );
 }
 
@@ -280,7 +322,7 @@ export default function ActivityPage() {
             {a.overdue && <StatusChip label="Atrasado" tone="red" />}
           </Box>
         }
-        subtitle={[a.site.name, a.site.city ? `${a.site.city}/${a.site.uf}` : a.site.uf, a.partner?.name].filter(Boolean).join(' — ')}
+        subtitle={[a.site.name, a.site.city ? `${a.site.city}/${a.site.uf}` : a.site.uf, isAdmin ? (a.partner?.name ?? 'Sem executor') : null].filter(Boolean).join(' — ')}
         actions={a.actions.map((act) => {
           const needsFile = act === 'DELIVER' && !a.hasSubmission;
           const button = (
@@ -369,6 +411,7 @@ export default function ActivityPage() {
         </Box>
 
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+          {isAdmin && <ExecutorPanel key={`${a.id}:${a.partner?.id ?? '-'}`} activity={a} />}
           <Panel>
             <PanelHead
               title="Prazos"

@@ -127,6 +127,8 @@ export interface ActivityList {
   items: ActivityCard[];
   truncated: boolean;
   limit: number;
+  /** Admin board: open tasks with no executor yet (same filters, executor filter ignored). */
+  unassigned?: number;
 }
 
 export interface ActivitySummary {

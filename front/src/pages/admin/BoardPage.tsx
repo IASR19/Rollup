@@ -12,17 +12,19 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import { Box, Button, InputAdornment, OutlinedInput } from '@mui/material';
-import { Search, X } from 'lucide-react';
+import { Check, Search, UserPlus, X } from 'lucide-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
-import { useBoard, useTransition } from '@/features/activities/queries';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+
+import { activityKeys, useBoard, useTransition } from '@/features/activities/queries';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { ACTION_LABEL, type ActivityCard, actionForMove, NEEDS_REASON, targetState, type TransitionAction } from '@/features/activities/types';
 import { useLookups, useProject } from '@/features/projects/queries';
 import { type ActivityState, revisionLabel, STATE_LABEL, STATE_ORDER, STATE_TONE } from '@/features/projects/types';
 import { formatDay, formatInt } from '@/lib/format';
-import { errorMessage } from '@/shared/api/client';
+import { api, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { CheckLine, SelectInput } from '@/shared/ui/Fields';
 import { PageHeading, Panel } from '@/shared/ui/Layout';
@@ -33,6 +35,8 @@ import { chipTones, tokens } from '@/theme/tokens';
 /** Cards rendered per column before "mostrar mais" (keeps big projects fluid). */
 const COLUMN_PAGE = 60;
 const FILTERS = ['projectDeliverableId', 'partnerId', 'search', 'overdue'] as const;
+/** States in which the executor of a task can still be set or changed. */
+const ASSIGNABLE: ActivityState[] = ['BLOCKED', 'TODO', 'IN_PROGRESS'];
 
 const CardBody = memo(function CardBody({ card, dragging = false }: { card: ActivityCard; dragging?: boolean }) {
   return (
@@ -95,18 +99,61 @@ function DraggableCard({ card, onOpen }: { card: ActivityCard; onOpen: (c: Activ
   );
 }
 
+/** Selection mode: a click picks the card for the assignment bar instead of opening it. */
+function SelectableCard({ card, selected, onToggle }: { card: ActivityCard; selected: boolean; onToggle: (c: ActivityCard) => void }) {
+  const selectable = ASSIGNABLE.includes(card.state);
+  return (
+    <Box
+      role="checkbox"
+      aria-checked={selected}
+      aria-disabled={!selectable}
+      aria-label={`${card.site.siteCode}, ${card.deliverable.name}, ${card.partner?.name ?? 'sem executor'}`}
+      tabIndex={selectable ? 0 : -1}
+      onClick={() => selectable && onToggle(card)}
+      onKeyDown={(e) => {
+        if (selectable && (e.key === ' ' || e.key === 'Enter')) {
+          e.preventDefault();
+          onToggle(card);
+        }
+      }}
+      sx={{
+        position: 'relative',
+        opacity: selectable ? 1 : 0.4,
+        cursor: selectable ? 'pointer' : 'not-allowed',
+        outline: 'none',
+        borderRadius: `${tokens.radiusSm}px`,
+        boxShadow: selected ? `0 0 0 2px ${tokens.primary}` : 'none',
+        '& > div:last-of-type': { cursor: 'inherit' },
+        '&:focus-visible': { boxShadow: `0 0 0 2px ${tokens.primary}` },
+      }}
+    >
+      {selected && (
+        <Box sx={{ position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: '50%', background: tokens.primary, color: tokens.white, display: 'grid', placeItems: 'center', zIndex: 1 }}>
+          <Check size={12} strokeWidth={3} />
+        </Box>
+      )}
+      <CardBody card={card} />
+    </Box>
+  );
+}
+
 function Column({
   state,
   cards,
   allowed,
   dragging,
   onOpen,
+  selection,
+  onToggle,
 }: {
   state: ActivityState;
   cards: ActivityCard[];
   allowed: boolean;
   dragging: boolean;
   onOpen: (c: ActivityCard) => void;
+  /** Set while selecting cards to assign. */
+  selection: Set<string> | null;
+  onToggle: (c: ActivityCard) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: state, disabled: !allowed });
   const [shown, setShown] = useState(COLUMN_PAGE);
@@ -137,9 +184,11 @@ function Column({
         </Box>
       </Box>
       <Box sx={{ overflowY: 'auto', p: 1, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-        {cards.slice(0, shown).map((c) => (
-          <DraggableCard key={c.id} card={c} onOpen={onOpen} />
-        ))}
+        {cards
+          .slice(0, shown)
+          .map((c) =>
+            selection ? <SelectableCard key={c.id} card={c} selected={selection.has(c.id)} onToggle={onToggle} /> : <DraggableCard key={c.id} card={c} onOpen={onOpen} />,
+          )}
         {cards.length > shown && (
           <Button size="small" variant="link" onClick={() => setShown((n) => n + COLUMN_PAGE)}>
             Mostrar mais {formatInt(Math.min(COLUMN_PAGE, cards.length - shown))}
@@ -163,6 +212,31 @@ export default function BoardPage() {
   const [search, setSearch] = useState(params.get('search') ?? '');
   const [dragged, setDragged] = useState<ActivityCard | null>(null);
   const [pending, setPending] = useState<{ card: ActivityCard; action: TransitionAction } | null>(null);
+  // Assignment by selection (tasks first, people later): null = not selecting.
+  const [selection, setSelection] = useState<Set<string> | null>(null);
+  const [assignTo, setAssignTo] = useState('');
+  const qc = useQueryClient();
+  const assign = useMutation({
+    mutationFn: (partnerId: string | null) =>
+      api.post<{ updated: number; skipped: number }>('/activities/assign', { projectId, activityIds: [...(selection ?? [])], partnerId }),
+    onSuccess: (res, partnerId) => {
+      const name = lookups.data?.partners?.find((p) => p.id === partnerId)?.name;
+      const n = res.updated === 1 ? '1 tarefa' : `${formatInt(res.updated)} tarefas`;
+      toast(partnerId ? `${n} atribuída(s) a ${name ?? 'executor'}.` : `Executor removido de ${n}.`);
+      setSelection(null);
+      setAssignTo('');
+      void qc.invalidateQueries({ queryKey: activityKeys.all });
+      void qc.invalidateQueries({ queryKey: ['sites'] });
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const toggle = (c: ActivityCard) =>
+    setSelection((cur) => {
+      const next = new Set(cur ?? []);
+      if (next.has(c.id)) next.delete(c.id);
+      else next.add(c.id);
+      return next;
+    });
 
   useEffect(() => {
     if (!projectId && projects.length) setParams({ projectId: projects[0].id }, { replace: true });
@@ -236,6 +310,7 @@ export default function BoardPage() {
   };
 
   const open = (c: ActivityCard) => navigate(`/admin/atividades/${c.id}`);
+  const unassignedOpen = (board.data?.items ?? []).filter((c) => !c.partner && ASSIGNABLE.includes(c.state));
   const activeFilters = FILTERS.some((k) => params.get(k));
   const pipeline = project.data?.pipeline ?? [];
 
@@ -250,7 +325,10 @@ export default function BoardPage() {
           <SelectInput
             label="Projeto"
             value={projectId}
-            onValueChange={(v) => setParams({ projectId: v }, { replace: true })}
+            onValueChange={(v) => {
+              setSelection(null);
+              setParams({ projectId: v }, { replace: true });
+            }}
             options={projects.map((p) => ({ value: p.id, label: p.name }))}
             placeholder="Escolha"
           />
@@ -315,6 +393,50 @@ export default function BoardPage() {
         <ErrorBlock error={board.error} onRetry={() => board.refetch()} />
       ) : (
         <>
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', mb: 1.5, minHeight: 40 }}>
+            {selection ? (
+              <Panel sx={{ display: 'flex', gap: 1.25, alignItems: 'center', flexWrap: 'wrap', px: 1.5, py: 1, width: '100%' }}>
+                <Box sx={{ fontWeight: 700, color: tokens.ink, fontSize: 13.5, fontVariantNumeric: 'tabular-nums' }}>
+                  {selection.size === 1 ? '1 tarefa selecionada' : `${formatInt(selection.size)} tarefas selecionadas`}
+                </Box>
+                {unassignedOpen.length > 0 && (
+                  <Button size="small" variant="link" onClick={() => setSelection(new Set(unassignedOpen.map((c) => c.id)))}>
+                    Selecionar as {formatInt(unassignedOpen.length)} sem executor
+                  </Button>
+                )}
+                <Box sx={{ flex: 1 }} />
+                <Box sx={{ minWidth: 220 }}>
+                  <SelectInput
+                    label="Atribuir a"
+                    value={assignTo}
+                    onValueChange={setAssignTo}
+                    placeholder="Escolha o executor"
+                    options={(lookups.data?.partners ?? []).filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }))}
+                  />
+                </Box>
+                <Button variant="cta" disabled={!selection.size || !assignTo || assign.isPending} onClick={() => assign.mutate(assignTo)}>
+                  Atribuir
+                </Button>
+                <Button variant="outline" disabled={!selection.size || assign.isPending} onClick={() => assign.mutate(null)}>
+                  Remover executor
+                </Button>
+                <Button variant="link" onClick={() => setSelection(null)}>
+                  Cancelar
+                </Button>
+              </Panel>
+            ) : (
+              <>
+                <Button size="small" variant="outline" startIcon={<UserPlus size={15} />} onClick={() => setSelection(new Set())}>
+                  Selecionar para atribuir
+                </Button>
+                {(board.data.unassigned ?? 0) > 0 && params.get('partnerId') !== 'none' && (
+                  <Button size="small" variant="link" onClick={() => setParam('partnerId', 'none')}>
+                    {board.data.unassigned === 1 ? '1 tarefa aberta sem executor' : `${formatInt(board.data.unassigned ?? 0)} tarefas abertas sem executor`}
+                  </Button>
+                )}
+              </>
+            )}
+          </Box>
           {board.data.truncated && (
             <Note tone="yellow" sx={{ mb: 1.5 }}>
               Mostrando os primeiros {formatInt(board.data.limit)} cartões (por prazo). Use os filtros para ver o restante.
@@ -323,7 +445,16 @@ export default function BoardPage() {
           <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragged(null)}>
             <Box sx={{ display: 'flex', gap: 1.25, overflowX: 'auto', pb: 1.5, alignItems: 'flex-start' }} aria-busy={transition.isPending}>
               {STATE_ORDER.map((s) => (
-                <Column key={s} state={s} cards={columns.get(s) ?? []} allowed={allowedTargets.has(s)} dragging={dragged !== null} onOpen={open} />
+                <Column
+                  key={s}
+                  state={s}
+                  cards={columns.get(s) ?? []}
+                  allowed={allowedTargets.has(s)}
+                  dragging={dragged !== null}
+                  onOpen={open}
+                  selection={selection}
+                  onToggle={toggle}
+                />
               ))}
             </Box>
             <DragOverlay dropAnimation={null}>{dragged ? <CardBody card={dragged} dragging /> : null}</DragOverlay>
