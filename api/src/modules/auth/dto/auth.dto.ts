@@ -23,6 +23,8 @@ export class SessionUserDto {
   email: string;
   role: string;
   partner: { id: string; name: string } | null;
+  /** The password was set by the admin: the app sends the person to "Trocar senha". */
+  mustChangePassword: boolean;
 }
 
 export class SessionResponseDto {

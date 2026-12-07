@@ -19,6 +19,8 @@ export function FormDialog({
   submitDisabled = false,
   submitVariant = 'cta',
   maxWidth = 620,
+  cancelLabel = 'Cancelar',
+  dismissible = true,
   children,
 }: {
   title: ReactNode;
@@ -33,6 +35,13 @@ export function FormDialog({
   submitDisabled?: boolean;
   submitVariant?: 'cta' | 'danger' | 'contained';
   maxWidth?: number;
+  /** null hides the button (result dialogs that only need "Concluir"). */
+  cancelLabel?: string | null;
+  /**
+   * false: clicking outside or pressing Esc does not close it (results shown only once, such as a
+   * temporary password). The close button and the actions still do.
+   */
+  dismissible?: boolean;
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -41,7 +50,7 @@ export function FormDialog({
     if (!busy && !submitDisabled) onSubmit();
   };
   return (
-    <Dialog open onClose={busy ? undefined : onClose} PaperProps={{ sx: { maxWidth, width: '100%', p: { xs: 2.5, sm: 3.5 } } }} aria-labelledby={titleId}>
+    <Dialog open onClose={busy || !dismissible ? undefined : onClose} PaperProps={{ sx: { maxWidth, width: '100%', p: { xs: 2.5, sm: 3.5 } } }} aria-labelledby={titleId}>
       <Box component="form" noValidate onSubmit={submit} sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
         <Box
           sx={{
@@ -75,9 +84,11 @@ export function FormDialog({
             flexWrap: 'wrap',
           }}
         >
-          <Button variant="outline" onClick={onClose} disabled={busy}>
-            Cancelar
-          </Button>
+          {cancelLabel !== null && (
+            <Button variant="outline" onClick={onClose} disabled={busy}>
+              {cancelLabel}
+            </Button>
+          )}
           <Button type="submit" variant={submitVariant} disabled={busy || submitDisabled}>
             {busy ? busyLabel : submitLabel}
           </Button>

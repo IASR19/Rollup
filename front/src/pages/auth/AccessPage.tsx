@@ -5,6 +5,7 @@ import { type FormEvent, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 
 import { homeForRole, useAuth } from '@/context/AuthContext';
+import { PASSWORD_HINT, PASSWORD_RULE, PASSWORD_WEAK } from '@/lib/password';
 import { api, errorMessage } from '@/shared/api/client';
 import { Note } from '@/shared/ui/Feedback';
 import { TextInput } from '@/shared/ui/Fields';
@@ -18,8 +19,6 @@ interface AccessInfo {
   email: string;
   purpose: 'INVITE' | 'RESET';
 }
-
-export const PASSWORD_RULE = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
 
 /** Access link page: first access (invitation) or a new password issued by the admin. */
 export default function AccessPage() {
@@ -86,8 +85,8 @@ export default function AccessPage() {
             autoComplete="new-password"
             value={password}
             onValueChange={setPassword}
-            help="Mínimo de 8 caracteres, com letras e números."
-            error={weak ? 'A senha precisa de ao menos 8 caracteres, com letras e números.' : null}
+            help={PASSWORD_HINT}
+            error={weak ? PASSWORD_WEAK : null}
             required
             autoFocus
           />

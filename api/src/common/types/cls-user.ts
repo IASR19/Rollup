@@ -18,6 +18,8 @@ export interface ClsUser {
   role: UserRole;
   /** Partner company of a PARTNER user; always null for the other roles. */
   partnerId: string | null;
+  /** Temporary password: only the session routes marked with @AllowPendingPassword() work. */
+  mustChangePassword?: boolean;
 }
 
 export interface AppClsStore extends ClsStore {

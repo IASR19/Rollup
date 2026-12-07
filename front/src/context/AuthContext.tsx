@@ -9,8 +9,23 @@ interface AuthState {
   login: (email: string, password: string, remember: boolean) => Promise<SessionUser>;
   /** Defines the password through an access link and opens the session. */
   acceptAccess: (token: string, password: string) => Promise<SessionUser>;
+  /** Own password change: other sessions end, this one is renewed. */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<SessionUser>;
+  /** Executor sign-up through a shared link; signs the person in. */
+  signup: (data: SignupData) => Promise<SessionUser>;
   logout: () => Promise<void>;
 }
+
+export interface SignupData {
+  token: string;
+  name: string;
+  email: string;
+  password: string;
+  document?: string;
+  contactPhone?: string;
+}
+
+type SessionResponse = { accessToken: string; user: SessionUser };
 
 const AuthContext = createContext<AuthState | null>(null);
 
@@ -58,6 +73,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return session.user;
   }, []);
 
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    const session = await api.post<SessionResponse>('/auth/password', { currentPassword, newPassword });
+    setAccessToken(session.accessToken);
+    setUser(session.user);
+    return session.user;
+  }, []);
+
+  const signup = useCallback(async (data: SignupData) => {
+    const session = await api.publicPost<SessionResponse>('/auth/signup', data);
+    setAccessToken(session.accessToken);
+    setUser(session.user);
+    return session.user;
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await api.post('/auth/logout');
@@ -68,7 +97,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [queryClient]);
 
-  const value = useMemo(() => ({ user, loading, login, acceptAccess, logout }), [user, loading, login, acceptAccess, logout]);
+  const value = useMemo(
+    () => ({ user, loading, login, acceptAccess, changePassword, signup, logout }),
+    [user, loading, login, acceptAccess, changePassword, signup, logout],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

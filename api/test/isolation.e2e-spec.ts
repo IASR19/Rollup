@@ -27,12 +27,14 @@ import {
  */
 const PUBLIC_ROUTES = [
   'GET /api/auth/access/:token',
+  'GET /api/auth/signup/:token',
   'GET /api/cron/daily',
   'GET /api/health',
   'POST /api/auth/access/accept',
   'POST /api/auth/login',
   'POST /api/auth/logout',
   'POST /api/auth/refresh',
+  'POST /api/auth/signup',
   // Dev/test stand-in for the bucket; authorized by the HMAC token of the URL (404 with s3).
   'GET /api/storage/local/object',
   'PUT /api/storage/local/part',
@@ -40,6 +42,8 @@ const PUBLIC_ROUTES = [
 
 const PARTNER_ROUTES = [
   'GET /api/auth/me',
+  // Own password only (checks the current one).
+  'POST /api/auth/password',
   'GET /api/partners/me',
   // Own company's work only (scoped in ActivitiesService / FilesService).
   'GET /api/activities/mine',
@@ -62,6 +66,7 @@ const PARTNER_ROUTES = [
 ].sort();
 const PMO_ROUTES = [
   'GET /api/auth/me',
+  'POST /api/auth/password',
   'GET /api/lookups',
   'GET /api/notifications',
   'POST /api/notifications/read',
@@ -196,7 +201,7 @@ describe('Partner and PMO isolation', () => {
       const me = await http(ctx.app, a.session).get('/auth/me').expect(200);
       expect(me.body.partner).toEqual({ id: partnerA.id, name: 'Empresa A' });
       expect([...allKeys(me.body)].sort()).toEqual(
-        ['email', 'id', 'name', 'partner', 'role'].sort(),
+        ['email', 'id', 'mustChangePassword', 'name', 'partner', 'role'].sort(),
       );
     });
 

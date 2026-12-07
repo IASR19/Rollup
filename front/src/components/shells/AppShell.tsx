@@ -1,11 +1,12 @@
 import { Box, Drawer, IconButton, useMediaQuery, useTheme } from '@mui/material';
-import { Building2, Columns3, FolderKanban, LayoutGrid, ListChecks, LogOut, Menu, Moon, PieChart, SlidersHorizontal, Sun, Users, X } from 'lucide-react';
+import { Building2, Columns3, FolderKanban, KeyRound, LayoutGrid, ListChecks, LogOut, Menu, Moon, PieChart, SlidersHorizontal, Sun, Users, X } from 'lucide-react';
 import { type ReactNode, Suspense, useState } from 'react';
 import { NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
 
 import { RollupLogo } from '@/components/brand/Logo';
 import { useAuth } from '@/context/AuthContext';
 import { useThemeMode } from '@/context/ThemeModeContext';
+import { MyPasswordDialog } from '@/features/account/MyPasswordDialog';
 import { ROLE_LABEL } from '@/lib/roles';
 import type { Role } from '@/shared/api/client';
 import { LoadingBlock } from '@/shared/ui/States';
@@ -94,6 +95,7 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
 function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [passwordOpen, setPasswordOpen] = useState(false);
   if (!user) return null;
   const groups = NAV[user.role];
 
@@ -216,6 +218,9 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
           </Box>
         </Box>
         <ThemeToggle />
+        <IconButton aria-label="Minha senha" title="Minha senha" onClick={() => setPasswordOpen(true)} sx={FOOTER_BUTTON}>
+          <KeyRound size={18} />
+        </IconButton>
         <IconButton
           aria-label="Sair"
           title="Sair"
@@ -234,9 +239,12 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
           <LogOut size={18} />
         </IconButton>
       </Box>
+      <MyPasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />
     </Box>
   );
 }
+
+const FOOTER_BUTTON = { color: '#8FA3BA', '&:hover': { color: '#FFFFFF', background: 'rgba(255,255,255,.06)' } };
 
 /** Light/dark switch (kept per browser). The sidebar is navy in both themes. */
 function ThemeToggle() {

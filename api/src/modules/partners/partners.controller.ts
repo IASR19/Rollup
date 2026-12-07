@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 import { Permission } from '../../common/auth/permissions';
@@ -11,6 +11,7 @@ import {
 import {
   CreateCompanyDto,
   CreatePartnerDto,
+  CreateSignupLinkDto,
   UpdateCompanyDto,
   UpdatePartnerDto,
 } from './dto/partner.dto';
@@ -75,5 +76,30 @@ export class CompaniesController {
   @Patch(':id')
   update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCompanyDto) {
     return this.partners.updateCompany(id, dto);
+  }
+}
+
+/** Shared sign-up links for executors. Admin only (the sign-up itself is public, under /auth). */
+@ApiTags('partners')
+@ApiBearerAuth()
+@RequireAdmin()
+@Controller('signup-links')
+export class SignupLinksController {
+  constructor(private readonly partners: PartnersService) {}
+
+  @Get()
+  list() {
+    return this.partners.listSignupLinks();
+  }
+
+  @Post()
+  create(@Body() dto: CreateSignupLinkDto) {
+    return this.partners.createSignupLink(dto);
+  }
+
+  @Post(':id/revoke')
+  @HttpCode(200)
+  revoke(@Param('id', ParseUUIDPipe) id: string) {
+    return this.partners.revokeSignupLink(id);
   }
 }

@@ -1,6 +1,6 @@
 import type { Role } from '@/shared/api/client';
 
-export type UserStatus = 'PENDING' | 'ACTIVE' | 'LOCKED' | 'INACTIVE';
+export type UserStatus = 'PENDING' | 'ACTIVE' | 'LOCKED' | 'INACTIVE' | 'TEMPORARY';
 
 /** Executor: the person activities are assigned to (PARTNER role), optionally linked to a company. */
 export interface PartnerRow {

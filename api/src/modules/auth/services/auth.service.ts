@@ -51,6 +51,18 @@ export class AuthService {
     );
   }
 
+  /**
+   * 401 on the login; 403 for someone already signed in (a 401 would make the app renew the
+   * session and retry for nothing).
+   */
+  private locked(status: HttpStatus = HttpStatus.UNAUTHORIZED) {
+    return new AppException(
+      status,
+      CommonErrorCodes.AUTH_ACCOUNT_LOCKED,
+      `Acesso bloqueado por ${LOCK_MINUTES} minutos após várias tentativas incorretas. Tente mais tarde ou peça um novo link de acesso ao administrador.`,
+    );
+  }
+
   private inactive() {
     return new AppException(
       HttpStatus.UNAUTHORIZED,
@@ -70,13 +82,7 @@ export class AuthService {
     const user = entities[0];
     const locked = Boolean(raw[0]?.is_locked);
 
-    if (user && locked) {
-      throw new AppException(
-        HttpStatus.UNAUTHORIZED,
-        CommonErrorCodes.AUTH_ACCOUNT_LOCKED,
-        `Acesso bloqueado por ${LOCK_MINUTES} minutos após várias tentativas incorretas. Tente mais tarde ou peça um novo link de acesso ao administrador.`,
-      );
-    }
+    if (user && locked) throw this.locked();
 
     const valid = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
     if (!user || !user.passwordHash || !valid) {
@@ -203,9 +209,12 @@ export class AuthService {
       // Checked before consuming the link: a person of a deactivated company keeps the link
       // unused and no password is set (the transaction rolls back).
       if (user.partner && !user.partner.active) throw this.inactive();
-      await manager
-        .getRepository(User)
-        .update(id, { passwordHash, failedLoginCount: 0, lockedUntil: null });
+      await manager.getRepository(User).update(id, {
+        passwordHash,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        mustChangePassword: false,
+      });
       await manager.getRepository(User).increment({ id }, 'tokenVersion', 1);
       await this.audit.record('auth.access_link_used', 'user', id, undefined, manager, id);
       return id;
@@ -216,6 +225,72 @@ export class AuthService {
     return this.issue(user, false);
   }
 
+  /**
+   * Own password change: the current password is checked, every other session ends (tokenVersion)
+   * and this device gets a fresh session, keeping its "remember me" choice.
+   */
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+    refreshToken: string | undefined,
+  ): Promise<IssuedSession> {
+    const { entities, raw } = await this.users
+      .createQueryBuilder('u')
+      .addSelect('u.passwordHash')
+      .leftJoinAndSelect('u.partner', 'p')
+      .addSelect('(u.locked_until IS NOT NULL AND u.locked_until > now())', 'is_locked')
+      .where('u.id = :id', { id: userId })
+      .getRawAndEntities();
+    const user = entities[0];
+    if (!user || !user.active) throw this.inactive();
+    // Wrong attempts count toward the same lockout as the login: a stolen session cannot guess
+    // the current password to take the account over.
+    if (raw[0]?.is_locked) throw this.locked(HttpStatus.FORBIDDEN);
+    if (!user.passwordHash || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+      await this.registerFailure(user.id);
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        CommonErrorCodes.PASSWORD_INCORRECT,
+        'A senha atual não confere.',
+      );
+    }
+    let remember = false;
+    if (refreshToken)
+      try {
+        const payload = await this.jwt.verifyAsync<RefreshTokenPayload>(refreshToken, {
+          secret: this.settings.refreshSecret,
+          algorithms: ['HS256'],
+        });
+        remember = payload.sub === userId && payload.rem === true;
+      } catch {
+        // Unreadable cookie: the new session simply does not "remember".
+      }
+    const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+    await withTransaction(this.ds, async (manager) => {
+      const repo = manager.getRepository(User);
+      await repo.update(userId, {
+        passwordHash,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        mustChangePassword: false,
+      });
+      await repo.increment({ id: userId }, 'tokenVersion', 1);
+      await this.audit.record('auth.password_changed', 'user', userId, undefined, manager, userId);
+    });
+    const fresh = await this.users.findOne({ where: { id: userId }, relations: { partner: true } });
+    return this.issue(fresh!, remember);
+  }
+
+  /** Opens a session for a user who has just been created with their own password (sign-up). */
+  async openSession(userId: string): Promise<IssuedSession> {
+    const user = await this.users.findOne({ where: { id: userId }, relations: { partner: true } });
+    if (!user || !user.active) throw this.inactive();
+    await this.users.update(userId, { lastLoginAt: new Date() });
+    await this.audit.record('auth.login', 'user', userId, undefined, undefined, userId);
+    return this.issue(user, false);
+  }
+
   private sessionUser(user: User) {
     return {
       id: user.id,
@@ -223,6 +298,7 @@ export class AuthService {
       email: user.email,
       role: user.role,
       partner: user.partner ? { id: user.partner.id, name: user.partner.name } : null,
+      mustChangePassword: user.mustChangePassword,
     };
   }
 

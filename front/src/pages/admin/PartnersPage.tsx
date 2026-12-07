@@ -1,11 +1,13 @@
 import { Box, Button, Dialog, IconButton, Tab, Tabs, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, KeyRound, Pencil, Plus, UserPlus, X } from 'lucide-react';
+import { Building2, KeyRound, Link2, Pencil, Plus, UserPlus, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-import { AccessLinkDialog } from '@/features/admin/AccessLinkDialog';
-import { type AccessLink, type CompanyRow, formatDocument, type PartnerRow, type UserStatus } from '@/features/admin/types';
+import { SetPasswordDialog } from '@/features/admin/SetPasswordDialog';
+import { CreateSignupLinkDialog, SignupLinksTab } from '@/features/admin/SignupLinks';
+import { type TemporaryAccess, TemporaryPasswordDialog } from '@/features/admin/TemporaryPasswordDialog';
+import { type CompanyRow, formatDocument, type PartnerRow, type UserStatus } from '@/features/admin/types';
 import { api, ApiError, errorMessage } from '@/shared/api/client';
 import { CellTitle, type Column, DataTable } from '@/shared/ui/DataTable';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
@@ -18,6 +20,7 @@ import { tokens, type Tone } from '@/theme/tokens';
 const LOGIN_STATUS: Record<UserStatus, { label: string; tone: Tone }> = {
   ACTIVE: { label: 'Acesso ativo', tone: 'green' },
   PENDING: { label: 'Aguardando 1º acesso', tone: 'yellow' },
+  TEMPORARY: { label: 'Senha provisória', tone: 'blue' },
   LOCKED: { label: 'Bloqueado temporariamente', tone: 'red' },
   INACTIVE: { label: 'Login inativo', tone: 'neutral' },
 };
@@ -85,7 +88,7 @@ function ExecutorDialog({
   editing: PartnerRow | null;
   companies: CompanyRow[];
   onClose: () => void;
-  onCreated: (name: string, link: AccessLink) => void;
+  onCreated: (access: TemporaryAccess) => void;
 }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -104,14 +107,14 @@ function ExecutorDialog({
       const body = { name: form.name, email: form.email, document: form.document, companyId: form.companyId || null, contactPhone: form.contactPhone, notes: form.notes };
       return editing
         ? api.patch<PartnerRow>(`/partners/${editing.id}`, { ...body, active: form.active }).then(() => null)
-        : api.post<{ executor: PartnerRow; accessLink: AccessLink }>('/partners', body);
+        : api.post<{ executor: PartnerRow; temporaryPassword: string }>('/partners', body);
     },
     onSuccess: async (res) => {
       await qc.invalidateQueries({ queryKey: ['partners'] });
       await qc.invalidateQueries({ queryKey: ['companies'] });
       await qc.invalidateQueries({ queryKey: ['users'] });
       await qc.invalidateQueries({ queryKey: ['lookups'] });
-      if (res) onCreated(res.executor.name, res.accessLink);
+      if (res) onCreated({ name: res.executor.name, email: res.executor.login?.email ?? form.email, password: res.temporaryPassword });
       else toast('Executor atualizado.');
       onClose();
     },
@@ -127,12 +130,12 @@ function ExecutorDialog({
       onSubmit={() => save.mutate()}
       footer={
         <Button type="submit" variant="cta" disabled={save.isPending || !form.name || !form.email}>
-          {save.isPending ? 'Salvando' : editing ? 'Salvar alterações' : 'Cadastrar e gerar acesso'}
+          {save.isPending ? 'Salvando' : editing ? 'Salvar alterações' : 'Cadastrar e gerar senha'}
         </Button>
       }
     >
       {!editing && (
-        <Typography sx={{ fontSize: 14, color: 'text.secondary', mt: -1 }}>A pessoa recebe um link para criar a senha e passa a ver só as atividades atribuídas a ela.</Typography>
+        <Typography sx={{ fontSize: 14, color: 'text.secondary', mt: -1 }}>A Rollup gera uma senha provisória para você entregar à pessoa; no primeiro acesso ela cria a própria senha e passa a ver só as atividades atribuídas a ela.</Typography>
       )}
       {save.isError && !fe && <Note tone="red">{errorMessage(save.error)}</Note>}
       <FormGrid>
@@ -164,15 +167,60 @@ function ExecutorDialog({
   );
 }
 
-function ExecutorsTab({ companies, onLink }: { companies: CompanyRow[]; onLink: (name: string, link: AccessLink) => void }) {
-  const toast = useToast();
+/** "Novo executor": register the person yourself or share a sign-up link. */
+function NewExecutorChoice({ onManual, onLink, onClose }: { onManual: () => void; onLink: () => void; onClose: () => void }) {
+  const option = (icon: ReactNode, title: string, text: string, onClick: () => void) => (
+    <Box
+      component="button"
+      type="button"
+      onClick={onClick}
+      sx={{
+        display: 'flex',
+        gap: 1.75,
+        alignItems: 'flex-start',
+        textAlign: 'left',
+        width: '100%',
+        p: 2,
+        border: `1px solid ${tokens.line}`,
+        borderRadius: `${tokens.radius}px`,
+        background: tokens.white,
+        color: tokens.ink,
+        cursor: 'pointer',
+        font: 'inherit',
+        '&:hover, &:focus-visible': { borderColor: tokens.primary, background: tokens.highlight },
+      }}
+    >
+      <Box sx={{ color: tokens.primary, mt: 0.25, display: 'flex' }}>{icon}</Box>
+      <Box>
+        <Box sx={{ fontWeight: 700, fontSize: 15, fontFamily: tokens.fontDisplay }}>{title}</Box>
+        <Box sx={{ fontSize: 13.5, color: tokens.muted, mt: 0.5, lineHeight: 1.5 }}>{text}</Box>
+      </Box>
+    </Box>
+  );
+  return (
+    <Dialog open onClose={onClose} PaperProps={{ sx: { maxWidth: 520, width: '100%', p: { xs: 2.5, sm: 3.5 } } }} aria-labelledby="new-executor-title">
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+        <Typography id="new-executor-title" variant="h2" component="h2" sx={{ fontSize: 20 }}>
+          Novo executor
+        </Typography>
+        <IconButton aria-label="Fechar" onClick={onClose} size="small">
+          <X size={18} />
+        </IconButton>
+      </Box>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+        {option(<UserPlus size={20} />, 'Cadastrar manualmente', 'Você informa nome e e-mail; a Rollup gera uma senha provisória que a pessoa troca no primeiro acesso.', onManual)}
+        {option(<Link2 size={20} />, 'Gerar link de cadastro', 'Um mesmo link para várias pessoas: cada uma preenche o próprio cadastro e cria a senha.', onLink)}
+      </Box>
+    </Dialog>
+  );
+}
+
+function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCreated: (access: TemporaryAccess) => void }) {
   const [dialog, setDialog] = useState<{ editing: PartnerRow | null } | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [passwordFor, setPasswordFor] = useState<PartnerRow | null>(null);
   const partners = useQuery({ queryKey: ['partners'], queryFn: () => api.get<{ items: PartnerRow[] }>('/partners') });
-  const newLink = useMutation({
-    mutationFn: (p: PartnerRow) => api.post<AccessLink>(`/users/${p.login!.userId}/access-link`).then((l) => ({ name: p.name, link: l })),
-    onSuccess: (r) => onLink(r.name, r.link),
-    onError: (e) => toast(errorMessage(e), 'error'),
-  });
 
   const columns: Column<PartnerRow>[] = [
     { key: 'name', header: 'Executor', primary: true, render: (p) => <CellTitle title={p.name} sub={p.login?.email} /> },
@@ -206,8 +254,8 @@ function ExecutorsTab({ companies, onLink }: { companies: CompanyRow[]; onLink: 
       render: (p) => (
         <Box sx={{ display: 'flex', gap: 0.75, justifyContent: 'flex-end' }}>
           {p.active && p.login && p.login.status !== 'INACTIVE' && (
-            <Button size="small" variant="outline" startIcon={<KeyRound />} disabled={newLink.isPending} onClick={() => newLink.mutate(p)}>
-              {p.login.status === 'PENDING' ? 'Novo convite' : 'Link de acesso'}
+            <Button size="small" variant="outline" startIcon={<KeyRound />} onClick={() => setPasswordFor(p)}>
+              Definir senha
             </Button>
           )}
           <Button size="small" variant="outline" startIcon={<Pencil />} onClick={() => setDialog({ editing: p })}>
@@ -221,7 +269,7 @@ function ExecutorsTab({ companies, onLink }: { companies: CompanyRow[]; onLink: 
   return (
     <>
       <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1.5 }}>
-        <Button variant="cta" startIcon={<UserPlus />} onClick={() => setDialog({ editing: null })}>
+        <Button variant="cta" startIcon={<UserPlus />} onClick={() => setChoosing(true)}>
           Novo executor
         </Button>
       </Box>
@@ -240,7 +288,22 @@ function ExecutorsTab({ companies, onLink }: { companies: CompanyRow[]; onLink: 
           />
         </Panel>
       )}
-      {dialog && <ExecutorDialog editing={dialog.editing} companies={companies} onClose={() => setDialog(null)} onCreated={onLink} />}
+      {choosing && (
+        <NewExecutorChoice
+          onClose={() => setChoosing(false)}
+          onManual={() => {
+            setChoosing(false);
+            setDialog({ editing: null });
+          }}
+          onLink={() => {
+            setChoosing(false);
+            setLinkOpen(true);
+          }}
+        />
+      )}
+      {dialog && <ExecutorDialog editing={dialog.editing} companies={companies} onClose={() => setDialog(null)} onCreated={onCreated} />}
+      {linkOpen && <CreateSignupLinkDialog companies={companies} onClose={() => setLinkOpen(false)} />}
+      {passwordFor?.login && <SetPasswordDialog userId={passwordFor.login.userId} name={passwordFor.name} onClose={() => setPasswordFor(null)} />}
     </>
   );
 }
@@ -351,23 +414,30 @@ function useCompanies() {
 
 export default function PartnersPage() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get('aba') === 'empresas' ? 1 : 0;
+  const tab = params.get('aba') === 'empresas' ? 1 : params.get('aba') === 'links' ? 2 : 0;
   const companies = useCompanies();
-  const [link, setLink] = useState<{ name: string; link: AccessLink } | null>(null);
+  const [access, setAccess] = useState<TemporaryAccess | null>(null);
   return (
     <>
       <PageHeading eyebrow="Administração" title="Executores" subtitle="Quem produz a documentação. Cada executor tem um login e vê apenas as atividades atribuídas a ele." />
       <Tabs
         value={tab}
-        onChange={(_, v: number) => setParams(v === 1 ? { aba: 'empresas' } : {}, { replace: true })}
+        onChange={(_, v: number) => setParams(v === 1 ? { aba: 'empresas' } : v === 2 ? { aba: 'links' } : {}, { replace: true })}
         sx={{ mb: 2.5, borderBottom: `1px solid ${tokens.line}` }}
         aria-label="Executores e empresas"
       >
         <Tab label="Executores" icon={<UserPlus size={15} />} iconPosition="start" />
         <Tab label="Empresas" icon={<Building2 size={15} />} iconPosition="start" />
+        <Tab label="Links de cadastro" icon={<Link2 size={15} />} iconPosition="start" />
       </Tabs>
-      {tab === 0 ? <ExecutorsTab companies={companies.data?.items ?? []} onLink={(name, l) => setLink({ name, link: l })} /> : <CompaniesTab companies={companies} />}
-      <AccessLinkDialog link={link?.link ?? null} name={link?.name ?? ''} onClose={() => setLink(null)} />
+      {tab === 0 ? (
+        <ExecutorsTab companies={companies.data?.items ?? []} onCreated={setAccess} />
+      ) : tab === 1 ? (
+        <CompaniesTab companies={companies} />
+      ) : (
+        <SignupLinksTab companies={companies.data?.items ?? []} />
+      )}
+      {access && <TemporaryPasswordDialog access={access} onClose={() => setAccess(null)} />}
     </>
   );
 }
