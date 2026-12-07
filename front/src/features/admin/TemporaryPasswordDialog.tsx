@@ -16,7 +16,7 @@ export interface TemporaryAccess {
 export function TemporaryPasswordDialog({ access, onClose }: { access: TemporaryAccess; onClose: () => void }) {
   const loginUrl = `${window.location.origin}/entrar`;
   return (
-    <FormDialog title={`Acesso de ${access.name}`} onClose={onClose} onSubmit={onClose} submitLabel="Concluir" cancelLabel={null} maxWidth={520}>
+    <FormDialog title={`Acesso de ${access.name}`} onClose={onClose} onSubmit={onClose} submitLabel="Concluir" cancelLabel={null} dismissible={false} maxWidth={520}>
       <Note tone="yellow">Esta senha aparece só agora. Copie e envie para a pessoa; no primeiro acesso ela cria uma senha própria.</Note>
       <CopyField label="Endereço" value={loginUrl} />
       <CopyField label="E-mail (login)" value={access.email} />

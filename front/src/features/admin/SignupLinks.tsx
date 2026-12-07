@@ -73,7 +73,7 @@ export function CreateSignupLinkDialog({ companies, onClose }: { companies: Comp
 
   if (created)
     return (
-      <FormDialog title="Link de cadastro pronto" onClose={onClose} onSubmit={onClose} submitLabel="Concluir" cancelLabel={null} maxWidth={540}>
+      <FormDialog title="Link de cadastro pronto" onClose={onClose} onSubmit={onClose} submitLabel="Concluir" cancelLabel={null} dismissible={false} maxWidth={540}>
         <Typography sx={{ fontSize: 14, color: tokens.muted, mt: -1 }}>
           Envie para quem vai se cadastrar como executor. Cada pessoa cria o próprio login e senha.
           {created.maxUses ? ` Aceita até ${created.maxUses} cadastro(s).` : ''} Vale até {formatDate(created.expiresAt)}.

@@ -43,6 +43,7 @@ export function SetPasswordDialog({ userId, name, onClose }: { userId: string; n
         }}
         submitLabel="Concluir"
         cancelLabel={null}
+        dismissible={false}
         maxWidth={500}
       >
         <Note tone="green">As sessões abertas foram encerradas. No próximo acesso, {name.split(' ')[0]} vai precisar criar uma senha própria.</Note>
