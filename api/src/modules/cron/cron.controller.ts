@@ -7,6 +7,7 @@ import { CommonErrorCodes } from '../../common/constants/error-codes';
 import { AppException } from '../../common/exceptions';
 import { Public } from '../auth/decorators/public.decorator';
 import { FilesService } from '../files/files.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PostgresThrottlerStorage } from '../throttle/postgres-throttler.storage';
 
 /**
@@ -22,6 +23,7 @@ export class CronController {
   constructor(
     private readonly throttle: PostgresThrottlerStorage,
     private readonly files: FilesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   @Get('daily')
@@ -42,6 +44,7 @@ export class CronController {
 
     const purgedRateLimitWindows = await this.throttle.purgeExpired();
     const abandonedUploads = await this.files.purgeStaleUploads();
-    return { purgedRateLimitWindows, abandonedUploads };
+    const digest = await this.notifications.dailyDigest();
+    return { purgedRateLimitWindows, abandonedUploads, digest };
   }
 }

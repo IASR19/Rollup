@@ -201,3 +201,28 @@ export async function createProject(ctx: TestContext, overrides: Record<string, 
 export async function teardown(ctx: TestContext | undefined) {
   if (ctx) await ctx.app.close();
 }
+
+/** Single-part upload through the multipart flow (local storage driver). Returns the complete response. */
+export async function uploadSmall(
+  ctx: TestContext,
+  session: Session,
+  target: Record<string, string>,
+  fileName: string,
+  content: Buffer,
+) {
+  const start = await http(ctx.app, session)
+    .post('/files/uploads')
+    .send({ ...target, fileName, size: content.length, contentType: 'application/pdf' });
+  if (start.status !== 201) return start;
+  const fileId = start.body.fileId as string;
+  const urls = await http(ctx.app, session)
+    .post(`/files/${fileId}/parts`)
+    .send({ partNumbers: [1] });
+  const put = await http(ctx.app)
+    .put((urls.body.parts[0].url as string).replace(/^\/api/, ''))
+    .set('Content-Type', 'application/octet-stream')
+    .send(content);
+  return http(ctx.app, session)
+    .post(`/files/${fileId}/complete`)
+    .send({ parts: [{ partNumber: 1, etag: put.headers.etag }] });
+}

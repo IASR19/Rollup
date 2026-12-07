@@ -1,5 +1,7 @@
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsEnum,
@@ -8,6 +10,7 @@ import {
   IsUUID,
   MaxLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 
 import { ActivityState, TransitionAction } from '../../pipeline/pipeline.rules';
@@ -70,6 +73,14 @@ export class ActivityListQuery {
   open?: boolean;
 }
 
+export class ChecklistAnswerDto {
+  @IsUUID()
+  itemId: string;
+
+  @IsBoolean()
+  ok: boolean;
+}
+
 export class TransitionDto {
   @IsEnum(TransitionAction)
   action: TransitionAction;
@@ -87,6 +98,14 @@ export class TransitionDto {
   @IsString()
   @MaxLength(2000)
   reason?: string | null;
+
+  /** Internal review: one answer per active checklist item of the project for this document. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ChecklistAnswerDto)
+  checklist?: ChecklistAnswerDto[];
 }
 
 export class ForecastDto {

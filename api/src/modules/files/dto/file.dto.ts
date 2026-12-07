@@ -21,14 +21,14 @@ import {
 export const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
 export class StartUploadDto {
-  @IsIn(['INPUT_PACKAGE', 'SUBMISSION'])
-  purpose: 'INPUT_PACKAGE' | 'SUBMISSION';
+  @IsIn(['INPUT_PACKAGE', 'SUBMISSION', 'REVIEW_ATTACHMENT'])
+  purpose: 'INPUT_PACKAGE' | 'SUBMISSION' | 'REVIEW_ATTACHMENT';
 
   @ValidateIf((o: StartUploadDto) => o.purpose === 'INPUT_PACKAGE')
   @IsUUID()
   siteId?: string;
 
-  @ValidateIf((o: StartUploadDto) => o.purpose === 'SUBMISSION')
+  @ValidateIf((o: StartUploadDto) => o.purpose !== 'INPUT_PACKAGE')
   @IsUUID()
   activityId?: string;
 

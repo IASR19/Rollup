@@ -18,9 +18,12 @@ import { PermissionsGuard } from './modules/auth/guards/permissions.guard';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CronModule } from './modules/cron/cron.module';
 import { FilesModule } from './modules/files/files.module';
+import { IssuesModule } from './modules/issues/issues.module';
 import { MailModule } from './modules/mail/mail.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PartnersModule } from './modules/partners/partners.module';
 import { ProjectsModule } from './modules/projects/projects.module';
+import { ReviewsModule } from './modules/reviews/reviews.module';
 import { SitesModule } from './modules/sites/sites.module';
 import { PostgresThrottlerStorage } from './modules/throttle/postgres-throttler.storage';
 import { ThrottleModule } from './modules/throttle/throttle.module';
@@ -50,15 +53,18 @@ import { UsersModule } from './modules/users/users.module';
     CommonModule,
     AuditModule,
     MailModule,
+    NotificationsModule,
     AuthModule,
     UsersModule,
     CronModule,
     PartnersModule,
     CatalogModule,
     FilesModule,
+    ReviewsModule,
     ProjectsModule,
     SitesModule,
     ActivitiesModule,
+    IssuesModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

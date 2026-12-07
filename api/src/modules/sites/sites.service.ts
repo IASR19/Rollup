@@ -19,6 +19,7 @@ import { ActivityPlanningService } from '../activities/activity-planning.service
 import { AuditService } from '../audit/audit.service';
 import { FileKind } from '../files/entities/stored-file.entity';
 import { FilesService } from '../files/files.service';
+import { NotificationsService, Outbox } from '../notifications/notifications.service';
 import { ActivityState, STATE_LABEL } from '../pipeline/pipeline.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { ProjectsService } from '../projects/projects.service';
@@ -101,6 +102,7 @@ export class SitesService {
     private readonly audit: AuditService,
     private readonly cls: ClsService<AppClsStore>,
     private readonly files: FilesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private actorId(): string | null {
@@ -389,7 +391,8 @@ export class SitesService {
   async bulk(dto: BulkSitesDto) {
     const actor = this.actorId();
     const siteIds = [...new Set(dto.siteIds)];
-    return withTransaction(this.ds, async (manager) => {
+    const outbox: Outbox = [];
+    const res = await withTransaction(this.ds, async (manager) => {
       await this.projects.ensureExists(dto.projectId, manager);
       const owned: { n: number }[] = await manager.query(
         `SELECT COUNT(*)::int AS n FROM sites WHERE id = ANY($1) AND project_id = $2 AND deleted_at IS NULL`,
@@ -435,6 +438,7 @@ export class SitesService {
             { siteIds, projectDeliverableId: dto.projectDeliverableId },
             dto.partnerId,
             actor,
+            outbox,
           );
           break;
         }
@@ -511,6 +515,8 @@ export class SitesService {
       );
       return result;
     });
+    await this.notifications.flush(outbox);
+    return res;
   }
 
   validateImport(dto: ImportSitesDto) {

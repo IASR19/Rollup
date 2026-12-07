@@ -53,8 +53,19 @@ const PARTNER_ROUTES = [
   'POST /api/files/:id/complete',
   'DELETE /api/files/:id/upload',
   'GET /api/files/:id/download',
+  // Issues on their own activities; their own bell.
+  'GET /api/issues',
+  'POST /api/issues',
+  'POST /api/issues/:id/resolve',
+  'GET /api/notifications',
+  'POST /api/notifications/read',
 ].sort();
-const PMO_ROUTES = ['GET /api/auth/me', 'GET /api/lookups'].sort();
+const PMO_ROUTES = [
+  'GET /api/auth/me',
+  'GET /api/lookups',
+  'GET /api/notifications',
+  'POST /api/notifications/read',
+].sort();
 
 interface RouteInfo {
   route: string;

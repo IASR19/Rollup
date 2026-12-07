@@ -123,6 +123,21 @@ export class FilesService {
       if (!site.length) throw new ResourceNotFoundException('Site');
       siteId = dto.siteId!;
       kind = FileKind.INPUT_PACKAGE;
+    } else if (dto.purpose === 'REVIEW_ATTACHMENT') {
+      // Marked-up file of the reviewer; linked to the review when the decision is registered.
+      if (user.role !== UserRole.ADMIN)
+        throw new UnauthorizedOperationException('Só a revisão interna anexa arquivos à revisão.');
+      const a = await this.activityFor(this.ds.manager, dto.activityId!, user);
+      if (!a) throw new ResourceNotFoundException('Atividade');
+      if (!['DELIVERED', 'IN_REVIEW', 'SENT_TO_CLIENT'].includes(a.state))
+        throw new BusinessException(
+          CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+          'Anexos de revisão só podem ser enviados com a entrega em revisão ou com o cliente.',
+        );
+      siteId = a.site_id;
+      activityId = a.id;
+      revision = a.revision;
+      kind = FileKind.REVIEW_ATTACHMENT;
     } else {
       const a = await this.activityFor(this.ds.manager, dto.activityId!, user);
       if (!a) throw new ResourceNotFoundException('Atividade');
@@ -310,6 +325,8 @@ export class FilesService {
       );
       return rows.length > 0;
     }
+    // Review attachments become visible to the partner only once the decision is registered.
+    if (file.kind === FileKind.REVIEW_ATTACHMENT && !file.reviewId) return false;
     const rows: unknown[] = await this.ds.query(
       `SELECT 1 FROM activities WHERE id = $1 AND partner_id = $2 AND deleted_at IS NULL`,
       [file.activityId, user.partnerId],
@@ -369,7 +386,7 @@ export class FilesService {
 
   /** Ready files of a site and/or activity, newest first, with the uploader name. */
   async list(
-    filter: { siteId?: string; activityId?: string; kind?: FileKind },
+    filter: { siteId?: string; activityId?: string; kind?: FileKind; unlinked?: boolean },
     partnerViewer = false,
   ): Promise<FileView[]> {
     const where = [`f.status = 'READY'`, 'f.deleted_at IS NULL'];
@@ -377,6 +394,7 @@ export class FilesService {
     if (filter.siteId) where.push(`f.site_id = $${params.push(filter.siteId)}`);
     if (filter.activityId) where.push(`f.activity_id = $${params.push(filter.activityId)}`);
     if (filter.kind) where.push(`f.kind = $${params.push(filter.kind)}`);
+    if (filter.unlinked) where.push('f.review_id IS NULL');
     const rows: (Record<string, unknown> & { id: string })[] = await this.ds.query(
       `SELECT f.id, f.kind, f.display_name, f.original_name, f.extension, f.size_bytes, f.revision, f.note, f.uploaded_at,
               u.name AS user_name, u.role AS user_role

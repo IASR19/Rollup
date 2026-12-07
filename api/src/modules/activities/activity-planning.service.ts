@@ -3,6 +3,7 @@ import { EntityManager } from 'typeorm';
 
 import { CommonErrorCodes } from '../../common/constants/error-codes';
 import { BusinessException } from '../../common/exceptions';
+import { NotificationsService, Outbox } from '../notifications/notifications.service';
 
 /** States in which the company responsible for an activity may still be changed. */
 const REASSIGNABLE = `('BLOCKED','TODO','IN_PROGRESS')`;
@@ -19,11 +20,14 @@ export interface PlanningScope {
  */
 @Injectable()
 export class ActivityPlanningService {
+  constructor(private readonly notifications: NotificationsService) {}
+
   async assignPartner(
     manager: EntityManager,
     scope: PlanningScope,
     partnerId: string | null,
     actorId: string | null,
+    outbox?: Outbox,
   ) {
     if (partnerId) {
       const rows: { active: boolean }[] = await manager.query(
@@ -67,6 +71,21 @@ export class ActivityPlanningService {
       ),
     ]);
     const changed = (updated as unknown[]).length;
+    if (partnerId && changed)
+      await this.notifications.notifyPartner(
+        manager,
+        partnerId,
+        {
+          kind: 'ASSIGNED',
+          title:
+            changed === 1
+              ? 'Nova atividade para sua empresa'
+              : `${changed} novas atividades para sua empresa`,
+          body: 'Confira os prazos e o pacote de entrada em Minhas atividades.',
+          link: '/parceiro',
+        },
+        outbox,
+      );
     const unchangedOrLocked: { n: number }[] = await manager.query(
       `SELECT COUNT(*)::int AS n FROM activities
         WHERE site_id = ANY($1) AND deleted_at IS NULL AND ($2::uuid IS NULL OR project_deliverable_id = $2)

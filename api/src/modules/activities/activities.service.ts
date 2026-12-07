@@ -16,6 +16,7 @@ import { AuditService } from '../audit/audit.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { FileKind } from '../files/entities/stored-file.entity';
 import { FilesService } from '../files/files.service';
+import { NotificationsService, Outbox } from '../notifications/notifications.service';
 import {
   ACTION_LABEL,
   ActivityState,
@@ -23,11 +24,13 @@ import {
   availableActions,
   DependencyTriggerValue,
   evaluateTransition,
+  revisionLabel,
   STATE_LABEL,
   TransitionAction,
   TransitionContext,
 } from '../pipeline/pipeline.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
+import { ReviewsService } from '../reviews/reviews.service';
 import { escapeLike } from '../sites/sites.service';
 import { dueDateSql, overdueSql } from './activity.sql';
 import { ActivityPlanningService } from './activity-planning.service';
@@ -154,6 +157,8 @@ export class ActivitiesService {
     private readonly files: FilesService,
     private readonly audit: AuditService,
     private readonly catalog: CatalogService,
+    private readonly reviews: ReviewsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** A card as the given user may see it (partners: nickname of confidential projects, no client). */
@@ -329,6 +334,20 @@ export class ActivitiesService {
       inputPackage,
       rejectionCategories: user.role === UserRole.ADMIN ? categories : [],
       allowedExtensions: (await this.catalog.settings()).allowedExtensions,
+      reviews: await this.reviews.listFor(id, partnerView),
+      // Reviewer-only: checklist to answer and attachments not yet tied to a decision.
+      checklist:
+        user.role === UserRole.ADMIN
+          ? await this.reviews.checklistFor(row.project_id, row.deliverable_type_id)
+          : [],
+      pendingAttachments:
+        user.role === UserRole.ADMIN
+          ? await this.files.list({
+              activityId: id,
+              kind: FileKind.REVIEW_ATTACHMENT,
+              unlinked: true,
+            })
+          : [],
       history: events.map((e) => ({
         id: e.id,
         kind: e.kind,
@@ -352,6 +371,7 @@ export class ActivitiesService {
   }
 
   async transition(id: string, dto: TransitionDto, user: ClsUser) {
+    const outbox: Outbox = [];
     const result = await withTransaction(this.ds, async (manager) => {
       const row = await this.loadCard(id, user, manager, true);
       if (row.state !== dto.expectedState)
@@ -433,6 +453,8 @@ export class ActivitiesService {
           user.id,
         ],
       );
+      await this.reviews.record(manager, row, dto.action, dto, user.id);
+      await this.announce(manager, row, dto, user, outbox);
       // Unblocks the next deliverable / refreshes the site stage.
       await this.sync.syncSites(manager, [row.site_id], user.id);
       await this.audit.record(
@@ -444,7 +466,64 @@ export class ActivitiesService {
       );
       return { id, action: dto.action, label: ACTION_LABEL[dto.action] };
     });
+    await this.notifications.flush(outbox);
     return { ...result, activity: await this.get(id, user) };
+  }
+
+  /** Who hears about a transition: deliveries → admins; decisions → the partner (rework also by e-mail). */
+  private async announce(
+    manager: EntityManager,
+    row: CardRow,
+    dto: TransitionDto,
+    user: ClsUser,
+    outbox: Outbox,
+  ) {
+    const what = `${row.site_code} · ${row.deliverable_name} (${revisionLabel(row.revision)})`;
+    const partnerLink = `/parceiro/atividades/${row.id}`;
+    switch (dto.action) {
+      case TransitionAction.DELIVER:
+        await this.notifications.notifyAdmins(
+          manager,
+          {
+            kind: 'DELIVERED',
+            title: 'Nova entrega para revisar',
+            body: `${what} — ${row.partner_name ?? 'parceiro'}`,
+            link: `/admin/atividades/${row.id}`,
+          },
+          undefined,
+          user.id,
+        );
+        break;
+      case TransitionAction.REJECT:
+      case TransitionAction.CLIENT_RETURN:
+        await this.notifications.notifyPartner(
+          manager,
+          row.partner_id,
+          {
+            kind: 'REWORK',
+            title:
+              dto.action === TransitionAction.REJECT
+                ? 'Entrega reprovada'
+                : 'Documento devolvido pelo cliente',
+            body: `${what}: ${dto.reason ?? ''}\nEnvie a ${revisionLabel(row.revision + 1)}.`,
+            link: partnerLink,
+          },
+          outbox,
+        );
+        break;
+      case TransitionAction.APPROVE:
+      case TransitionAction.CLIENT_APPROVE:
+        await this.notifications.notifyPartner(manager, row.partner_id, {
+          kind: 'APPROVED',
+          title:
+            dto.action === TransitionAction.APPROVE ? 'Entrega aprovada' : 'Aprovado pelo cliente',
+          body: what,
+          link: partnerLink,
+        });
+        break;
+      default:
+        break;
+    }
   }
 
   /** Partner's own delivery forecast (or the admin on its behalf). */
@@ -481,6 +560,7 @@ export class ActivitiesService {
 
   /** Admin planning of a single activity (dates, completion date, company). */
   async update(id: string, dto: UpdateActivityDto, user: ClsUser) {
+    const outbox: Outbox = [];
     await withTransaction(this.ds, async (manager) => {
       const row = await this.loadCard(id, user, manager, true);
       const scope = { siteIds: [row.site_id], projectDeliverableId: row.project_deliverable_id };
@@ -490,7 +570,7 @@ export class ActivitiesService {
             CommonErrorCodes.TRANSITION_NOT_ALLOWED,
             'Depois da entrega não é possível trocar a empresa responsável.',
           );
-        await this.planning.assignPartner(manager, scope, dto.partnerId, user.id);
+        await this.planning.assignPartner(manager, scope, dto.partnerId, user.id, outbox);
       }
       if (dto.plannedDate !== undefined || dto.replannedDate !== undefined)
         await this.planning.setDates(
@@ -534,6 +614,7 @@ export class ActivitiesService {
         manager,
       );
     });
+    await this.notifications.flush(outbox);
     return this.get(id, user);
   }
 }
