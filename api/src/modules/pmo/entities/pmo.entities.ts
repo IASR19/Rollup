@@ -123,6 +123,41 @@ export class PmoSite extends BaseEntity {
   @Column({ type: 'jsonb' })
   scope: PmoScope;
 
+  // Panel only (filters and the esteira, like the sheet's Painel); refreshed on every import
+  // without counting as a change for the project.
+
+  /** Listed in the sheet's SN or AS tab (what its Painel counts). Null: imported before this. */
+  @Column({ name: 'in_panel', type: 'boolean', nullable: true })
+  inPanel: boolean | null;
+
+  /** Year the PMTS is classified in (PMO_CLASSIFICACAO, the "Ano" of the Painel). */
+  @Column({ name: 'project_year', type: 'varchar', length: 10, nullable: true })
+  projectYear: string | null;
+
+  /** Budget or overbooking (PMO_ROLLOUT_OVBK). */
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  ovbk: string | null;
+
+  @Column({ name: 'survey_vendor', type: 'varchar', length: 120, nullable: true })
+  surveyVendor: string | null;
+
+  @Column({ name: 'installer_vendor', type: 'varchar', length: 120, nullable: true })
+  installerVendor: string | null;
+
+  /** Rollout status of the work (fired, frozen, blocked). */
+  @Column({ name: 'rollout_status', type: 'varchar', length: 60, nullable: true })
+  rolloutStatus: string | null;
+
+  /** The sheet's validations: WR sent, WR approved, PPI validated (null: not informed). */
+  @Column({ name: 'wr_sent', type: 'boolean', nullable: true })
+  wrSent: boolean | null;
+
+  @Column({ name: 'wr_approved', type: 'boolean', nullable: true })
+  wrApproved: boolean | null;
+
+  @Column({ name: 'ppi_done', type: 'boolean', nullable: true })
+  ppiDone: boolean | null;
+
   @Column({ name: 'data_hash', type: 'char', length: 32 })
   dataHash: string;
 

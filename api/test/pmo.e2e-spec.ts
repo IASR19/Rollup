@@ -48,7 +48,7 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
   });
   afterAll(() => teardown(ctx));
 
-  it('only the admin sees the panel', async () => {
+  it('only the admin sees the numbers and imports the sheet', async () => {
     const pmo = await userSession(ctx, UserRole.PMO);
     await http(ctx.app, pmo.session).get('/pmo/summary').expect(403);
     await http(ctx.app, pmo.session)
@@ -302,5 +302,84 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     expect(keys.has('partnerId')).toBe(false);
     expect(keys.has('partner')).toBe(false);
     expect(JSON.stringify(report)).not.toContain(partner.name);
+  });
+
+  it('the Painel cut, slicers with several values, and the Painel replica for the PMO account', async () => {
+    const admin = http(ctx.app, ctx.admin);
+    const fired = { rolloutStatus: 'Disparado Implantação' };
+    await admin
+      .post('/pmo/imports')
+      .send({
+        fileName: 'painel-4.xlsm',
+        rows: [
+          row('PA1', {
+            ...fired,
+            kind: 'SN',
+            inPanel: true,
+            stage: '09.VISTORIA',
+            projectYear: '2026',
+            ovbk: 'ORCAMENTO',
+            surveyVendor: 'Vendor A',
+            installerVendor: 'Vendor B',
+          }),
+          row('PA2', {
+            ...fired,
+            kind: 'SN',
+            inPanel: true,
+            uf: 'PE',
+            stage: '13.AQS+PO+OBRA',
+            projectYear: '2027',
+            wrSent: true,
+            wrApproved: true,
+            ppiDone: true,
+          }),
+          // In the BASE but out of the Painel's SN/AS tabs.
+          row('PA3', { kind: 'SN', inPanel: false }),
+          row('PA4', { ...fired, inPanel: true, uf: 'BA', metaMonth: undefined }),
+        ],
+      })
+      .expect(200);
+
+    const summary = (await admin.get('/pmo/summary').expect(200)).body;
+    expect(summary.totals).toMatchObject({ total: 3, outOfPanel: 1 });
+    expect((await admin.get('/pmo/summary?cut=all').expect(200)).body.totals.total).toBe(4);
+    expect(summary.esteira.SN).toHaveLength(23);
+
+    const keys = async (query: string) => [...(await byPmts(query)).keys()].sort();
+    expect(await keys('uf=CE&uf=PE')).toEqual(['PA1', 'PA2']);
+    expect(await keys('uf=CE&uf=PE&cut=all')).toEqual(['PA1', 'PA2', 'PA3']);
+    expect(await keys('metaMonth=none')).toEqual(['PA4']);
+    expect(await keys('projectYear=2027&projectYear=2028')).toEqual(['PA2']);
+    expect(await keys('ovbk=none&kind=SN')).toEqual(['PA2']);
+    await admin.get('/pmo/sites?metaMonth=2027-13').expect(400);
+
+    // The PMO account reads the Painel (aggregates only), nothing else of the PMO sheet.
+    const pmo = http(ctx.app, (await userSession(ctx, UserRole.PMO)).session);
+    const panel = (await pmo.get('/pmo/panel?kind=SN&uf=CE').expect(200)).body;
+    expect(panel.total).toBe(1);
+    expect(panel.importedAt).toEqual(expect.any(String));
+    const stage = (key: string) => panel.esteira.SN.find((s: any) => s.key === key);
+    expect(stage('scope')).toMatchObject({ ok: 1, nok: 0 });
+    expect(stage('survey')).toMatchObject({ label: 'Proj. Exec', ok: 0, nok: 1 });
+    const slicer = (key: string) => panel.slicers.find((s: any) => s.key === key).items;
+    expect(slicer('uf')).toEqual([
+      { value: 'CE', hasData: true },
+      { value: 'PE', hasData: true },
+    ]);
+    expect(slicer('projectYear')).toEqual([
+      { value: '2026', hasData: true },
+      { value: '2027', hasData: false },
+    ]);
+    const all = (await pmo.get('/pmo/panel?kind=SN').expect(200)).body;
+    expect(all.esteira.SN.find((s: any) => s.key === 'survey')).toMatchObject({ ok: 1, nok: 1 });
+    expect(allKeys(all).has('pmts')).toBe(false);
+    // "Mostrar: os que saíram da planilha" also applies to the slicers (E2E1-4 and E2E9 left).
+    expect((await pmo.get('/pmo/panel?inSheet=no').expect(200)).body.total).toBe(5);
+    // Not a list: no pagination.
+    await pmo.get('/pmo/panel?page=2').expect(400);
+    await pmo.get('/pmo/summary').expect(403);
+    await pmo.get('/pmo/sites').expect(403);
+    const executor = await userSession(ctx, UserRole.PARTNER, (await createPartner(ctx)).id);
+    await http(ctx.app, executor.session).get('/pmo/panel').expect(403);
   });
 });

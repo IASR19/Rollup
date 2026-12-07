@@ -3,7 +3,7 @@ import { Box, ButtonBase, Tooltip } from '@mui/material';
 import { formatInt, formatMonth } from '@/lib/format';
 import { chipTones, tokens } from '@/theme/tokens';
 
-import { type Bucket, PO_LABEL, type PoKey, type PmoSummary } from './types';
+import { type Bucket, type EsteiraStage, PO_LABEL, type PoKey, type PmoSummary } from './types';
 
 /** Series colors (validated together for color-blind separation, light and dark). */
 const SERIES = { SN: tokens.primary, AS: tokens.seriesAlt };
@@ -37,17 +37,7 @@ function SplitBar({ bucket, max, height = 10 }: { bucket: Bucket; max: number; h
 const tip = (label: string, b: Bucket) => `${label}: ${formatInt(b.total)} (SN ${formatInt(b.sn)} · AS ${formatInt(b.as)})`;
 
 /** Goal months as a row of buttons: one click filters everything by that month's goal. */
-export function MonthBar({
-  months,
-  value,
-  current,
-  onChange,
-}: {
-  months: Bucket[];
-  value: string;
-  current: string;
-  onChange: (month: string) => void;
-}) {
+export function MonthBar({ months, value, current, onChange }: { months: Bucket[]; value: string; current: string; onChange: (month: string) => void }) {
   const total = months.reduce((s, m) => s + m.total, 0);
   const items: { key: string; label: string; sub: string; count: number; isCurrent?: boolean }[] = [
     { key: '', label: 'Todas as metas', sub: 'planilha inteira', count: total },
@@ -93,9 +83,7 @@ export function MonthBar({
                 </Box>
               )}
             </Box>
-            <Box sx={{ fontFamily: 'Manrope, sans-serif', fontSize: 22, fontWeight: 800, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
-              {formatInt(m.count)}
-            </Box>
+            <Box sx={{ fontFamily: 'Manrope, sans-serif', fontSize: 22, fontWeight: 800, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>{formatInt(m.count)}</Box>
             <Box sx={{ fontSize: 11, opacity: 0.7 }}>{m.sub}</Box>
           </ButtonBase>
         );
@@ -150,7 +138,17 @@ export function StageFunnel({
                   '&:focus-visible': { outline: `2px solid ${tokens.primary}`, outlineOffset: -2 },
                 }}
               >
-                <Box sx={{ fontSize: 12.5, color: tokens.tableText, textAlign: 'left', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: active ? 700 : 500 }}>
+                <Box
+                  sx={{
+                    fontSize: 12.5,
+                    color: tokens.tableText,
+                    textAlign: 'left',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    fontWeight: active ? 700 : 500,
+                  }}
+                >
                   {label}
                 </Box>
                 <SplitBar bucket={s} max={max} />
@@ -199,7 +197,13 @@ export function PoBars({ po, value, onChange }: { po: PmoSummary['po']; value: s
                         key={x.key}
                         onClick={() => onChange(value === x.key ? '' : x.key)}
                         aria-pressed={value === x.key}
-                        sx={{ fontSize: 12.5, color: value === x.key ? tokens.primary : tokens.muted, fontWeight: value === x.key ? 700 : 500, textDecoration: 'underline', textUnderlineOffset: 3 }}
+                        sx={{
+                          fontSize: 12.5,
+                          color: value === x.key ? tokens.primary : tokens.muted,
+                          fontWeight: value === x.key ? 700 : 500,
+                          textDecoration: 'underline',
+                          textUnderlineOffset: 3,
+                        }}
                       >
                         {x.label} {formatInt(x.n)}
                       </ButtonBase>
@@ -232,6 +236,90 @@ export function PoBars({ po, value, onChange }: { po: PmoSummary['po']; value: s
           </Box>
         );
       })}
+    </Box>
+  );
+}
+
+const COL = 'minmax(58px, 1fr)';
+const BAR_AREA = 76;
+
+/**
+ * The esteira of one kind, laid out like the sheet's Painel: a column per stage with a step bar
+ * (sites that went past it, against the scope), the count that went past and the count stopped there.
+ */
+export function EsteiraChart({ kind, stages }: { kind: 'SN' | 'AS'; stages: EsteiraStage[] }) {
+  const scope = stages[0]?.ok ?? 0;
+  const cell = { fontSize: 12.5, textAlign: 'center' as const, fontVariantNumeric: 'tabular-nums', py: 0.5 };
+  const rowLabel = { fontSize: 12, color: tokens.muted, fontWeight: 600, display: 'flex', alignItems: 'center', pr: 1 };
+  return (
+    <Box sx={{ overflowX: 'auto' }}>
+      <Box
+        role="table"
+        aria-label={`Esteira ${kind === 'SN' ? 'SN, site novo' : 'AS, site existente'}`}
+        sx={{ display: 'grid', gridTemplateColumns: `92px repeat(${stages.length}, ${COL})`, minWidth: 92 + stages.length * 58, columnGap: '2px' }}
+      >
+        <Box role="row" sx={{ display: 'contents' }}>
+          <Box role="columnheader" sx={rowLabel} />
+          {stages.map((s) => (
+            <Box
+              role="columnheader"
+              key={s.key}
+              sx={{
+                fontSize: 11,
+                fontWeight: 700,
+                color: tokens.tableText,
+                textAlign: 'center',
+                lineHeight: 1.2,
+                display: 'flex',
+                alignItems: 'flex-end',
+                justifyContent: 'center',
+                minHeight: 30,
+                pb: 0.5,
+              }}
+            >
+              {s.label}
+            </Box>
+          ))}
+        </Box>
+        <Box role="row" sx={{ display: 'contents' }}>
+          <Box role="rowheader" sx={rowLabel} />
+          {stages.map((s) => {
+            const h = scope ? (s.ok / scope) * (BAR_AREA - 18) : 0;
+            return (
+              <Tooltip key={s.key} title={`${s.label}: ${formatInt(s.ok)} passaram · ${formatInt(s.nok)} parados aqui`} disableInteractive>
+                <Box
+                  role="cell"
+                  aria-hidden
+                  sx={{ height: BAR_AREA, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center', borderBottom: `1px solid ${tokens.line}` }}
+                >
+                  <Box sx={{ fontSize: 11.5, fontWeight: 700, color: tokens.ink, fontVariantNumeric: 'tabular-nums', mb: 0.25 }}>{formatInt(s.ok)}</Box>
+                  <Box sx={{ width: '70%', height: Math.max(h, s.ok ? 3 : 1), background: s.ok ? SERIES[kind] : tokens.lineSoft, borderRadius: '4px 4px 0 0' }} />
+                </Box>
+              </Tooltip>
+            );
+          })}
+        </Box>
+        <Box role="row" sx={{ display: 'contents' }}>
+          <Box role="rowheader" sx={rowLabel}>
+            Passaram
+          </Box>
+          {stages.map((s) => (
+            <Box role="cell" key={s.key} sx={{ ...cell, fontWeight: 700, color: tokens.ink, background: tokens.soft }}>
+              {formatInt(s.ok)}
+            </Box>
+          ))}
+        </Box>
+        <Box role="row" sx={{ display: 'contents' }}>
+          <Box role="rowheader" sx={rowLabel}>
+            Parados aqui
+          </Box>
+          {stages.map((s) => (
+            <Box role="cell" key={s.key} sx={{ ...cell, fontWeight: s.nok ? 700 : 400, color: s.nok ? tokens.danger : tokens.muted }}>
+              {formatInt(s.nok)}
+            </Box>
+          ))}
+        </Box>
+      </Box>
     </Box>
   );
 }

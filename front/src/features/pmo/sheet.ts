@@ -67,7 +67,16 @@ const COLUMNS = {
   wrSent: 'VALID_WR_ENV',
   wrApproved: 'VALID_WR_APROV',
   ppiDone: 'VALID_PPI',
+  // Panel only (filters and esteira of the sheet's Painel).
+  projectYear: 'PMO_CLASSIFICACAO',
+  ovbk: 'PMO_ROLLOUT_OVBK',
+  surveyVendor: 'VENDOR_VISTORIA',
+  installerVendor: 'VENDOR_INSTALADOR',
+  rolloutStatus: 'MASTEROBRA_STATUS_ROLLOUT',
 } as const;
+
+/** Tabs the sheet's Painel counts: the BASE already cut by the PMO (one per kind). */
+export const PMO_PANEL_SHEETS = ['SN', 'AS'];
 
 type Field = keyof typeof COLUMNS;
 
@@ -122,11 +131,16 @@ const MAX: Partial<Record<Field, number>> = {
   megaProject: 120,
   synergy: 300,
   siteNotes: 500,
+  projectYear: 10,
+  ovbk: 40,
+  surveyVendor: 120,
+  installerVendor: 120,
+  rolloutStatus: 60,
 };
 
 const PO_FIELDS: Field[] = ['poEquipment', 'poSurvey', 'poProject', 'poInstaller', 'poIntegrator'];
 
-export type PmoRow = Partial<Record<Field, string | number | boolean>> & { pmts: string; kind?: 'SN' | 'AS' };
+export type PmoRow = Partial<Record<Field, string | number | boolean>> & { pmts: string; kind?: 'SN' | 'AS'; inPanel?: boolean };
 
 /** Validation flags of the sheet: "[S]" / "[N]". */
 const FLAG_FIELDS = ['wrSent', 'wrApproved', 'ppiDone'] as const;
@@ -175,16 +189,29 @@ function kindOf(first: CellValue, intervention: string | undefined): 'SN' | 'AS'
   return /^1\.SN/i.test(intervention) ? 'SN' : 'AS';
 }
 
-/** Reads the BASE matrix (header in the first line). Throws when it is not the PMO template. */
-export function parsePmoBase(matrix: CellValue[][]): PmoParseResult {
+/** PMTS listed in a tab whose header has UID_IDPMTS (the SN and AS tabs of the Painel). */
+export function pmtsOfTab(matrix: CellValue[][]): string[] {
+  const at = (matrix[0] ?? []).findIndex((h) => text(h)?.toUpperCase() === COLUMNS.pmts);
+  if (at < 0) return [];
+  return matrix
+    .slice(1)
+    .map((line) => text(line[at] ?? null))
+    .filter((v): v is string => Boolean(v));
+}
+
+/**
+ * Reads the BASE matrix (header in the first line). Throws when it is not the PMO template.
+ * `panel`: PMTS of the SN and AS tabs (what the sheet's Painel counts); left out when the workbook
+ * has neither tab, and then no PMTS says whether it is in the Painel.
+ */
+export function parsePmoBase(matrix: CellValue[][], panel?: Set<string>): PmoParseResult {
   const header = (matrix[0] ?? []).map((h) => text(h)?.toUpperCase());
   const index = {} as Record<Field, number>;
   for (const [field, name] of Object.entries(COLUMNS) as [Field, string][]) {
     index[field] = header.indexOf(name);
   }
   const missing = REQUIRED.filter((f) => index[f] < 0).map((f) => COLUMNS[f]);
-  if (missing.length)
-    throw new PmoSheetError(`A aba ${PMO_SHEET} não tem as colunas ${missing.join(', ')}. Use a planilha do PMO, sem mudar o modelo.`);
+  if (missing.length) throw new PmoSheetError(`A aba ${PMO_SHEET} não tem as colunas ${missing.join(', ')}. Use a planilha do PMO, sem mudar o modelo.`);
 
   const rows: PmoRow[] = [];
   let skipped = 0;
@@ -229,6 +256,7 @@ export function parsePmoBase(matrix: CellValue[][]): PmoParseResult {
     if (cell('daysInStage') !== null && Number.isInteger(days) && days >= 0 && days <= 100000) row.daysInStage = days;
     const kind = kindOf(line[0] ?? null, typeof row.intervention === 'string' ? row.intervention : undefined);
     if (kind) row.kind = kind;
+    if (panel) row.inPanel = panel.has(row.pmts);
     rows.push(row);
   }
   if (!rows.length) throw new PmoSheetError(`A aba ${PMO_SHEET} não tem nenhum PMTS.`);

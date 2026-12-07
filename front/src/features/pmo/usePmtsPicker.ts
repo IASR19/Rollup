@@ -3,9 +3,12 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { api } from '@/shared/api/client';
 
-import { EMPTY_FILTERS, type PmoFilters, type PmoPullResult, type PmoSite, type PmoStatus, type PmoSummary } from './types';
+import { anySlicer, type PanelData, type SlicerKey, slicerQuery } from './slicers';
+import { EMPTY_FILTERS, type PmoFilters, type PmoPullResult, type PmoSite, type PmoStatus, type PmoSummary, type PmoTextFilter } from './types';
 
 export const PMTS_PAGE_SIZE = 50;
+
+type Query = Record<string, string | string[]>;
 
 /**
  * State of the PMTS list: filters (shared with the panel charts), the project it is compared with,
@@ -22,7 +25,7 @@ export function usePmtsPicker(projectId: string) {
   const [pulled, setPulled] = useState<PmoPullResult | null>(null);
 
   const selectAll = useMutation({
-    mutationFn: (q: Record<string, string>) => api.get<string[]>('/pmo/sites/ids', q),
+    mutationFn: (q: Query) => api.get<string[]>('/pmo/sites/ids', q),
     onSuccess: (ids) => setSelected(new Set(ids)),
   });
   const clear = () => {
@@ -42,8 +45,17 @@ export function usePmtsPicker(projectId: string) {
   const resetSelectAll = selectAll.reset;
   useEffect(() => resetSelectAll(), [projectId, resetSelectAll]);
 
-  const set = (key: keyof PmoFilters, value: string) => {
+  const set = (key: PmoTextFilter, value: string) => {
     setFilters((f) => ({ ...f, [key]: value }));
+    clear();
+  };
+  /** A slicer of the Painel: the values clicked ([] = all). */
+  const setSlicer = (key: SlicerKey, values: string[]) => {
+    setFilters((f) => ({ ...f, slicers: { ...f.slicers, [key]: values } }));
+    clear();
+  };
+  const clearSlicers = () => {
+    setFilters((f) => ({ ...f, slicers: {} }));
     clear();
   };
   const setStatus = (value: PmoStatus | '') => {
@@ -54,11 +66,13 @@ export function usePmtsPicker(projectId: string) {
     setFilters((f) => ({ ...f, recent: value === 'recent' ? 'true' : '', inSheet: value === 'recent' ? '' : value }));
     clear();
   };
-  const reset = () => {
-    setFilters(EMPTY_FILTERS);
+  /** Only the list's own filters: the slicers at the top of the page stay. */
+  const resetList = () => {
+    setFilters((f) => ({ ...EMPTY_FILTERS, slicers: f.slicers }));
     setSearch('');
     clear();
   };
+  const listFilter = Object.entries(filters).some(([k, v]) => k !== 'slicers' && Boolean(v));
   useEffect(() => {
     const t = setTimeout(() => {
       if (search.trim() !== filters.search) set('search', search.trim());
@@ -68,8 +82,9 @@ export function usePmtsPicker(projectId: string) {
   }, [search]);
 
   const query = useMemo(() => {
-    const q: Record<string, string> = {};
-    for (const [k, v] of Object.entries(filters)) if (v) q[k] = v;
+    const { slicers, ...text } = filters;
+    const q: Query = { ...slicerQuery(slicers) };
+    for (const [k, v] of Object.entries(text)) if (v) q[k] = v;
     if (projectId) q.projectId = projectId;
     return q;
   }, [filters, projectId]);
@@ -86,8 +101,22 @@ export function usePmtsPicker(projectId: string) {
     queryFn: () => api.get<{ items: PmoSite[]; total: number }>('/pmo/sites', listQuery),
     placeholderData: keepPreviousData,
   });
-  // Filter options come from the whole sheet, so choosing one value does not hide the others.
-  const all = useQuery({ queryKey: ['pmo', 'summary', {}], queryFn: () => api.get<PmoSummary>('/pmo/summary') });
+  // Filter options come from the whole cut (Painel or BASE), so choosing one value does not hide the others.
+  const cutOnly = useMemo(() => (filters.cut ? { cut: filters.cut } : {}), [filters.cut]);
+  const all = useQuery({ queryKey: ['pmo', 'summary', cutOnly], queryFn: () => api.get<PmoSummary>('/pmo/summary', cutOnly) });
+  // The slicers' items, greyed out as in the sheet when the other slicers leave them without data.
+  const panelQuery = useMemo(() => {
+    const q: Query = { ...slicerQuery(filters.slicers) };
+    if (filters.kind) q.kind = filters.kind;
+    if (filters.cut) q.cut = filters.cut;
+    if (filters.inSheet) q.inSheet = filters.inSheet;
+    return q;
+  }, [filters.slicers, filters.kind, filters.cut, filters.inSheet]);
+  const slicers = useQuery({
+    queryKey: ['pmo', 'panel', 'picker', panelQuery],
+    queryFn: () => api.get<PanelData>('/pmo/panel', panelQuery),
+    placeholderData: keepPreviousData,
+  });
 
   const pull = useMutation({
     mutationFn: () => api.post<PmoPullResult>('/pmo/pull', { projectId, ids: [...selected] }),
@@ -102,8 +131,12 @@ export function usePmtsPicker(projectId: string) {
     projectId,
     filters,
     set,
+    setSlicer,
+    clearSlicers,
+    slicers,
     setShow,
-    reset,
+    resetList,
+    listFilter,
     search,
     setSearch,
     status,
@@ -119,7 +152,7 @@ export function usePmtsPicker(projectId: string) {
     pull,
     pulled,
     closePulled: () => setPulled(null),
-    anyFilter: Object.values(filters).some(Boolean),
+    anyFilter: listFilter || anySlicer(filters.slicers),
   };
 }
 

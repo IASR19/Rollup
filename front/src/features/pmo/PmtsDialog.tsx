@@ -76,14 +76,14 @@ export function PmtsDialog({ site, projectName, onClose }: { site: PmoSite; proj
             {site.pmts}
             {site.siteCode ? ` · ${site.siteCode}` : ''}
           </Typography>
-          <Typography sx={{ color: tokens.muted, fontSize: 13.5, mt: 0.5 }}>
-            {[site.name, [site.city, site.uf].filter(Boolean).join('/')].filter(Boolean).join(' — ')}
-          </Typography>
+          <Typography sx={{ color: tokens.muted, fontSize: 13.5, mt: 0.5 }}>{[site.name, [site.city, site.uf].filter(Boolean).join('/')].filter(Boolean).join(' — ')}</Typography>
           <Box sx={{ display: 'flex', gap: 0.75, mt: 1, flexWrap: 'wrap' }}>
             {site.kind && <StatusChip label={site.kind === 'SN' ? 'SN · site novo' : 'AS · site existente'} tone="blue" />}
             {site.light && <StatusChip label={`Farol ${site.light.toLowerCase()}`} tone={lightTone(site.light)} />}
             {!site.inSheet && <StatusChip label="Saiu da planilha" tone="yellow" />}
-            {site.status && projectName && <StatusChip label={`${STATUS_LABEL[site.status]} em ${projectName}`} tone={site.status === 'SYNCED' ? 'green' : site.status === 'NEW' ? 'neutral' : 'yellow'} />}
+            {site.status && projectName && (
+              <StatusChip label={`${STATUS_LABEL[site.status]} em ${projectName}`} tone={site.status === 'SYNCED' ? 'green' : site.status === 'NEW' ? 'neutral' : 'yellow'} />
+            )}
           </Box>
         </Box>
         <IconButton aria-label="Fechar" onClick={onClose} size="small">
@@ -114,7 +114,18 @@ export function PmtsDialog({ site, projectName, onClose }: { site: PmoSite; proj
       <Section title="Pedidos de compra (PO)">
         <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(118px, 1fr))', gap: 1 }}>
           {(Object.keys(PO_LABEL) as PoKey[]).map((k) => (
-            <Box key={k} sx={{ border: `1px solid ${k === 'project' ? tokens.ink : tokens.line}`, borderRadius: '8px', p: 1, display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-start' }}>
+            <Box
+              key={k}
+              sx={{
+                border: `1px solid ${k === 'project' ? tokens.ink : tokens.line}`,
+                borderRadius: '8px',
+                p: 1,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 0.5,
+                alignItems: 'flex-start',
+              }}
+            >
               <Box sx={{ fontSize: 12, color: tokens.muted }}>{PO_LABEL[k]}</Box>
               <PoChip value={site[PO_FIELD[k]] as string | null} />
             </Box>

@@ -1,7 +1,24 @@
 import { Box, Drawer, IconButton, useMediaQuery, useTheme } from '@mui/material';
-import { Building2, ChartColumnBig, Columns3, FolderKanban, Gauge, KeyRound, LayoutGrid, ListChecks, LogOut, Menu, Moon, PieChart, SlidersHorizontal, Sun, Users, Wallet, X } from 'lucide-react';
+import {
+  Building2,
+  ChartColumnBig,
+  Columns3,
+  FolderKanban,
+  Gauge,
+  KeyRound,
+  LayoutGrid,
+  ListChecks,
+  LogOut,
+  Menu,
+  Moon,
+  SlidersHorizontal,
+  Sun,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { type ReactNode, Suspense, useState } from 'react';
-import { NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
 import { RollupLogo } from '@/components/brand/Logo';
 import { useAuth } from '@/context/AuthContext';
@@ -99,8 +116,8 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
       items: [
         {
           to: '/pmo',
-          label: 'Painéis',
-          icon: <PieChart {...iconProps} />,
+          label: 'Painel PMO',
+          icon: <ChartColumnBig {...iconProps} />,
           end: true,
         },
       ],
@@ -267,12 +284,7 @@ function ThemeToggle() {
   const { mode, toggle } = useThemeMode();
   const label = mode === 'dark' ? 'Usar tema claro' : 'Usar tema escuro';
   return (
-    <IconButton
-      aria-label={label}
-      title={label}
-      onClick={toggle}
-      sx={{ color: '#8FA3BA', '&:hover': { color: '#FFFFFF', background: 'rgba(255,255,255,.06)' } }}
-    >
+    <IconButton aria-label={label} title={label} onClick={toggle} sx={{ color: '#8FA3BA', '&:hover': { color: '#FFFFFF', background: 'rgba(255,255,255,.06)' } }}>
       {mode === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
     </IconButton>
   );
@@ -283,7 +295,9 @@ export default function AppShell() {
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
   const [open, setOpen] = useState(false);
-  const wide = useMatch('/admin/quadro') !== null;
+  const { pathname, search } = useLocation();
+  // The Kanban board and the PMO sheet's Painel (as wide as in Excel) use the whole width.
+  const wide = pathname === '/admin/quadro' || pathname === '/pmo' || (pathname === '/admin/pmo' && new URLSearchParams(search).get('aba') === 'excel');
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', background: tokens.canvas }}>
@@ -357,7 +371,7 @@ export default function AppShell() {
           pb: 6,
         }}
       >
-        {/* The Kanban board uses the whole width; other pages keep a readable measure. */}
+        {/* Wide pages use the whole width; the others keep a readable measure. */}
         <Box sx={{ maxWidth: wide ? 'none' : 1320, mx: 'auto' }}>
           <Suspense fallback={<LoadingBlock />}>
             <Outlet />

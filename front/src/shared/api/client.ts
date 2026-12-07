@@ -49,7 +49,8 @@ function csrfToken(): string | null {
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
-  query?: Record<string, string | number | boolean | null | undefined>;
+  /** A list goes as the same key repeated (?uf=CE&uf=PE). */
+  query?: Record<string, string | number | boolean | readonly string[] | null | undefined>;
   form?: FormData;
   auth?: boolean;
   signal?: AbortSignal;
@@ -58,7 +59,8 @@ interface RequestOptions {
 function buildUrl(path: string, query?: RequestOptions['query']) {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query ?? {})) {
-    if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+    if (Array.isArray(value)) for (const v of value) params.append(key, v);
+    else if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
   }
   const qs = params.toString();
   return `${BASE}${path}${qs ? `?${qs}` : ''}`;

@@ -4,7 +4,8 @@ import { useEffect, useRef } from 'react';
 import { Link as RouterLink, useOutletContext } from 'react-router-dom';
 
 import { MonthBar } from '@/features/pmo/charts';
-import { PmtsPicker } from '@/features/pmo/PmtsPicker';
+import { PmoSlicerBar, PmtsPicker } from '@/features/pmo/PmtsPicker';
+import { single } from '@/features/pmo/slicers';
 import { usePmtsPicker } from '@/features/pmo/usePmtsPicker';
 import { formatDateShort, todayLocal } from '@/lib/format';
 import { Note } from '@/shared/ui/Feedback';
@@ -60,7 +61,8 @@ export default function PmoImportTab() {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
       {!project.active && <Note tone="yellow">Este projeto está encerrado.</Note>}
-      <MonthBar months={s.months} value={picker.filters.metaMonth} current={currentMonth} onChange={(m) => picker.set('metaMonth', m)} />
+      <PmoSlicerBar picker={picker} />
+      <MonthBar months={s.months} value={single(picker.filters.slicers.metaMonth)} current={currentMonth} onChange={(m) => picker.setSlicer('metaMonth', m ? [m] : [])} />
       <PmtsPicker
         picker={picker}
         projectName={project.name}

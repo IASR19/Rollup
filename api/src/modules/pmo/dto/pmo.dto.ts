@@ -1,3 +1,5 @@
+import { applyDecorators } from '@nestjs/common';
+import { IntersectionType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -14,7 +16,6 @@ import {
   Max,
   MaxLength,
   Min,
-  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -22,6 +23,7 @@ import { PaginationDto } from '../../../common/dto/pagination.dto';
 import { NEXT_STEPS } from '../pmo.rules';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const MONTH_OR_NONE = /^(\d{4}-(0[1-9]|1[0-2])|none)$/;
 
 /** Trims; empty strings become undefined (the cell had nothing). */
 const clean = ({ value }: { value: unknown }) => {
@@ -150,6 +152,15 @@ export class PmoRowDto {
   @IsOptional() @IsBoolean() wrApproved?: boolean;
   @IsOptional() @IsBoolean() ppiDone?: boolean;
 
+  // Panel only (filters and esteira of the sheet's Painel).
+  /** Listed in the sheet's SN or AS tab; left out when the workbook has neither. */
+  @IsOptional() @IsBoolean() inPanel?: boolean;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(10) projectYear?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(40) ovbk?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) surveyVendor?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) installerVendor?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(60) rolloutStatus?: string;
+
   // Scope (what will be done on the site): free text of the sheet. Keys: SCOPE_GROUPS.
   @IsOptional() @Transform(clean) @IsString() @MaxLength(60) intervention?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(60) workType?: string;
@@ -209,37 +220,82 @@ export type PmoStatus = (typeof PMO_STATUS)[number];
 const bool = ({ value }: { value: unknown }) =>
   value === true || value === 'true' ? true : value === false || value === 'false' ? false : value;
 
+/** "?uf=CE&uf=PE" or "?uf=CE": always a list. */
+const asList = ({ value }: { value: unknown }) =>
+  value === undefined || value === '' ? undefined : Array.isArray(value) ? value : [value];
+
+/** A slicer of the sheet's Painel: one or more values; "none" picks the empty cells. */
+function SlicerValues(maxLength: number) {
+  return applyDecorators(
+    IsOptional(),
+    Transform(asList),
+    IsArray(),
+    ArrayMaxSize(300),
+    IsString({ each: true }),
+    MaxLength(Math.max(maxLength, 4), { each: true }),
+  );
+}
+
+/**
+ * What the sheet's Painel filters by: the kind (one block per kind) and its slicers, each with as
+ * many values as the user clicked; plus the cut and whether the PMTS are still in the sheet.
+ */
+export class PmoSlicerQuery {
+  @IsOptional()
+  @IsIn(['SN', 'AS'])
+  kind?: string;
+
+  @SlicerValues(80)
+  region?: string[];
+
+  @SlicerValues(2)
+  uf?: string[];
+
+  @SlicerValues(10)
+  projectYear?: string[];
+
+  /** YYYY-MM or "none" (no goal in the sheet). */
+  @IsOptional()
+  @Transform(asList)
+  @IsArray()
+  @ArrayMaxSize(300)
+  @Matches(MONTH_OR_NONE, { each: true })
+  metaMonth?: string[];
+
+  @SlicerValues(40)
+  ovbk?: string[];
+
+  @SlicerValues(120)
+  surveyVendor?: string[];
+
+  @SlicerValues(120)
+  projectVendor?: string[];
+
+  @SlicerValues(120)
+  installerVendor?: string[];
+
+  /** Default "panel": only what the sheet's Painel counts (its SN and AS tabs); "all": the whole BASE. */
+  @IsOptional()
+  @IsIn(['panel', 'all'])
+  cut?: string;
+
+  /** Default: only PMTS still in the sheet. */
+  @IsOptional()
+  @IsIn(['yes', 'no', 'all'])
+  inSheet?: string;
+}
+
 /** Filters shared by the dashboard numbers and the list. */
-export class PmoFilterQuery extends PaginationDto {
+export class PmoFilterQuery extends IntersectionType(PmoSlicerQuery, PaginationDto) {
   @IsOptional()
   @IsString()
   @MaxLength(80)
   search?: string;
 
   @IsOptional()
-  @IsIn(['SN', 'AS'])
-  kind?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(2)
-  uf?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  region?: string;
-
-  @IsOptional()
   @IsString()
   @MaxLength(60)
   stage?: string;
-
-  /** YYYY-MM or "none" (no goal in the sheet). */
-  @IsOptional()
-  @ValidateIf((o: PmoFilterQuery) => o.metaMonth !== 'none')
-  @Matches(MONTH)
-  metaMonth?: string;
 
   @IsOptional()
   @IsIn(['OK', 'NOK', 'none'])
@@ -265,21 +321,11 @@ export class PmoFilterQuery extends PaginationDto {
   @MaxLength(20)
   light?: string;
 
-  @IsOptional()
-  @IsString()
-  @MaxLength(120)
-  projectVendor?: string;
-
   /** Only what the latest import added or changed. */
   @IsOptional()
   @Transform(bool)
   @IsBoolean()
   recent?: boolean;
-
-  /** Default: only PMTS still in the sheet. */
-  @IsOptional()
-  @IsIn(['yes', 'no', 'all'])
-  inSheet?: string;
 
   /** Project to compare with (status NEW / UPDATED / SYNCED). */
   @IsOptional()

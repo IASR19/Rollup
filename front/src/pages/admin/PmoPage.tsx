@@ -1,10 +1,13 @@
-import { Box, Button, CircularProgress, Dialog } from '@mui/material';
+import { Box, Button, CircularProgress, Dialog, Tab, Tabs } from '@mui/material';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownToLine, FileSpreadsheet, History } from 'lucide-react';
+import { ArrowDownToLine, ChartColumnBig, FileSpreadsheet, History, Sheet } from 'lucide-react';
 import { type ChangeEvent, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
-import { MonthBar, PoBars, SeriesLegend, StageFunnel, UfBars } from '@/features/pmo/charts';
-import { DialogTitleBar, PmtsPicker } from '@/features/pmo/PmtsPicker';
+import { EsteiraChart, MonthBar, PoBars, SeriesLegend, StageFunnel, UfBars } from '@/features/pmo/charts';
+import { ExcelPanel } from '@/features/pmo/ExcelPanel';
+import { single } from '@/features/pmo/slicers';
+import { DialogTitleBar, PmoSlicerBar, PmtsPicker } from '@/features/pmo/PmtsPicker';
 import { readPmoWorkbook } from '@/features/pmo/read';
 import { PmoSheetError } from '@/features/pmo/sheet';
 import { NEXT_STEP_LABEL, NEXT_STEPS, type NextStep, type PmoImportResult, type PmoImportRow } from '@/features/pmo/types';
@@ -18,6 +21,7 @@ import { SelectInput } from '@/shared/ui/Fields';
 import { PageHeading, Panel, PanelBody, PanelHead } from '@/shared/ui/Layout';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
+import { tokens } from '@/theme/tokens';
 
 /** Position of a next-step bucket (work order; the unknown one last). */
 const order = (key: string | null) => (key ? NEXT_STEPS.indexOf(key as NextStep) : NEXT_STEPS.length);
@@ -34,7 +38,9 @@ export default function PmoPage() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [projectId, setProjectId] = useState('');
   const picker = usePmtsPicker(projectId);
-  const { filters, set, summary } = picker;
+  const { filters, set, setSlicer, summary } = picker;
+  const [params, setParams] = useSearchParams();
+  const excel = params.get('aba') === 'excel';
   const [phase, setPhase] = useState<'' | 'reading' | 'sending'>('');
   const [imported, setImported] = useState<(PmoImportResult & { fileName: string }) | null>(null);
   const [history, setHistory] = useState(false);
@@ -84,7 +90,12 @@ export default function PmoPage() {
             <Button variant="outline" startIcon={<History size={16} />} onClick={() => setHistory(true)}>
               Histórico
             </Button>
-            <Button variant="cta" startIcon={busy ? <CircularProgress size={14} color="inherit" /> : <FileSpreadsheet size={16} />} disabled={busy} onClick={() => fileInput.current?.click()}>
+            <Button
+              variant="cta"
+              startIcon={busy ? <CircularProgress size={14} color="inherit" /> : <FileSpreadsheet size={16} />}
+              disabled={busy}
+              onClick={() => fileInput.current?.click()}
+            >
               {phase === 'reading' ? 'Lendo a planilha…' : phase === 'sending' ? 'Enviando…' : 'Importar planilha'}
             </Button>
             <input ref={fileInput} type="file" accept=".xlsm,.xlsx" hidden onChange={onFile} />
@@ -100,7 +111,19 @@ export default function PmoPage() {
         </Note>
       )}
 
-      {summary.isPending ? (
+      <Tabs
+        value={excel ? 1 : 0}
+        onChange={(_, v: number) => setParams(v === 1 ? { aba: 'excel' } : {}, { replace: true })}
+        sx={{ mb: -1, borderBottom: `1px solid ${tokens.line}` }}
+        aria-label="Visões do Painel PMO"
+      >
+        <Tab label="Visão do Rollup" icon={<ChartColumnBig size={15} />} iconPosition="start" />
+        <Tab label="Como no Excel" icon={<Sheet size={15} />} iconPosition="start" />
+      </Tabs>
+
+      {excel ? (
+        <ExcelPanel />
+      ) : summary.isPending ? (
         <LoadingBlock />
       ) : summary.isError ? (
         <ErrorBlock error={summary.error} onRetry={() => summary.refetch()} />
@@ -119,20 +142,63 @@ export default function PmoPage() {
         </Panel>
       ) : (
         <>
-          <MonthBar months={s.months} value={filters.metaMonth} current={currentMonth} onChange={(m) => set('metaMonth', m)} />
+          <PmoSlicerBar picker={picker} />
+
+          <MonthBar months={s.months} value={single(filters.slicers.metaMonth)} current={currentMonth} onChange={(m) => setSlicer('metaMonth', m ? [m] : [])} />
 
           <StatsRail
             items={[
-              { label: 'PMTS', value: formatInt(s.totals.total), sub: `SN ${formatInt(s.totals.sn)} · AS ${formatInt(s.totals.as)}` },
-              { label: `Meta de ${formatMonth(currentMonth)}`, value: formatInt(thisMonth?.total ?? 0), sub: thisMonth ? `SN ${formatInt(thisMonth.sn)} · AS ${formatInt(thisMonth.as)}` : 'nenhum PMTS' },
+              {
+                label: filters.cut === 'all' ? 'PMTS (BASE inteira)' : 'PMTS no Painel',
+                value: formatInt(s.totals.total),
+                sub: `SN ${formatInt(s.totals.sn)} · AS ${formatInt(s.totals.as)}${
+                  filters.cut !== 'all' && s.totals.outOfPanel ? ` · ${formatInt(s.totals.outOfPanel)} da BASE fora do recorte` : ''
+                }`,
+              },
+              {
+                label: `Meta de ${formatMonth(currentMonth)}`,
+                value: formatInt(thisMonth?.total ?? 0),
+                sub: thisMonth ? `SN ${formatInt(thisMonth.sn)} · AS ${formatInt(thisMonth.as)}` : 'nenhum PMTS',
+              },
               {
                 label: 'Com PO de projeto',
                 value: formatInt(poProject?.ok ?? 0),
                 sub: poProject ? `${formatInt(poProject.nok)} sem PO · ${formatInt(poProject.none)} sem informação` : undefined,
               },
-              { label: 'Mudaram na última importação', value: formatInt(s.totals.recent), sub: s.totals.outOfSheet ? `${formatInt(s.totals.outOfSheet)} saíram da planilha` : 'novos ou alterados' },
+              {
+                label: 'Mudaram na última importação',
+                value: formatInt(s.totals.recent),
+                sub: s.totals.outOfSheet ? `${formatInt(s.totals.outOfSheet)} saíram da planilha` : 'novos ou alterados',
+              },
             ]}
           />
+
+          <Panel>
+            <PanelHead
+              title="Esteira (como no Painel da planilha)"
+              subtitle={`Por etapa: quantos sites já passaram e quantos estão parados nela, com as mesmas regras do Painel do PMO. ${
+                filters.cut === 'all' ? 'Contando a BASE inteira, não só o recorte do Painel.' : 'Conta só o recorte do Painel (abas SN e AS da planilha).'
+              }`}
+            />
+            <PanelBody>
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                {(['SN', 'AS'] as const)
+                  .filter((k) => !filters.kind || filters.kind === k)
+                  .map((k) => (
+                    <Box key={k}>
+                      <Box sx={{ fontSize: 13, fontWeight: 800, color: tokens.ink, mb: 1 }}>
+                        {k === 'SN' ? 'SN · site novo' : 'AS · site existente'}
+                        <Box component="span" sx={{ color: tokens.muted, fontWeight: 500 }}>
+                          {' '}
+                          · {plural(s.esteira[k][0]?.ok ?? 0, 'site no escopo', 'sites no escopo')}
+                        </Box>
+                      </Box>
+                      <EsteiraChart kind={k} stages={s.esteira[k]} />
+                    </Box>
+                  ))}
+              </Box>
+            </PanelBody>
+          </Panel>
 
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.35fr 1fr' }, gap: 3, alignItems: 'start' }}>
             <Panel>
@@ -163,7 +229,7 @@ export default function PmoPage() {
               <Panel>
                 <PanelHead title="Por UF" actions={<SeriesLegend />} />
                 <PanelBody>
-                  <UfBars ufs={s.ufs} value={filters.uf} onChange={(v) => set('uf', v)} />
+                  <UfBars ufs={s.ufs} value={single(filters.slicers.uf)} onChange={(v) => setSlicer('uf', v ? [v] : [])} />
                 </PanelBody>
               </Panel>
             </Box>

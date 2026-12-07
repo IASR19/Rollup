@@ -2,11 +2,15 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } fr
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
-import { RequireAdmin } from '../auth/decorators/permissions.decorator';
-import { PmoFilterQuery, PmoImportDto, PmoPullDto } from './dto/pmo.dto';
+import { Permission } from '../../common/auth/permissions';
+import { RequireAdmin, RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { PmoFilterQuery, PmoImportDto, PmoPullDto, PmoSlicerQuery } from './dto/pmo.dto';
 import { PmoService } from './pmo.service';
 
-/** The admin's view of the PMO spreadsheet (numbers, PMTS list, bringing PMTS into projects). */
+/**
+ * The admin's view of the PMO spreadsheet (numbers, PMTS list, bringing PMTS into projects). The
+ * Painel replica (aggregates only) is also read by the PMO account.
+ */
 @ApiTags('pmo')
 @ApiBearerAuth()
 @RequireAdmin()
@@ -24,6 +28,12 @@ export class PmoController {
   @Get('imports')
   imports() {
     return this.pmo.imports();
+  }
+
+  @RequirePermissions(Permission.DASHBOARDS_READ)
+  @Get('panel')
+  panel(@Query() q: PmoSlicerQuery) {
+    return this.pmo.panel(q);
   }
 
   @Get('summary')

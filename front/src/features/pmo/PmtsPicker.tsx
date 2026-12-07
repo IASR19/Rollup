@@ -13,6 +13,8 @@ import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { tokens } from '@/theme/tokens';
 
 import { PmtsDialog, PoChip } from './PmtsDialog';
+import { SlicerStrip } from './Slicer';
+import { anySlicer } from './slicers';
 import { type Bucket, lightTone, NEXT_STEP_LABEL, NEXT_STEP_TONE, NEXT_STEPS, type PmoPullResult, type PmoSite, type PmoStatus, STATUS_LABEL } from './types';
 import { PMTS_PAGE_SIZE, type PmtsPickerState } from './usePmtsPicker';
 
@@ -26,6 +28,36 @@ const muted = (text: string) => (
     {text}
   </Box>
 );
+
+/**
+ * The Painel's slicers, at the top of the page: they filter everything below it (numbers, charts
+ * and the PMTS list), as in the sheet.
+ */
+export function PmoSlicerBar({ picker }: { picker: PmtsPickerState }) {
+  const selection = picker.filters.slicers;
+  return (
+    <Panel>
+      <PanelHead
+        title="Filtros do Painel"
+        subtitle="Como as segmentações da planilha: um clique mostra só o item, Ctrl+clique soma ou tira itens, Shift+clique pega um intervalo e o funil limpa. Valem para a página inteira."
+        actions={
+          anySlicer(selection) ? (
+            <Button variant="link" onClick={() => picker.clearSlicers()}>
+              Limpar segmentações
+            </Button>
+          ) : undefined
+        }
+      />
+      <PanelBody>
+        {picker.slicers.isError ? (
+          <ErrorBlock error={picker.slicers.error} onRetry={() => picker.slicers.refetch()} />
+        ) : (
+          <SlicerStrip data={picker.slicers.data} selection={selection} onChange={picker.setSlicer} />
+        )}
+      </PanelBody>
+    </Panel>
+  );
+}
 
 /**
  * The PMTS list with its filters. With a project, each PMTS shows whether it is new, changed or up
@@ -62,7 +94,14 @@ export function PmtsPicker({
     {
       key: 'meta',
       header: 'Meta',
-      render: (r) => (r.metaMonth ? <Box component="strong" sx={{ color: r.metaMonth === currentMonth ? tokens.ink : undefined }}>{formatMonth(r.metaMonth)}</Box> : muted('Sem meta')),
+      render: (r) =>
+        r.metaMonth ? (
+          <Box component="strong" sx={{ color: r.metaMonth === currentMonth ? tokens.ink : undefined }}>
+            {formatMonth(r.metaMonth)}
+          </Box>
+        ) : (
+          muted('Sem meta')
+        ),
     },
     {
       key: 'stage',
@@ -90,13 +129,17 @@ export function PmtsPicker({
         <Box sx={{ fontSize: 12.5, lineHeight: 1.45, maxWidth: 260 }}>
           {r.scope.existingTechnologies && (
             <div>
-              <Box component="span" sx={{ color: tokens.muted }}>Tem: </Box>
+              <Box component="span" sx={{ color: tokens.muted }}>
+                Tem:{' '}
+              </Box>
               {r.scope.existingTechnologies}
             </div>
           )}
           {(r.scope.technology || r.scope.frequencies) && (
             <div>
-              <Box component="span" sx={{ color: tokens.muted }}>Instala: </Box>
+              <Box component="span" sx={{ color: tokens.muted }}>
+                Instala:{' '}
+              </Box>
               {[r.scope.technology, r.scope.frequencies].filter(Boolean).join(' · ')}
             </div>
           )}
@@ -126,8 +169,8 @@ export function PmtsPicker({
         title={title}
         subtitle={subtitle}
         actions={
-          picker.anyFilter ? (
-            <Button variant="link" onClick={picker.reset}>
+          picker.listFilter ? (
+            <Button variant="link" onClick={picker.resetList}>
               Limpar filtros
             </Button>
           ) : undefined
@@ -137,7 +180,13 @@ export function PmtsPicker({
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, gap: 2 }}>
           {projectSelect}
           <TextInput label="Buscar" placeholder="PMTS, sigla, nome ou cidade" value={picker.search} onValueChange={picker.setSearch} />
-          <SelectInput label="Etapa" value={filters.stage} placeholder="Todas" options={[{ value: '', label: 'Todas' }, ...options(opts?.stages)]} onValueChange={(v) => set('stage', v)} />
+          <SelectInput
+            label="Etapa"
+            value={filters.stage}
+            placeholder="Todas"
+            options={[{ value: '', label: 'Todas' }, ...options(opts?.stages)]}
+            onValueChange={(v) => set('stage', v)}
+          />
           <SelectInput
             label="O que falta para nós"
             value={filters.nextStep}
@@ -153,15 +202,16 @@ export function PmtsPicker({
             onValueChange={(v) => set('nextStep', v)}
           />
           <SelectInput
-            label="Meta"
-            value={filters.metaMonth}
-            placeholder="Todas"
-            options={[{ value: '', label: 'Todas' }, ...options(opts?.months, (k) => formatMonth(k, true)), { value: 'none', label: 'Sem meta' }]}
-            onValueChange={(v) => set('metaMonth', v)}
+            label="Tipo"
+            value={filters.kind}
+            placeholder="SN e AS"
+            options={[
+              { value: '', label: 'SN e AS' },
+              { value: 'SN', label: 'SN · site novo' },
+              { value: 'AS', label: 'AS · site existente' },
+            ]}
+            onValueChange={(v) => set('kind', v)}
           />
-          <SelectInput label="Tipo" value={filters.kind} placeholder="SN e AS" options={[{ value: '', label: 'SN e AS' }, { value: 'SN', label: 'SN · site novo' }, { value: 'AS', label: 'AS · site existente' }]} onValueChange={(v) => set('kind', v)} />
-          <SelectInput label="UF" value={filters.uf} placeholder="Todas" options={[{ value: '', label: 'Todas' }, ...options(opts?.ufs)]} onValueChange={(v) => set('uf', v)} />
-          <SelectInput label="Regional" value={filters.region} placeholder="Todas" options={[{ value: '', label: 'Todas' }, ...options(opts?.regions)]} onValueChange={(v) => set('region', v)} />
           <SelectInput
             label="PO de projeto"
             value={filters.poProject}
@@ -174,10 +224,37 @@ export function PmtsPicker({
             ]}
             onValueChange={(v) => set('poProject', v)}
           />
-          <SelectInput label="Tipo de PMTS" value={filters.pmtsType} placeholder="Todos" options={[{ value: '', label: 'Todos' }, ...options(opts?.pmtsTypes)]} onValueChange={(v) => set('pmtsType', v)} />
-          <SelectInput label="Onda" value={filters.reference} placeholder="Todas" options={[{ value: '', label: 'Todas' }, ...options(opts?.references)]} onValueChange={(v) => set('reference', v)} />
-          <SelectInput label="Farol da etapa" value={filters.light} placeholder="Todos" options={[{ value: '', label: 'Todos' }, ...options(opts?.lights, (k) => k.toLowerCase())]} onValueChange={(v) => set('light', v)} />
-          <SelectInput label="Empresa do projeto" value={filters.projectVendor} placeholder="Todas" options={[{ value: '', label: 'Todas' }, ...options(opts?.vendors)]} onValueChange={(v) => set('projectVendor', v)} />
+          <SelectInput
+            label="Tipo de PMTS"
+            value={filters.pmtsType}
+            placeholder="Todos"
+            options={[{ value: '', label: 'Todos' }, ...options(opts?.pmtsTypes)]}
+            onValueChange={(v) => set('pmtsType', v)}
+          />
+          <SelectInput
+            label="Onda"
+            value={filters.reference}
+            placeholder="Todas"
+            options={[{ value: '', label: 'Todas' }, ...options(opts?.references)]}
+            onValueChange={(v) => set('reference', v)}
+          />
+          <SelectInput
+            label="Farol da etapa"
+            value={filters.light}
+            placeholder="Todos"
+            options={[{ value: '', label: 'Todos' }, ...options(opts?.lights, (k) => k.toLowerCase())]}
+            onValueChange={(v) => set('light', v)}
+          />
+          <SelectInput
+            label="Recorte"
+            value={filters.cut}
+            placeholder="Painel do PMO"
+            options={[
+              { value: '', label: 'Painel do PMO (abas SN e AS)' },
+              { value: 'all', label: 'BASE inteira' },
+            ]}
+            onValueChange={(v) => set('cut', v)}
+          />
           <SelectInput
             label="Mostrar"
             value={filters.recent ? 'recent' : filters.inSheet}
@@ -321,8 +398,7 @@ function PullResultDialog({ result, projectName, onClose }: { result: PmoPullRes
   const lines = [
     result.created && plural(result.created, 'site novo criado', 'sites novos criados'),
     result.updated && plural(result.updated, 'site atualizado', 'sites atualizados'),
-    result.solutionDone &&
-      `${plural(result.solutionDone, 'site já passou do WR na planilha', 'sites já passaram do WR na planilha')}: Pré-Solução registrada como já concluída`,
+    result.solutionDone && `${plural(result.solutionDone, 'site já passou do WR na planilha', 'sites já passaram do WR na planilha')}: Pré-Solução registrada como já concluída`,
     result.ppiDone && `${plural(result.ppiDone, 'site já tem a PPI validada', 'sites já têm a PPI validada')}: PPI registrada como já concluída`,
     result.alreadySynced && `${plural(result.alreadySynced, 'já estava em dia', 'já estavam em dia')} (ignorados)`,
     result.newTargets.length && `Metas criadas no projeto: ${result.newTargets.map((m) => formatMonth(m)).join(', ')}`,

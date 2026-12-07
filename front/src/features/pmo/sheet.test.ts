@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { monthOf, parsePmoBase, PmoSheetError } from './sheet';
+import { monthOf, parsePmoBase, PmoSheetError, pmtsOfTab } from './sheet';
 
 const HEADER = [
   null,
@@ -61,6 +61,42 @@ describe('PMO sheet', () => {
     // Unknown PO status, placeholder coordinates, a "no" flag and a "0" pending item are dropped; the kind falls back to the intervention.
     expect(rows[2].kind).toBe('AS');
     expect(rows[1]).toEqual({ pmts: 'CE1', kind: 'AS', siteCode: 'CEX', uf: 'CE', stage: '23.ENTREGA', intervention: '3.AS' });
+  });
+
+  it('reads the Painel columns and marks the PMTS of the SN/AS tabs as in the Painel', () => {
+    const header = [
+      'UID_IDPMTS',
+      'UID_UFSIGLA',
+      'PMO_UF',
+      'REGIONAL_CARIMBO',
+      'EAP_AUTOMATICA',
+      'PMO_CLASSIFICACAO',
+      'PMO_ROLLOUT_OVBK',
+      'VENDOR_VISTORIA',
+      'VENDOR_INSTALADOR',
+      'MASTEROBRA_STATUS_ROLLOUT',
+    ];
+    const base = [header, ['P1', 'S1', 'CE', null, '09.VISTORIA', 2027, 'ORCAMENTO', 'Vendor A', 'Vendor B', 'Disparado Implantação'], ['P2', 'S2', 'CE', null, '04.BUSCA']];
+    // The SN tab: the BASE cut by the PMO, another column order.
+    const panel = new Set(
+      pmtsOfTab([
+        ['PROCESS_TIME', 'UID_IDPMTS'],
+        [null, 'P1'],
+        [null, null],
+      ]),
+    );
+    const { rows } = parsePmoBase(base, panel);
+    expect(rows[0]).toMatchObject({
+      projectYear: '2027',
+      ovbk: 'ORCAMENTO',
+      surveyVendor: 'Vendor A',
+      installerVendor: 'Vendor B',
+      rolloutStatus: 'Disparado Implantação',
+      inPanel: true,
+    });
+    expect(rows[1].inPanel).toBe(false);
+    // A workbook without the tabs says nothing about the Painel.
+    expect(parsePmoBase(base).rows[0].inPanel).toBeUndefined();
   });
 
   it('refuses a sheet that is not the PMO template', () => {

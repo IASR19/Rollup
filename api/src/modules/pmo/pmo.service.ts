@@ -13,7 +13,14 @@ import { ProjectsService } from '../projects/projects.service';
 import { normalizeKey } from '../sites/site-import.parser';
 import { SiteImportService } from '../sites/site-import.service';
 import { escapeLike } from '../sites/sites.service';
-import { PmoFilterQuery, PmoImportDto, PmoPullDto, PmoRowDto, PmoStatus } from './dto/pmo.dto';
+import {
+  PmoFilterQuery,
+  PmoImportDto,
+  PmoPullDto,
+  PmoRowDto,
+  PmoSlicerQuery,
+  PmoStatus,
+} from './dto/pmo.dto';
 import {
   existingTechnologies,
   NextStep,
@@ -25,6 +32,8 @@ import {
   scopeDetail,
   solutionPast,
 } from './pmo.rules';
+import { EsteiraKind, esteiraOf, EsteiraRow } from './pmo-esteira';
+import { BLANK, panelOf, PanelRow } from './pmo-panel';
 
 /** Catalog code of the Pré-Solução document (the WR of the sheet). */
 const PRE_SOLUTION_CODE = 'PRE-SOLUCAO';
@@ -80,6 +89,11 @@ interface PmoRow {
   po_installer: string | null;
   po_integrator: string | null;
   scope: PmoScope;
+  in_panel: boolean | null;
+  project_year: string | null;
+  ovbk: string | null;
+  survey_vendor: string | null;
+  installer_vendor: string | null;
   data_hash: string;
   changed_at: Date;
   in_sheet: boolean;
@@ -274,22 +288,36 @@ export class PmoService {
         po_installer: data.poInstaller,
         po_integrator: data.poIntegrator,
         scope: data.scope,
+        // Panel only: refreshed without counting as a change.
+        in_panel: row.inPanel ?? null,
+        project_year: row.projectYear ?? null,
+        ovbk: row.ovbk ?? null,
+        survey_vendor: row.surveyVendor ?? null,
+        installer_vendor: row.installerVendor ?? null,
+        rollout_status: row.rolloutStatus ?? null,
+        wr_sent: row.wrSent ?? null,
+        wr_approved: row.wrApproved ?? null,
+        ppi_done: row.ppiDone ?? null,
         data_hash: hash,
       }));
       await manager.query(
         `INSERT INTO pmo_sites (pmts, kind, site_code, name, uf, city, region, tower_owner, latitude, longitude,
                                 meta_month, stage, next_step, light, days_in_stage, reference, project_vendor, po_equipment,
-                                po_survey, po_project, po_installer, po_integrator, scope, data_hash, changed_at,
-                                in_sheet, last_import_id, created_by, updated_by)
+                                po_survey, po_project, po_installer, po_integrator, scope, in_panel, project_year, ovbk,
+                                survey_vendor, installer_vendor, rollout_status, wr_sent, wr_approved, ppi_done,
+                                data_hash, changed_at, in_sheet, last_import_id, created_by, updated_by)
          SELECT r.pmts, r.kind, r.site_code, r.name, r.uf, r.city, r.region, r.tower_owner, r.latitude, r.longitude,
                 r.meta_month, r.stage, r.next_step, r.light, r.days_in_stage, r.reference, r.project_vendor, r.po_equipment,
-                r.po_survey, r.po_project, r.po_installer, r.po_integrator, r.scope, r.data_hash, now(),
-                true, $2, $3, $3
+                r.po_survey, r.po_project, r.po_installer, r.po_integrator, r.scope, r.in_panel, r.project_year, r.ovbk,
+                r.survey_vendor, r.installer_vendor, r.rollout_status, r.wr_sent, r.wr_approved, r.ppi_done,
+                r.data_hash, now(), true, $2, $3, $3
            FROM jsonb_to_recordset($1::jsonb) AS r(pmts text, kind text, site_code text, name text, uf text,
                 city text, region text, tower_owner text, latitude numeric, longitude numeric, meta_month text,
                 stage text, next_step text, light text, days_in_stage int, reference text, project_vendor text,
                 po_equipment text, po_survey text, po_project text, po_installer text, po_integrator text,
-                scope jsonb, data_hash text)
+                scope jsonb, in_panel boolean, project_year text, ovbk text, survey_vendor text,
+                installer_vendor text, rollout_status text, wr_sent boolean, wr_approved boolean,
+                ppi_done boolean, data_hash text)
          ON CONFLICT (pmts) WHERE deleted_at IS NULL DO UPDATE SET
                 kind = EXCLUDED.kind, site_code = EXCLUDED.site_code, name = EXCLUDED.name, uf = EXCLUDED.uf,
                 city = EXCLUDED.city, region = EXCLUDED.region, tower_owner = EXCLUDED.tower_owner,
@@ -299,6 +327,10 @@ export class PmoService {
                 po_equipment = EXCLUDED.po_equipment, po_survey = EXCLUDED.po_survey,
                 po_project = EXCLUDED.po_project, po_installer = EXCLUDED.po_installer,
                 po_integrator = EXCLUDED.po_integrator, scope = EXCLUDED.scope,
+                in_panel = EXCLUDED.in_panel, project_year = EXCLUDED.project_year, ovbk = EXCLUDED.ovbk,
+                survey_vendor = EXCLUDED.survey_vendor, installer_vendor = EXCLUDED.installer_vendor,
+                rollout_status = EXCLUDED.rollout_status, wr_sent = EXCLUDED.wr_sent,
+                wr_approved = EXCLUDED.wr_approved, ppi_done = EXCLUDED.ppi_done,
                 changed_at = CASE WHEN pmo_sites.data_hash <> EXCLUDED.data_hash OR NOT pmo_sites.in_sheet
                                   THEN now() ELSE pmo_sites.changed_at END,
                 data_hash = EXCLUDED.data_hash, in_sheet = true, last_import_id = EXCLUDED.last_import_id,
@@ -390,6 +422,8 @@ export class PmoService {
     const inSheet = q.inSheet ?? 'yes';
     if (inSheet === 'yes') where.push('p.in_sheet');
     else if (inSheet === 'no') where.push('NOT p.in_sheet');
+    // Imports from before the SN/AS tabs were read (null) count as in the panel.
+    if ((q.cut ?? 'panel') === 'panel') where.push('p.in_panel IS NOT FALSE');
     if (q.search?.trim()) {
       const like = p(`%${escapeLike(q.search.trim())}%`);
       where.push(
@@ -398,22 +432,31 @@ export class PmoService {
     }
     const eq: [keyof PmoFilterQuery, string][] = [
       ['kind', 'p.kind'],
-      ['uf', 'p.uf'],
-      ['region', 'p.region'],
       ['stage', 'p.stage'],
       ['reference', 'p.reference'],
       ['light', 'p.light'],
-      ['projectVendor', 'p.project_vendor'],
       ['pmtsType', `p.scope->>'pmtsType'`],
     ];
     for (const [key, column] of eq) {
       const value = q[key];
       if (typeof value === 'string' && value) where.push(`${column} = ${p(value)}`);
     }
-    if (q.metaMonth && !skip.meta)
-      where.push(
-        q.metaMonth === 'none' ? 'p.meta_month IS NULL' : `p.meta_month = ${p(q.metaMonth)}`,
-      );
+    // The Painel's slicers: any of the values clicked; "none" is the empty cell.
+    const anyOf = (column: string, values?: string[]) => {
+      if (!values?.length) return;
+      const named = values.filter((v) => v !== BLANK);
+      const parts = named.length ? [`${column} = ANY(${p(named)}::text[])`] : [];
+      if (values.includes(BLANK)) parts.push(`${column} IS NULL`);
+      where.push(`(${parts.join(' OR ')})`);
+    };
+    anyOf('p.region', q.region);
+    anyOf('p.uf', q.uf);
+    anyOf('p.project_year', q.projectYear);
+    if (!skip.meta) anyOf('p.meta_month', q.metaMonth);
+    anyOf('p.ovbk', q.ovbk);
+    anyOf('p.survey_vendor', q.surveyVendor);
+    anyOf('p.project_vendor', q.projectVendor);
+    anyOf('p.installer_vendor', q.installerVendor);
     if (q.nextStep)
       where.push(q.nextStep === 'none' ? 'p.next_step IS NULL' : `p.next_step = ${p(q.nextStep)}`);
     if (q.poProject)
@@ -454,12 +497,12 @@ export class PmoService {
       lights,
       references,
       pmtsTypes,
-      vendors,
-      regions,
       monthRows,
       statusRows,
       [last],
       [outOfSheet],
+      [outOfPanel],
+      esteiraRows,
     ] = await Promise.all([
       this.ds.query<Record<string, number>[]>(
         `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE p.kind = 'SN')::int AS sn,
@@ -475,8 +518,6 @@ export class PmoService {
       group('p.light'),
       group('p.reference'),
       group(`p.scope->>'pmtsType'`),
-      group('p.project_vendor'),
-      group('p.region'),
       this.ds.query<{ key: string | null; total: number; sn: number; as: number }[]>(
         `SELECT p.meta_month AS key, COUNT(*)::int AS total,
                 COUNT(*) FILTER (WHERE p.kind = 'SN')::int AS sn, COUNT(*) FILTER (WHERE p.kind = 'AS')::int AS as
@@ -494,6 +535,15 @@ export class PmoService {
       this.ds.query<{ n: number }[]>(
         `SELECT COUNT(*)::int AS n FROM pmo_sites WHERE deleted_at IS NULL AND NOT in_sheet`,
       ),
+      this.ds.query<{ n: number }[]>(
+        `SELECT COUNT(*)::int AS n FROM pmo_sites WHERE deleted_at IS NULL AND in_sheet AND in_panel = false`,
+      ),
+      this.ds.query<EsteiraRow[]>(
+        `SELECT p.kind, p.stage, p.rollout_status AS "rolloutStatus", p.wr_sent AS "wrSent",
+                p.wr_approved AS "wrApproved", p.ppi_done AS "ppiDone"
+           FROM ${f.from} WHERE ${f.where}`,
+        f.params,
+      ),
     ]);
     const po = Object.fromEntries(
       PO_KEYS.map(([key]) => [
@@ -510,7 +560,9 @@ export class PmoService {
         as: totals.as,
         recent: totals.recent,
         outOfSheet: outOfSheet.n,
+        outOfPanel: outOfPanel.n,
       },
+      esteira: esteiraOf(esteiraRows),
       status: q.projectId
         ? { NEW: byStatus.NEW ?? 0, UPDATED: byStatus.UPDATED ?? 0, SYNCED: byStatus.SYNCED ?? 0 }
         : null,
@@ -522,8 +574,6 @@ export class PmoService {
       lights,
       references,
       pmtsTypes,
-      vendors,
-      regions,
     };
   }
 
@@ -535,6 +585,36 @@ export class PmoService {
                       FROM sites s2 JOIN projects pr ON pr.id = s2.project_id AND pr.deleted_at IS NULL
                      WHERE s2.client_code = p.pmts AND s2.deleted_at IS NULL) AS projects
               FROM ${f.from} WHERE ${f.where}`;
+  }
+
+  /**
+   * The sheet's Painel as it is clicked: the PMTS of the latest import (in the Painel's cut unless
+   * "all"; still in the sheet unless inSheet says otherwise), filtered by the slicers, with the esteira and which slicer items still have data.
+   * Aggregates only (no PMTS, project or file data): the PMO account reads it too.
+   */
+  async panel(q: PmoSlicerQuery) {
+    const where = ['p.deleted_at IS NULL'];
+    const inSheet = q.inSheet ?? 'yes';
+    if (inSheet === 'yes') where.push('p.in_sheet');
+    else if (inSheet === 'no') where.push('NOT p.in_sheet');
+    if ((q.cut ?? 'panel') === 'panel') where.push('p.in_panel IS NOT FALSE');
+    const [rows, last] = await Promise.all([
+      this.ds.query<PanelRow[]>(
+        `SELECT p.kind, p.stage, p.rollout_status AS "rolloutStatus", p.wr_sent AS "wrSent",
+                p.wr_approved AS "wrApproved", p.ppi_done AS "ppiDone", p.region, p.uf,
+                p.project_year AS "projectYear", p.meta_month AS "metaMonth", p.ovbk,
+                p.survey_vendor AS "surveyVendor", p.project_vendor AS "projectVendor",
+                p.installer_vendor AS "installerVendor"
+           FROM pmo_sites p WHERE ${where.join(' AND ')}`,
+      ),
+      this.ds.query<{ created_at: Date }[]>(
+        `SELECT created_at FROM pmo_imports WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+      ),
+    ]);
+    return {
+      importedAt: last[0]?.created_at ?? null,
+      ...panelOf(rows, q, q.kind as EsteiraKind | undefined),
+    };
   }
 
   async list(q: PmoFilterQuery) {
@@ -575,6 +655,11 @@ export class PmoService {
       ...data,
       light: r.light,
       daysInStage: r.days_in_stage,
+      inPanel: r.in_panel,
+      projectYear: r.project_year,
+      ovbk: r.ovbk,
+      surveyVendor: r.survey_vendor,
+      installerVendor: r.installer_vendor,
       inSheet: r.in_sheet,
       changedAt: r.changed_at,
       projects: r.projects ?? [],
@@ -597,7 +682,8 @@ export class PmoService {
   async pull(dto: PmoPullDto) {
     const actorId = this.actorId();
     await this.projects.ensureExists(dto.projectId);
-    const f = this.filter({ projectId: dto.projectId, inSheet: 'all' });
+    // The chosen ids decide: none of the list's filters (sheet, panel cut) applies here.
+    const f = this.filter({ projectId: dto.projectId, inSheet: 'all', cut: 'all' });
     const rows = await this.ds.query<PmoRow[]>(
       `${this.rowsQuery(f)} AND p.id = ANY($${f.params.length + 1})`,
       [...f.params, dto.ids],

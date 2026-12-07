@@ -1,3 +1,5 @@
+import type { SlicerSelection } from './slicers';
+
 export type PmoStatus = 'NEW' | 'UPDATED' | 'SYNCED';
 
 export const STATUS_LABEL: Record<PmoStatus, string> = {
@@ -141,6 +143,12 @@ export interface PmoSite {
   scope: PmoScope;
   light: string | null;
   daysInStage: number | null;
+  /** In the sheet's SN or AS tab (what its Painel counts); null: imported before this was read. */
+  inPanel: boolean | null;
+  projectYear: string | null;
+  ovbk: string | null;
+  surveyVendor: string | null;
+  installerVendor: string | null;
   inSheet: boolean;
   changedAt: string;
   projects: { id: string; name: string }[];
@@ -170,7 +178,9 @@ export interface PmoImportRow {
 
 export interface PmoSummary {
   lastImport: PmoImportRow | null;
-  totals: { total: number; sn: number; as: number; recent: number; outOfSheet: number };
+  totals: { total: number; sn: number; as: number; recent: number; outOfSheet: number; outOfPanel: number };
+  /** The sheet Painel's esteira: per stage, sites that went past it and sites stopped in it. */
+  esteira: Record<'SN' | 'AS', EsteiraStage[]>;
   status: Record<PmoStatus, number> | null;
   po: Record<PoKey, { ok: number; nok: number; none: number }>;
   months: Bucket[];
@@ -180,8 +190,13 @@ export interface PmoSummary {
   lights: Bucket[];
   references: Bucket[];
   pmtsTypes: Bucket[];
-  vendors: Bucket[];
-  regions: Bucket[];
+}
+
+export interface EsteiraStage {
+  key: string;
+  label: string;
+  ok: number;
+  nok: number;
 }
 
 export interface PmoImportResult {
@@ -208,38 +223,38 @@ export interface PmoPullResult {
   errors: { pmts: string; messages: string[] }[];
 }
 
+/** Filters of the PMTS list and numbers. The Painel's slicers take several values each. */
 export interface PmoFilters {
   search: string;
   kind: string;
-  uf: string;
-  region: string;
   stage: string;
-  metaMonth: string;
   poProject: string;
   nextStep: string;
   reference: string;
   pmtsType: string;
   light: string;
-  projectVendor: string;
+  /** '' = the Painel's cut (SN and AS tabs); 'all' = the whole BASE. */
+  cut: string;
   recent: string;
   inSheet: string;
+  slicers: SlicerSelection;
 }
+
+export type PmoTextFilter = Exclude<keyof PmoFilters, 'slicers'>;
 
 export const EMPTY_FILTERS: PmoFilters = {
   search: '',
   kind: '',
-  uf: '',
-  region: '',
   stage: '',
-  metaMonth: '',
   poProject: '',
   nextStep: '',
   reference: '',
   pmtsType: '',
   light: '',
-  projectVendor: '',
+  cut: '',
   recent: '',
   inSheet: '',
+  slicers: {},
 };
 
 /** Light of the stage → chip tone (always shown with its label). */

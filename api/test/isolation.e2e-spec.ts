@@ -77,6 +77,8 @@ const PMO_ROUTES = [
   'GET /api/lookups',
   'GET /api/notifications',
   'POST /api/notifications/read',
+  // The PMO sheet's Painel as in Excel: aggregates only (esteira and slicer items), read-only.
+  'GET /api/pmo/panel',
 ].sort();
 
 interface RouteInfo {
