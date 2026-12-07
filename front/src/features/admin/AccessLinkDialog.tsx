@@ -19,7 +19,14 @@ export function AccessLinkDialog({ link, name, onClose }: { link: AccessLink | n
   };
   return (
     <Dialog open={Boolean(link)} onClose={onClose} PaperProps={{ sx: { maxWidth: 520, p: { xs: 2.75, sm: 3.5 } } }} aria-labelledby="link-title">
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2 }}>
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 2,
+        }}
+      >
         <Typography id="link-title" variant="h2" component="h2" sx={{ fontSize: 20 }}>
           Link de acesso de {name}
         </Typography>
@@ -49,7 +56,15 @@ export function AccessLinkDialog({ link, name, onClose }: { link: AccessLink | n
             <Box
               component="code"
               data-testid="access-link"
-              sx={{ flex: 1, minWidth: 0, fontSize: 13, color: tokens.ink, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                fontSize: 13,
+                color: tokens.ink,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
             >
               {link.url}
             </Box>
@@ -57,9 +72,7 @@ export function AccessLinkDialog({ link, name, onClose }: { link: AccessLink | n
               {copied ? 'Copiado' : 'Copiar'}
             </Button>
           </Box>
-          <Typography sx={{ fontSize: 13, color: tokens.muted }}>
-            Vale até {formatDateTime(link.expiresAt)} e funciona uma única vez. Gerar outro link invalida este.
-          </Typography>
+          <Typography sx={{ fontSize: 13, color: tokens.muted }}>Vale até {formatDateTime(link.expiresAt)} e funciona uma única vez. Gerar outro link invalida este.</Typography>
         </Box>
       )}
     </Dialog>

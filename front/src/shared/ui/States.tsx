@@ -10,7 +10,15 @@ export function LoadingBlock({ label = 'Carregando', fullHeight = false }: { lab
     <Box
       role="status"
       aria-live="polite"
-      sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.5, py: 6, color: tokens.muted, minHeight: fullHeight ? '60vh' : undefined }}
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 1.5,
+        py: 6,
+        color: tokens.muted,
+        minHeight: fullHeight ? '60vh' : undefined,
+      }}
     >
       <CircularProgress size={18} thickness={5} />
       <Typography variant="body2">{label}…</Typography>
@@ -20,7 +28,19 @@ export function LoadingBlock({ label = 'Carregando', fullHeight = false }: { lab
 
 export function ErrorBlock({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   return (
-    <Box role="alert" sx={{ py: 5, px: 3, textAlign: 'center', color: '#A14646', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5 }}>
+    <Box
+      role="alert"
+      sx={{
+        py: 5,
+        px: 3,
+        textAlign: 'center',
+        color: '#A14646',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 1.5,
+      }}
+    >
       <TriangleAlert size={22} />
       <Typography variant="body2">{errorMessage(error)}</Typography>
       {onRetry && (
@@ -34,7 +54,18 @@ export function ErrorBlock({ error, onRetry }: { error: unknown; onRetry?: () =>
 
 export function EmptyState({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <Box sx={{ py: 6, px: 3.5, textAlign: 'center', color: tokens.muted, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
+    <Box
+      sx={{
+        py: 6,
+        px: 3.5,
+        textAlign: 'center',
+        color: tokens.muted,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 1,
+      }}
+    >
       <Inbox size={22} style={{ opacity: 0.5 }} />
       <Typography variant="body2" sx={{ fontWeight: 600, color: tokens.label }}>
         {title}

@@ -7,11 +7,7 @@ export default function PartnerHomePage() {
   const { user } = useAuth();
   return (
     <>
-      <PageHeading
-        eyebrow={user?.partner?.name}
-        title="Minhas atividades"
-        subtitle="Sites e documentos atribuídos à sua empresa, ordenados por prazo."
-      />
+      <PageHeading eyebrow={user?.partner?.name} title="Minhas atividades" subtitle="Sites e documentos atribuídos à sua empresa, ordenados por prazo." />
       <Panel>
         <EmptyState title="Nenhuma atividade atribuída à sua empresa ainda.">
           Quando o administrador distribuir um site para vocês, ele aparece aqui com o pacote de entrada e o prazo.

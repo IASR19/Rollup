@@ -18,14 +18,22 @@ export function AuthLayout({ children, labelledBy }: { children: React.ReactNode
         display: 'grid',
         gridTemplateColumns: 'minmax(380px, 44%) 1fr',
         background: '#FFFFFF',
-        [t.breakpoints.down('md')]: { display: 'flex', flexDirection: 'column' },
+        [t.breakpoints.down('md')]: {
+          display: 'flex',
+          flexDirection: 'column',
+        },
       })}
     >
       <BrandPanel />
       <Box
         component="main"
         aria-labelledby={labelledBy}
-        sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: { xs: '32px 20px 48px', md: 6 } }}
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          p: { xs: '32px 20px 48px', md: 6 },
+        }}
       >
         <Box sx={{ width: '100%', maxWidth: 400 }}>{children}</Box>
       </Box>
@@ -86,9 +94,16 @@ export default function LoginPage() {
         >
           {busy ? 'Entrando' : 'Entrar'}
         </Button>
-        <Typography sx={{ fontSize: 13, color: tokens.muted, lineHeight: 1.6, borderTop: `1px solid ${tokens.line}`, pt: 2.5 }}>
-          Primeiro acesso? Abra o link que chegou no seu e-mail para criar a senha. Esqueceu a senha? Peça um novo link de acesso ao
-          administrador.
+        <Typography
+          sx={{
+            fontSize: 13,
+            color: tokens.muted,
+            lineHeight: 1.6,
+            borderTop: `1px solid ${tokens.line}`,
+            pt: 2.5,
+          }}
+        >
+          Primeiro acesso? Abra o link que chegou no seu e-mail para criar a senha. Esqueceu a senha? Peça um novo link de acesso ao administrador.
         </Typography>
       </Box>
     </AuthLayout>

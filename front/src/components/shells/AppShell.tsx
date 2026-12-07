@@ -1,5 +1,5 @@
 import { Box, Drawer, IconButton, useMediaQuery, useTheme } from '@mui/material';
-import { Building2, LayoutGrid, ListChecks, LogOut, Menu, PieChart, Users, X } from 'lucide-react';
+import { Building2, FolderKanban, LayoutGrid, ListChecks, LogOut, Menu, PieChart, SlidersHorizontal, Users, X } from 'lucide-react';
 import { type ReactNode, Suspense, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 
@@ -21,17 +21,69 @@ const iconProps = { size: 18, strokeWidth: 2 } as const;
 
 const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
   ADMIN: [
-    { title: 'Operação', items: [{ to: '/admin', label: 'Visão geral', icon: <LayoutGrid {...iconProps} />, end: true }] },
+    {
+      title: 'Operação',
+      items: [
+        {
+          to: '/admin',
+          label: 'Visão geral',
+          icon: <LayoutGrid {...iconProps} />,
+          end: true,
+        },
+        {
+          to: '/admin/projetos',
+          label: 'Projetos e sites',
+          icon: <FolderKanban {...iconProps} />,
+        },
+      ],
+    },
     {
       title: 'Administração',
       items: [
-        { to: '/admin/usuarios', label: 'Usuários', icon: <Users {...iconProps} /> },
-        { to: '/admin/parceiros', label: 'Parceiros', icon: <Building2 {...iconProps} /> },
+        {
+          to: '/admin/usuarios',
+          label: 'Usuários',
+          icon: <Users {...iconProps} />,
+        },
+        {
+          to: '/admin/parceiros',
+          label: 'Parceiros',
+          icon: <Building2 {...iconProps} />,
+        },
+        {
+          to: '/admin/cadastros',
+          label: 'Cadastros',
+          icon: <SlidersHorizontal {...iconProps} />,
+        },
       ],
     },
   ],
-  PARTNER: [{ title: 'Trabalho', items: [{ to: '/parceiro', label: 'Minhas atividades', icon: <ListChecks {...iconProps} />, end: true }] }],
-  PMO: [{ title: 'Acompanhamento', items: [{ to: '/pmo', label: 'Painéis', icon: <PieChart {...iconProps} />, end: true }] }],
+  PARTNER: [
+    {
+      title: 'Trabalho',
+      items: [
+        {
+          to: '/parceiro',
+          label: 'Minhas atividades',
+          icon: <ListChecks {...iconProps} />,
+          end: true,
+        },
+      ],
+    },
+  ],
+  PMO: [
+    {
+      title: 'Acompanhamento',
+      items: [
+        {
+          to: '/pmo',
+          label: 'Painéis',
+          icon: <PieChart {...iconProps} />,
+          end: true,
+        },
+      ],
+    },
+  ],
 };
 
 function SideNav({ onNavigate }: { onNavigate?: () => void }) {
@@ -41,7 +93,15 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const groups = NAV[user.role];
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', background: tokens.navy, color: tokens.navText }}>
+    <Box
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%',
+        background: tokens.navy,
+        color: tokens.navText,
+      }}
+    >
       <Box sx={{ px: 2.75, pt: 3, pb: 3.5 }}>
         <RollupLogo size={26} />
       </Box>
@@ -82,8 +142,14 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
                   fontWeight: 600,
                   color: tokens.navText,
                   transition: 'background-color .15s, color .15s',
-                  '&:hover': { background: 'rgba(255,255,255,.05)', color: '#FFFFFF' },
-                  '&.active': { background: tokens.navActiveBg, color: '#FFFFFF' },
+                  '&:hover': {
+                    background: 'rgba(255,255,255,.05)',
+                    color: '#FFFFFF',
+                  },
+                  '&.active': {
+                    background: tokens.navActiveBg,
+                    color: '#FFFFFF',
+                  },
                   // Active marker: a slanted lime bar, echoing the bars of the symbol.
                   '&.active::before': {
                     content: '""',
@@ -97,7 +163,10 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
                     transform: 'skewX(-14deg)',
                   },
                   '&.active svg': { color: tokens.accent },
-                  '&:focus-visible': { outline: `2px solid ${tokens.accent}`, outlineOffset: 2 },
+                  '&:focus-visible': {
+                    outline: `2px solid ${tokens.accent}`,
+                    outlineOffset: 2,
+                  },
                 }}
               >
                 {item.icon}
@@ -107,10 +176,37 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
           </Box>
         ))}
       </Box>
-      <Box sx={{ borderTop: `1px solid ${tokens.navyLine}`, p: 2, display: 'flex', alignItems: 'center', gap: 1.25 }}>
+      <Box
+        sx={{
+          borderTop: `1px solid ${tokens.navyLine}`,
+          p: 2,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1.25,
+        }}
+      >
         <Box sx={{ minWidth: 0, flex: 1 }}>
-          <Box sx={{ color: '#FFFFFF', fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</Box>
-          <Box sx={{ fontSize: 12, color: '#8FA3BA', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <Box
+            sx={{
+              color: '#FFFFFF',
+              fontSize: 13,
+              fontWeight: 600,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {user.name}
+          </Box>
+          <Box
+            sx={{
+              fontSize: 12,
+              color: '#8FA3BA',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
             {user.partner ? user.partner.name : ROLE_LABEL[user.role]}
           </Box>
         </Box>
@@ -121,7 +217,13 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
             await logout();
             navigate('/entrar', { replace: true });
           }}
-          sx={{ color: '#8FA3BA', '&:hover': { color: '#FFFFFF', background: 'rgba(255,255,255,.06)' } }}
+          sx={{
+            color: '#8FA3BA',
+            '&:hover': {
+              color: '#FFFFFF',
+              background: 'rgba(255,255,255,.06)',
+            },
+          }}
         >
           <LogOut size={18} />
         </IconButton>
@@ -159,9 +261,25 @@ export default function AppShell() {
               <Menu size={22} />
             </IconButton>
           </Box>
-          <Drawer open={open} onClose={() => setOpen(false)} PaperProps={{ sx: { width: 272, background: tokens.navy, border: 0 } }}>
+          <Drawer
+            open={open}
+            onClose={() => setOpen(false)}
+            PaperProps={{
+              sx: { width: 272, background: tokens.navy, border: 0 },
+            }}
+          >
             <Box sx={{ position: 'relative', height: '100%' }}>
-              <IconButton aria-label="Fechar menu" onClick={() => setOpen(false)} sx={{ position: 'absolute', top: 18, right: 10, color: '#8FA3BA', zIndex: 1 }}>
+              <IconButton
+                aria-label="Fechar menu"
+                onClick={() => setOpen(false)}
+                sx={{
+                  position: 'absolute',
+                  top: 18,
+                  right: 10,
+                  color: '#8FA3BA',
+                  zIndex: 1,
+                }}
+              >
                 <X size={20} />
               </IconButton>
               <SideNav onNavigate={() => setOpen(false)} />
@@ -169,7 +287,16 @@ export default function AppShell() {
           </Drawer>
         </>
       ) : (
-        <Box component="aside" sx={{ width: tokens.sidebarWidth, flexShrink: 0, position: 'sticky', top: 0, height: '100vh' }}>
+        <Box
+          component="aside"
+          sx={{
+            width: tokens.sidebarWidth,
+            flexShrink: 0,
+            position: 'sticky',
+            top: 0,
+            height: '100vh',
+          }}
+        >
           <SideNav />
         </Box>
       )}

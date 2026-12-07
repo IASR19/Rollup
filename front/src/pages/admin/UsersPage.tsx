@@ -25,7 +25,10 @@ const STATUS: Record<UserStatus, { label: string; tone: Tone }> = {
 };
 
 const ROLE_OPTIONS: { value: Role; label: string }[] = [
-  { value: 'PARTNER', label: 'Parceiro — executa as atividades atribuídas à empresa' },
+  {
+    value: 'PARTNER',
+    label: 'Parceiro — executa as atividades atribuídas à empresa',
+  },
   { value: 'ADMIN', label: 'Administrador — acesso total' },
   { value: 'PMO', label: 'PMO — somente leitura de painéis e relatórios' },
 ];
@@ -56,7 +59,13 @@ function UserFormDialog({
   const { user: me } = useAuth();
   const [form, setForm] = useState<FormState>(() =>
     editing
-      ? { name: editing.name, email: editing.email, role: editing.role, partnerId: editing.partner?.id ?? '', active: editing.active }
+      ? {
+          name: editing.name,
+          email: editing.email,
+          role: editing.role,
+          partnerId: editing.partner?.id ?? '',
+          active: editing.active,
+        }
       : { name: '', email: '', role: '', partnerId: '', active: true },
   );
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
@@ -66,9 +75,21 @@ function UserFormDialog({
     mutationFn: async () => {
       const partnerId = form.role === 'PARTNER' ? form.partnerId || null : null;
       if (editing) {
-        return { user: await api.patch<UserRow>(`/users/${editing.id}`, { name: form.name, role: form.role, partnerId, active: form.active }) };
+        return {
+          user: await api.patch<UserRow>(`/users/${editing.id}`, {
+            name: form.name,
+            role: form.role,
+            partnerId,
+            active: form.active,
+          }),
+        };
       }
-      return api.post<{ user: UserRow; accessLink: AccessLink }>('/users', { name: form.name, email: form.email, role: form.role, partnerId });
+      return api.post<{ user: UserRow; accessLink: AccessLink }>('/users', {
+        name: form.name,
+        email: form.email,
+        role: form.role,
+        partnerId,
+      });
     },
     onSuccess: async (res) => {
       await qc.invalidateQueries({ queryKey: ['users'] });
@@ -88,7 +109,13 @@ function UserFormDialog({
   return (
     <Dialog open={open} onClose={save.isPending ? undefined : onClose} PaperProps={{ sx: { maxWidth: 540, p: { xs: 2.75, sm: 3.5 } } }} aria-labelledby="user-form-title">
       <Box component="form" noValidate onSubmit={submit} sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
           <Typography id="user-form-title" variant="h2" component="h2" sx={{ fontSize: 20 }}>
             {editing ? 'Editar usuário' : 'Convidar usuário'}
           </Typography>
@@ -128,7 +155,10 @@ function UserFormDialog({
             label="Empresa parceira"
             value={form.partnerId}
             placeholder={activePartners.length ? 'Escolha a empresa' : 'Cadastre um parceiro primeiro'}
-            options={activePartners.map((p) => ({ value: p.id, label: p.name }))}
+            options={activePartners.map((p) => ({
+              value: p.id,
+              label: p.name,
+            }))}
             onValueChange={(v) => set('partnerId', v)}
             help="Todas as pessoas da empresa veem as atividades atribuídas a ela."
             error={fieldError(fe, 'partnerId')}
@@ -139,15 +169,21 @@ function UserFormDialog({
             Usuário ativo (desmarque para bloquear o acesso imediatamente)
           </CheckLine>
         )}
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1.25, borderTop: 1, borderColor: 'divider', pt: 2.5, mt: 0.5 }}>
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            gap: 1.25,
+            borderTop: 1,
+            borderColor: 'divider',
+            pt: 2.5,
+            mt: 0.5,
+          }}
+        >
           <Button variant="outline" onClick={onClose} disabled={save.isPending}>
             Cancelar
           </Button>
-          <Button
-            type="submit"
-            variant="cta"
-            disabled={save.isPending || !form.name || !form.email || !form.role || (form.role === 'PARTNER' && !form.partnerId)}
-          >
+          <Button type="submit" variant="cta" disabled={save.isPending || !form.name || !form.email || !form.role || (form.role === 'PARTNER' && !form.partnerId)}>
             {save.isPending ? 'Salvando' : editing ? 'Salvar alterações' : 'Convidar'}
           </Button>
         </Box>
@@ -162,8 +198,14 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<UserRow | null>(null);
   const [link, setLink] = useState<{ name: string; link: AccessLink } | null>(null);
 
-  const users = useQuery({ queryKey: ['users'], queryFn: () => api.get<UsersResponse>('/users') });
-  const partners = useQuery({ queryKey: ['partners'], queryFn: () => api.get<{ items: PartnerRow[] }>('/partners') });
+  const users = useQuery({
+    queryKey: ['users'],
+    queryFn: () => api.get<UsersResponse>('/users'),
+  });
+  const partners = useQuery({
+    queryKey: ['partners'],
+    queryFn: () => api.get<{ items: PartnerRow[] }>('/partners'),
+  });
 
   const newLink = useMutation({
     mutationFn: (u: UserRow) => api.post<AccessLink>(`/users/${u.id}/access-link`).then((l) => ({ name: u.name, link: l })),
@@ -172,11 +214,29 @@ export default function UsersPage() {
   });
 
   const columns: Column<UserRow>[] = [
-    { key: 'name', header: 'Pessoa', primary: true, render: (u) => <CellTitle title={u.name} sub={u.email} /> },
+    {
+      key: 'name',
+      header: 'Pessoa',
+      primary: true,
+      render: (u) => <CellTitle title={u.name} sub={u.email} />,
+    },
     { key: 'role', header: 'Perfil', render: (u) => ROLE_LABEL[u.role] },
-    { key: 'partner', header: 'Empresa', render: (u) => u.partner?.name ?? '—' },
-    { key: 'status', header: 'Situação', render: (u) => <StatusChip label={STATUS[u.status].label} tone={STATUS[u.status].tone} /> },
-    { key: 'last', header: 'Último acesso', hideOnMobile: true, render: (u) => formatDateTime(u.lastLoginAt) },
+    {
+      key: 'partner',
+      header: 'Empresa',
+      render: (u) => u.partner?.name ?? '—',
+    },
+    {
+      key: 'status',
+      header: 'Situação',
+      render: (u) => <StatusChip label={STATUS[u.status].label} tone={STATUS[u.status].tone} />,
+    },
+    {
+      key: 'last',
+      header: 'Último acesso',
+      hideOnMobile: true,
+      render: (u) => formatDateTime(u.lastLoginAt),
+    },
     {
       key: 'actions',
       header: '',
@@ -238,20 +298,23 @@ export default function UsersPage() {
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
           <StatsRail
             items={[
-              { label: 'Administradores', value: String(users.data.summary.admins) },
-              { label: 'Parceiros', value: String(users.data.summary.partners) },
+              {
+                label: 'Administradores',
+                value: String(users.data.summary.admins),
+              },
+              {
+                label: 'Parceiros',
+                value: String(users.data.summary.partners),
+              },
               { label: 'PMO', value: String(users.data.summary.pmo) },
-              { label: 'Aguardando 1º acesso', value: String(users.data.summary.pending) },
+              {
+                label: 'Aguardando 1º acesso',
+                value: String(users.data.summary.pending),
+              },
             ]}
           />
           <Panel>
-            <DataTable
-              ariaLabel="Usuários"
-              columns={columns}
-              rows={users.data.items}
-              rowKey={(u) => u.id}
-              empty={<EmptyState title="Nenhum usuário cadastrado" />}
-            />
+            <DataTable ariaLabel="Usuários" columns={columns} rows={users.data.items} rowKey={(u) => u.id} empty={<EmptyState title="Nenhum usuário cadastrado" />} />
           </Panel>
         </Box>
       )}

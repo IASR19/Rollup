@@ -13,7 +13,12 @@ export function PageHeading({ title, subtitle, actions, eyebrow }: { title: Reac
         justifyContent: 'space-between',
         gap: 3,
         mb: 3.5,
-        [t.breakpoints.down('sm')]: { alignItems: 'flex-start', flexDirection: 'column', gap: 1.75, mb: 3 },
+        [t.breakpoints.down('sm')]: {
+          alignItems: 'flex-start',
+          flexDirection: 'column',
+          gap: 1.75,
+          mb: 3,
+        },
       })}
     >
       <Box sx={{ minWidth: 0 }}>
@@ -22,10 +27,31 @@ export function PageHeading({ title, subtitle, actions, eyebrow }: { title: Reac
           {title}
         </Typography>
         {subtitle && (
-          <Typography sx={{ fontSize: 12, color: tokens.muted, mt: 0.875, lineHeight: 1.65 }}>{subtitle}</Typography>
+          <Typography
+            sx={{
+              fontSize: 12,
+              color: tokens.muted,
+              mt: 0.875,
+              lineHeight: 1.65,
+            }}
+          >
+            {subtitle}
+          </Typography>
         )}
       </Box>
-      {actions && <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexShrink: 0, flexWrap: 'wrap' }}>{actions}</Box>}
+      {actions && (
+        <Box
+          sx={{
+            display: 'flex',
+            gap: 1,
+            alignItems: 'center',
+            flexShrink: 0,
+            flexWrap: 'wrap',
+          }}
+        >
+          {actions}
+        </Box>
+      )}
     </Box>
   );
 }
@@ -44,7 +70,13 @@ export function Panel({ children, sx, component = 'section' }: { children: React
     <Box
       component={component}
       sx={[
-        { background: '#FFFFFF', border: `1px solid ${tokens.line}`, borderRadius: `${tokens.radius}px`, overflow: 'hidden', minWidth: 0 },
+        {
+          background: '#FFFFFF',
+          border: `1px solid ${tokens.line}`,
+          borderRadius: `${tokens.radius}px`,
+          overflow: 'hidden',
+          minWidth: 0,
+        },
         ...(Array.isArray(sx) ? sx : [sx]),
       ]}
     >
@@ -70,20 +102,47 @@ export function PanelHead({ title, subtitle, actions, eyebrow }: { title?: React
       <Box sx={{ minWidth: 0 }}>
         {eyebrow && <Eyebrow>{eyebrow}</Eyebrow>}
         {title && (
-          <Typography component="h2" sx={{ fontSize: 16, fontWeight: 600, letterSpacing: '-0.3px', mb: subtitle ? 0.375 : 0 }}>
+          <Typography
+            component="h2"
+            sx={{
+              fontSize: 16,
+              fontWeight: 600,
+              letterSpacing: '-0.3px',
+              mb: subtitle ? 0.375 : 0,
+            }}
+          >
             {title}
           </Typography>
         )}
         {subtitle && <Typography sx={{ fontSize: 12, color: tokens.muted }}>{subtitle}</Typography>}
       </Box>
-      {actions && <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>{actions}</Box>}
+      {actions && (
+        <Box
+          sx={{
+            display: 'flex',
+            gap: 1,
+            alignItems: 'center',
+            flexWrap: 'wrap',
+          }}
+        >
+          {actions}
+        </Box>
+      )}
     </Box>
   );
 }
 
 export function PanelBody({ children, sx, flush = false }: { children: ReactNode; sx?: SxProps<Theme>; flush?: boolean }) {
   return (
-    <Box sx={[(t) => ({ p: flush ? 0 : 2.5, [t.breakpoints.down('sm')]: { p: flush ? 0 : 2.25 } }), ...(Array.isArray(sx) ? sx : [sx])]}>
+    <Box
+      sx={[
+        (t) => ({
+          p: flush ? 0 : 2.5,
+          [t.breakpoints.down('sm')]: { p: flush ? 0 : 2.25 },
+        }),
+        ...(Array.isArray(sx) ? sx : [sx]),
+      ]}
+    >
       {children}
     </Box>
   );
@@ -133,11 +192,29 @@ export function Stack({ children, gap = 3, sx }: { children: ReactNode; gap?: nu
 /** label ↔ value row (design: .between). */
 export function Between({ label, value, strong = true, sx }: { label: ReactNode; value: ReactNode; strong?: boolean; sx?: SxProps<Theme> }) {
   return (
-    <Box sx={[{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, fontSize: 13 }, ...(Array.isArray(sx) ? sx : [sx])]}>
+    <Box
+      sx={[
+        {
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 2,
+          fontSize: 13,
+        },
+        ...(Array.isArray(sx) ? sx : [sx]),
+      ]}
+    >
       <Box component="span" sx={{ color: tokens.muted, minWidth: 0 }}>
         {label}
       </Box>
-      <Box component={strong ? 'strong' : 'span'} sx={{ fontWeight: strong ? 600 : 400, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+      <Box
+        component={strong ? 'strong' : 'span'}
+        sx={{
+          fontWeight: strong ? 600 : 400,
+          textAlign: 'right',
+          fontVariantNumeric: 'tabular-nums',
+        }}
+      >
         {value}
       </Box>
     </Box>
@@ -149,7 +226,14 @@ export function ListRow({ children, sx }: { children: ReactNode; sx?: SxProps<Th
   return (
     <Box
       sx={[
-        { py: 1.875, borderBottom: `1px solid ${tokens.line}`, display: 'flex', alignItems: 'center', gap: 1.5, '&:last-of-type': { borderBottom: 0 } },
+        {
+          py: 1.875,
+          borderBottom: `1px solid ${tokens.line}`,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1.5,
+          '&:last-of-type': { borderBottom: 0 },
+        },
         ...(Array.isArray(sx) ? sx : [sx]),
       ]}
     >
@@ -163,12 +247,37 @@ export function Divider() {
 }
 
 export function SideNote({ children }: { children: ReactNode }) {
-  return <Box sx={{ background: tokens.soft, borderLeft: `2px solid ${tokens.primary}`, px: 2, py: 1.75, fontSize: 12, color: tokens.muted }}>{children}</Box>;
+  return (
+    <Box
+      sx={{
+        background: tokens.soft,
+        borderLeft: `2px solid ${tokens.primary}`,
+        px: 2,
+        py: 1.75,
+        fontSize: 12,
+        color: tokens.muted,
+      }}
+    >
+      {children}
+    </Box>
+  );
 }
 
 export function ActionBar({ children, align = 'flex-end', sx }: { children: ReactNode; align?: 'flex-end' | 'flex-start' | 'space-between'; sx?: SxProps<Theme> }) {
   return (
-    <Box sx={[{ pt: 2.5, display: 'flex', justifyContent: align, alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }, ...(Array.isArray(sx) ? sx : [sx])]}>
+    <Box
+      sx={[
+        {
+          pt: 2.5,
+          display: 'flex',
+          justifyContent: align,
+          alignItems: 'center',
+          gap: 1.25,
+          flexWrap: 'wrap',
+        },
+        ...(Array.isArray(sx) ? sx : [sx]),
+      ]}
+    >
       {children}
     </Box>
   );
@@ -190,7 +299,17 @@ export function Photo({ src, alt, height = 220, sx }: { src?: string | null; alt
       src={src ?? undefined}
       alt={alt}
       loading="lazy"
-      sx={[{ display: 'block', width: '100%', height, objectFit: 'cover', borderRadius: '6px', background: '#F2F3F6' }, ...(Array.isArray(sx) ? sx : [sx])]}
+      sx={[
+        {
+          display: 'block',
+          width: '100%',
+          height,
+          objectFit: 'cover',
+          borderRadius: '6px',
+          background: '#F2F3F6',
+        },
+        ...(Array.isArray(sx) ? sx : [sx]),
+      ]}
     />
   );
 }

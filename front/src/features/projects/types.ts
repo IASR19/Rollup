@@ -1,0 +1,188 @@
+import type { Tone } from '@/theme/tokens';
+
+export type DependencyTrigger = 'INTERNAL_APPROVAL' | 'CLIENT_APPROVAL';
+
+export const TRIGGER_LABEL: Record<DependencyTrigger, string> = {
+  INTERNAL_APPROVAL: 'Aprovação interna do documento anterior',
+  CLIENT_APPROVAL: 'Aprovação do cliente do documento anterior',
+};
+
+export type ActivityState = 'BLOCKED' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW' | 'APPROVED' | 'SENT_TO_CLIENT' | 'CLIENT_APPROVED';
+
+export const STATE_ORDER: ActivityState[] = ['BLOCKED', 'TODO', 'IN_PROGRESS', 'DELIVERED', 'IN_REVIEW', 'APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'];
+
+export const STATE_LABEL: Record<ActivityState, string> = {
+  BLOCKED: 'Bloqueado',
+  TODO: 'A fazer',
+  IN_PROGRESS: 'Em andamento',
+  DELIVERED: 'Entregue',
+  IN_REVIEW: 'Em revisão',
+  APPROVED: 'Aprovado',
+  SENT_TO_CLIENT: 'Enviado ao cliente',
+  CLIENT_APPROVED: 'Aprovado pelo cliente',
+};
+
+export const STATE_TONE: Record<ActivityState, Tone> = {
+  BLOCKED: 'neutral',
+  TODO: 'blue',
+  IN_PROGRESS: 'yellow',
+  DELIVERED: 'blue',
+  IN_REVIEW: 'yellow',
+  APPROVED: 'green',
+  SENT_TO_CLIENT: 'lime',
+  CLIENT_APPROVED: 'green',
+};
+
+export const DONE_STATES: ActivityState[] = ['APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'];
+
+export const STRUCTURE_LABEL: Record<string, string> = {
+  GREENFIELD: 'Greenfield',
+  ROOFTOP: 'Rooftop',
+};
+
+export interface PipelineItem {
+  id: string;
+  deliverableTypeId: string;
+  code: string;
+  name: string;
+  position: number;
+  slaBusinessDays: number;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  nickname: string;
+  clientName: string;
+  vendorName: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  confidential: boolean;
+  active: boolean;
+  dependencyTrigger: DependencyTrigger;
+  notes: string | null;
+  createdAt: string;
+  siteCount: number;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  pipeline: PipelineItem[];
+  targets: { id: string; month: string; siteCount: number }[];
+  rejectionCategories: { id: string; label: string; active: boolean }[];
+  checklist: {
+    id: string;
+    deliverableTypeId: string;
+    label: string;
+    active: boolean;
+  }[];
+}
+
+export interface SiteActivity {
+  id: string;
+  projectDeliverableId: string;
+  deliverableCode: string;
+  deliverableName: string;
+  state: ActivityState;
+  stateLabel: string;
+  revision: number;
+  reworkSource: 'INTERNAL' | 'CLIENT' | null;
+  partner: { id: string; name: string } | null;
+  plannedDate: string | null;
+  replannedDate: string | null;
+  forecastDate: string | null;
+  actualDate: string | null;
+}
+
+export interface SiteRow {
+  id: string;
+  clientCode: string;
+  siteCode: string;
+  name: string | null;
+  uf: string;
+  city: string | null;
+  region: string | null;
+  structureType: string | null;
+  towerOwner: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  scope: { id: string; name: string } | null;
+  scopeDetail: string | null;
+  target: { id: string; month: string } | null;
+  demandReceivedAt: string;
+  inputPackageReadyAt: string | null;
+  stage: string;
+  stageLabel: string;
+  notes: string | null;
+  updatedAt: string;
+  activities: SiteActivity[];
+}
+
+export interface SitesPage {
+  items: SiteRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+  pipeline: PipelineItem[];
+}
+
+export interface SiteHistoryItem {
+  id: string;
+  activityId: string;
+  kind: 'STATE' | 'ASSIGN' | 'DATES' | 'FORECAST';
+  fromState: ActivityState | null;
+  toState: ActivityState | null;
+  revision: number;
+  action: string | null;
+  reason: string | null;
+  category: string | null;
+  data: Record<string, unknown> | null;
+  createdAt: string;
+  userName: string | null;
+}
+
+export interface SiteDetail extends Omit<SiteRow, 'activities'> {
+  project: { id: string; name: string; dependencyTrigger: DependencyTrigger };
+  pipeline: PipelineItem[];
+  activities: SiteActivity[];
+  history: SiteHistoryItem[];
+}
+
+export interface Lookups {
+  projects: { id: string; name: string; active: boolean }[];
+  scopes: { id: string; name: string }[];
+  deliverableTypes: { id: string; code: string; name: string }[];
+  pipelines: {
+    projectId: string;
+    deliverableTypeId: string;
+    position: number;
+  }[];
+  targets: { id: string; projectId: string; month: string }[];
+  ufs: string[];
+  regions: string[];
+  partners?: { id: string; name: string; active: boolean }[];
+}
+
+export interface CatalogItem {
+  id: string;
+  name: string;
+  active: boolean;
+}
+
+export interface DeliverableTypeItem extends CatalogItem {
+  code: string;
+}
+
+export function revisionLabel(revision: number) {
+  return `REV${String(revision).padStart(2, '0')}`;
+}
+
+/** Stage filter options for a project pipeline. */
+export function stageOptions(pipeline: PipelineItem[]) {
+  return [
+    { value: 'DEMAND', label: 'Demanda recebida' },
+    { value: 'PACKAGE_READY', label: 'Pacote de entrada pronto' },
+    ...pipeline.map((p) => ({ value: `DELIV:${p.id}`, label: `Em ${p.name}` })),
+    { value: 'SENT_TO_CLIENT', label: 'Enviado ao cliente' },
+    { value: 'CLIENT_APPROVED', label: 'Aprovado pelo cliente' },
+  ];
+}

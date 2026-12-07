@@ -44,7 +44,10 @@ export function TextInput({ label, help, error, onValueChange, id: idProp, input
         onChange={(e) => onValueChange?.(e.target.value)}
         {...input}
         // Merged last so a caller's inputProps (e.g. maxLength) never drops the help/error link.
-        inputProps={{ ...inputProps, 'aria-describedby': error || help ? `${id}-help` : undefined }}
+        inputProps={{
+          ...inputProps,
+          'aria-describedby': error || help ? `${id}-help` : undefined,
+        }}
       />
     </FieldShell>
   );
@@ -57,7 +60,13 @@ export function DecimalInput(props: TextFieldProps & { suffix?: string }) {
     <TextInput
       inputMode="decimal"
       autoComplete="off"
-      endAdornment={suffix ? <Box component="span" sx={{ color: tokens.muted, fontSize: 13, pl: 1 }}>{suffix}</Box> : undefined}
+      endAdornment={
+        suffix ? (
+          <Box component="span" sx={{ color: tokens.muted, fontSize: 13, pl: 1 }}>
+            {suffix}
+          </Box>
+        ) : undefined
+      }
       {...rest}
     />
   );
@@ -84,7 +93,13 @@ export function SelectInput({
   placeholder,
   disabled,
   required,
-}: BaseProps & { value: string; options: Option[]; onValueChange: (v: string) => void; placeholder?: string; disabled?: boolean }) {
+}: BaseProps & {
+  value: string;
+  options: Option[];
+  onValueChange: (v: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+}) {
   const id = useId();
   return (
     <FieldShell id={id} label={label} help={help} error={error} required={required}>
@@ -95,7 +110,9 @@ export function SelectInput({
         onChange={(e) => onValueChange(String(e.target.value))}
         input={<OutlinedInput fullWidth error={Boolean(error)} />}
         disabled={disabled}
-        inputProps={{ 'aria-label': typeof label === 'string' ? label : undefined }}
+        inputProps={{
+          'aria-label': typeof label === 'string' ? label : undefined,
+        }}
         MenuProps={{ PaperProps: { sx: { borderRadius: '6px', mt: 0.5 } } }}
       >
         {placeholder && (
@@ -118,7 +135,18 @@ export function SelectInput({
 export function CheckLine({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
   const id = useId();
   return (
-    <Box component="label" htmlFor={id} sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', fontSize: 13, color: tokens.label, cursor: 'pointer' }}>
+    <Box
+      component="label"
+      htmlFor={id}
+      sx={{
+        display: 'flex',
+        gap: 1,
+        alignItems: 'flex-start',
+        fontSize: 13,
+        color: tokens.label,
+        cursor: 'pointer',
+      }}
+    >
       <Checkbox id={id} checked={checked} onChange={(e) => onChange(e.target.checked)} sx={{ p: 0, mt: '1px' }} />
       <Box component="span">{children}</Box>
     </Box>

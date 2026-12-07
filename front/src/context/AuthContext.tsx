@@ -39,14 +39,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const login = useCallback(async (email: string, password: string, remember: boolean) => {
-    const session = await api.publicPost<{ accessToken: string; user: SessionUser }>('/auth/login', { email, password, remember });
+    const session = await api.publicPost<{
+      accessToken: string;
+      user: SessionUser;
+    }>('/auth/login', { email, password, remember });
     setAccessToken(session.accessToken);
     setUser(session.user);
     return session.user;
   }, []);
 
   const acceptAccess = useCallback(async (token: string, password: string) => {
-    const session = await api.publicPost<{ accessToken: string; user: SessionUser }>('/auth/access/accept', { token, password });
+    const session = await api.publicPost<{
+      accessToken: string;
+      user: SessionUser;
+    }>('/auth/access/accept', { token, password });
     setAccessToken(session.accessToken);
     setUser(session.user);
     return session.user;
@@ -72,6 +78,10 @@ export function useAuth() {
   return ctx;
 }
 
-const HOME: Record<SessionUser['role'], string> = { ADMIN: '/admin', PARTNER: '/parceiro', PMO: '/pmo' };
+const HOME: Record<SessionUser['role'], string> = {
+  ADMIN: '/admin',
+  PARTNER: '/parceiro',
+  PMO: '/pmo',
+};
 
 export const homeForRole = (role: SessionUser['role']) => HOME[role] ?? '/entrar';

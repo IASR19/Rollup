@@ -11,6 +11,13 @@ const AppShell = lazy(() => import('@/components/shells/AppShell'));
 const AdminHomePage = lazy(() => import('@/pages/admin/AdminHomePage'));
 const UsersPage = lazy(() => import('@/pages/admin/UsersPage'));
 const PartnersPage = lazy(() => import('@/pages/admin/PartnersPage'));
+const ProjectsPage = lazy(() => import('@/pages/admin/projects/ProjectsPage'));
+const ProjectLayout = lazy(() => import('@/pages/admin/projects/ProjectLayout'));
+const SitesTab = lazy(() => import('@/pages/admin/projects/SitesTab'));
+const ImportTab = lazy(() => import('@/pages/admin/projects/ImportTab'));
+const SettingsTab = lazy(() => import('@/pages/admin/projects/SettingsTab'));
+const SitePage = lazy(() => import('@/pages/admin/projects/SitePage'));
+const CatalogPage = lazy(() => import('@/pages/admin/CatalogPage'));
 const PartnerHomePage = lazy(() => import('@/pages/partner/PartnerHomePage'));
 const PmoHomePage = lazy(() => import('@/pages/pmo/PmoHomePage'));
 
@@ -30,6 +37,14 @@ export function App() {
             <Route index element={<AdminHomePage />} />
             <Route path="usuarios" element={<UsersPage />} />
             <Route path="parceiros" element={<PartnersPage />} />
+            <Route path="cadastros" element={<CatalogPage />} />
+            <Route path="projetos" element={<ProjectsPage />} />
+            <Route path="projetos/:projectId" element={<ProjectLayout />}>
+              <Route index element={<SitesTab />} />
+              <Route path="importar" element={<ImportTab />} />
+              <Route path="configuracao" element={<SettingsTab />} />
+            </Route>
+            <Route path="sites/:siteId" element={<SitePage />} />
           </Route>
         </Route>
 

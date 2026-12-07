@@ -10,7 +10,11 @@ interface ToastState {
 const ToastContext = createContext<ToastState | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toast, setToast] = useState<{ message: string; severity: Severity; key: number } | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    severity: Severity;
+    key: number;
+  } | null>(null);
   const notify = useCallback((message: string, severity: Severity = 'success') => setToast({ message, severity, key: Date.now() }), []);
   const value = useMemo(() => ({ notify }), [notify]);
   return (

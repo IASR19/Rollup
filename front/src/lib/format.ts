@@ -48,7 +48,10 @@ export function formatPercentBasisPoints(bp: number | null | undefined): string 
  * Returns null when invalid or when it has more decimals than allowed.
  */
 export function parseScaled(input: string, places: number): number | null {
-  let text = input.trim().replace(/^R\$\s*/i, '').replace(/\s/g, '');
+  let text = input
+    .trim()
+    .replace(/^R\$\s*/i, '')
+    .replace(/\s/g, '');
   if (!text) return null;
   const negative = text.startsWith('-');
   if (negative) text = text.slice(1);
@@ -89,27 +92,51 @@ export function qtyInputValue(milli: number | null | undefined, unit: Unit): str
 
 export function formatDate(value: string | Date | null | undefined): string {
   if (!value) return '—';
-  return new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric' })
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: TZ,
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  })
     .format(new Date(value))
     .replace(/\./g, '');
 }
 
 export function formatDateShort(value: string | Date | null | undefined): string {
   if (!value) return '—';
-  return new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(value));
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: TZ,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(new Date(value));
 }
 
 export function formatDateTime(value: string | Date | null | undefined): string {
   if (!value) return '—';
   const d = new Date(value);
-  const date = new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' }).format(d);
-  const time = new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(d);
+  const date = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: TZ,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(d);
+  const time = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: TZ,
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
   return `${date} · ${time}`;
 }
 
 /** Today's date in São Paulo as YYYY-MM-DD. */
 export function todayLocal(): string {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
   return parts;
 }
 
@@ -137,3 +164,29 @@ export function formatNumbers(numbers: number[]): string {
   return `${list.slice(0, -1).join(', ')} e ${list[list.length - 1]}`;
 }
 
+/** Date-only value (YYYY-MM-DD) as DD/MM/AAAA — no time-zone shift. */
+export function formatDay(value: string | null | undefined): string {
+  if (!value) return '—';
+  const [y, m, d] = value.slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
+}
+
+const MONTHS_SHORT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const MONTHS_LONG = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+/** YYYY-MM → "mar/2026" (or "março de 2026" when long). */
+export function formatMonth(value: string | null | undefined, long = false): string {
+  if (!value) return '—';
+  const [y, m] = value.split('-');
+  const i = Number(m) - 1;
+  return long ? `${MONTHS_LONG[i]} de ${y}` : `${MONTHS_SHORT[i]}/${y}`;
+}
+
+export function formatInt(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '—';
+  return new Intl.NumberFormat('pt-BR').format(n);
+}
+
+export function plural(n: number, one: string, many: string): string {
+  return `${formatInt(n)} ${n === 1 ? one : many}`;
+}

@@ -46,7 +46,12 @@ function PartnerFormDialog({ editing, onClose }: { editing: PartnerRow | null; o
         contactPhone: form.contactPhone,
         notes: form.notes,
       };
-      return editing ? api.patch<PartnerRow>(`/partners/${editing.id}`, { ...body, active: form.active }) : api.post<PartnerRow>('/partners', body);
+      return editing
+        ? api.patch<PartnerRow>(`/partners/${editing.id}`, {
+            ...body,
+            active: form.active,
+          })
+        : api.post<PartnerRow>('/partners', body);
     },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['partners'] });
@@ -64,7 +69,13 @@ function PartnerFormDialog({ editing, onClose }: { editing: PartnerRow | null; o
   return (
     <Dialog open onClose={save.isPending ? undefined : onClose} PaperProps={{ sx: { maxWidth: 620, p: { xs: 2.75, sm: 3.5 } } }} aria-labelledby="partner-form-title">
       <Box component="form" noValidate onSubmit={submit} sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
           <Typography id="partner-form-title" variant="h2" component="h2" sx={{ fontSize: 20 }}>
             {editing ? 'Editar parceiro' : 'Novo parceiro'}
           </Typography>
@@ -86,17 +97,39 @@ function PartnerFormDialog({ editing, onClose }: { editing: PartnerRow | null; o
             onValueChange={(v) => set('kind', v as PartnerKind)}
             error={fieldError(fe, 'kind')}
           />
-          <TextInput label="CNPJ ou CPF (opcional)" value={form.document} onValueChange={(v) => set('document', v)} error={fieldError(fe, 'document')} inputProps={{ inputMode: 'numeric' }} />
+          <TextInput
+            label="CNPJ ou CPF (opcional)"
+            value={form.document}
+            onValueChange={(v) => set('document', v)}
+            error={fieldError(fe, 'document')}
+            inputProps={{ inputMode: 'numeric' }}
+          />
           <TextInput label="Telefone (opcional)" value={form.contactPhone} onValueChange={(v) => set('contactPhone', v)} error={fieldError(fe, 'contactPhone')} />
         </FormGrid>
-        <TextInput label="E-mail de contato (opcional)" type="email" value={form.contactEmail} onValueChange={(v) => set('contactEmail', v)} error={fieldError(fe, 'contactEmail')} />
+        <TextInput
+          label="E-mail de contato (opcional)"
+          type="email"
+          value={form.contactEmail}
+          onValueChange={(v) => set('contactEmail', v)}
+          error={fieldError(fe, 'contactEmail')}
+        />
         <TextArea label="Observações (opcional)" rows={3} value={form.notes} onValueChange={(v) => set('notes', v)} error={fieldError(fe, 'notes')} />
         {editing && (
           <CheckLine checked={form.active} onChange={(v) => set('active', v)}>
             Parceiro ativo (desmarcar bloqueia o acesso de todas as pessoas da empresa)
           </CheckLine>
         )}
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1.25, borderTop: 1, borderColor: 'divider', pt: 2.5, mt: 0.5 }}>
+        <Box
+          sx={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            gap: 1.25,
+            borderTop: 1,
+            borderColor: 'divider',
+            pt: 2.5,
+            mt: 0.5,
+          }}
+        >
           <Button variant="outline" onClick={onClose} disabled={save.isPending}>
             Cancelar
           </Button>
@@ -111,14 +144,36 @@ function PartnerFormDialog({ editing, onClose }: { editing: PartnerRow | null; o
 
 export default function PartnersPage() {
   const [dialog, setDialog] = useState<{ editing: PartnerRow | null } | null>(null);
-  const partners = useQuery({ queryKey: ['partners'], queryFn: () => api.get<{ items: PartnerRow[] }>('/partners') });
+  const partners = useQuery({
+    queryKey: ['partners'],
+    queryFn: () => api.get<{ items: PartnerRow[] }>('/partners'),
+  });
 
   const columns: Column<PartnerRow>[] = [
-    { key: 'name', header: 'Parceiro', primary: true, render: (p) => <CellTitle title={p.name} sub={p.contactEmail ?? undefined} /> },
+    {
+      key: 'name',
+      header: 'Parceiro',
+      primary: true,
+      render: (p) => <CellTitle title={p.name} sub={p.contactEmail ?? undefined} />,
+    },
     { key: 'kind', header: 'Tipo', render: (p) => PARTNER_KIND_LABEL[p.kind] },
-    { key: 'doc', header: 'CNPJ / CPF', hideOnMobile: true, render: (p) => formatDocument(p.document) },
-    { key: 'users', header: 'Pessoas', align: 'right', render: (p) => p.userCount },
-    { key: 'status', header: 'Situação', render: (p) => <StatusChip label={p.active ? 'Ativo' : 'Inativo'} tone={p.active ? 'green' : 'neutral'} /> },
+    {
+      key: 'doc',
+      header: 'CNPJ / CPF',
+      hideOnMobile: true,
+      render: (p) => formatDocument(p.document),
+    },
+    {
+      key: 'users',
+      header: 'Pessoas',
+      align: 'right',
+      render: (p) => p.userCount,
+    },
+    {
+      key: 'status',
+      header: 'Situação',
+      render: (p) => <StatusChip label={p.active ? 'Ativo' : 'Inativo'} tone={p.active ? 'green' : 'neutral'} />,
+    },
     {
       key: 'actions',
       header: '',
@@ -154,9 +209,7 @@ export default function PartnersPage() {
             columns={columns}
             rows={partners.data.items}
             rowKey={(p) => p.id}
-            empty={
-              <EmptyState title="Nenhum parceiro cadastrado">Cadastre a primeira empresa ou profissional PJ para começar a distribuir sites.</EmptyState>
-            }
+            empty={<EmptyState title="Nenhum parceiro cadastrado">Cadastre a primeira empresa ou profissional PJ para começar a distribuir sites.</EmptyState>}
           />
         </Panel>
       )}

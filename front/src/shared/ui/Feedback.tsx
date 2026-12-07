@@ -87,7 +87,11 @@ export function StatsRail({ items, sx }: { items: StatItem[]; sx?: SxProps<Theme
           border: `1px solid ${tokens.line}`,
           borderRadius: `${tokens.radius}px`,
           py: '23px',
-          [t.breakpoints.down('sm')]: { gridTemplateColumns: 'repeat(2, minmax(0,1fr))', rowGap: '22px', py: 2.5 },
+          [t.breakpoints.down('sm')]: {
+            gridTemplateColumns: 'repeat(2, minmax(0,1fr))',
+            rowGap: '22px',
+            py: 2.5,
+          },
         }),
         ...(Array.isArray(sx) ? sx : [sx]),
       ]}
@@ -103,7 +107,10 @@ export function StatsRail({ items, sx }: { items: StatItem[]; sx?: SxProps<Theme
             minWidth: 0,
             containerType: 'inline-size',
             borderRight: i === items.length - 1 ? 0 : `1px solid ${tokens.line}`,
-            [t.breakpoints.down('sm')]: { px: 2.5, borderRight: i % 2 === 1 || i === items.length - 1 ? 0 : `1px solid ${tokens.line}` },
+            [t.breakpoints.down('sm')]: {
+              px: 2.5,
+              borderRight: i % 2 === 1 || i === items.length - 1 ? 0 : `1px solid ${tokens.line}`,
+            },
           })}
         >
           <Box component="span" sx={{ fontSize: 12, color: tokens.tableHead }}>
@@ -120,7 +127,9 @@ export function StatsRail({ items, sx }: { items: StatItem[]; sx?: SxProps<Theme
               fontVariantNumeric: 'tabular-nums',
               color: item.color,
               overflowWrap: 'anywhere',
-              [t.breakpoints.down('sm')]: { fontSize: typeof item.value === 'string' && item.value.length > 16 ? 14 : 22 },
+              [t.breakpoints.down('sm')]: {
+                fontSize: typeof item.value === 'string' && item.value.length > 16 ? 14 : 22,
+              },
             })}
           >
             {item.value}

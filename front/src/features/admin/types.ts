@@ -39,7 +39,10 @@ export interface AccessLink {
   emailSent: boolean;
 }
 
-export const PARTNER_KIND_LABEL: Record<PartnerKind, string> = { COMPANY: 'Empresa', INDIVIDUAL: 'Profissional PJ' };
+export const PARTNER_KIND_LABEL: Record<PartnerKind, string> = {
+  COMPANY: 'Empresa',
+  INDIVIDUAL: 'Profissional PJ',
+};
 
 export function formatDocument(doc: string | null): string {
   if (!doc) return '—';

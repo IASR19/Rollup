@@ -96,7 +96,10 @@ async function toError(res: Response): Promise<ApiError> {
   });
 }
 
-export async function refreshSession(): Promise<{ accessToken: string; user: SessionUser } | null> {
+export async function refreshSession(): Promise<{
+  accessToken: string;
+  user: SessionUser;
+} | null> {
   // The CSRF cookie only exists while a session does; without it there is nothing to refresh.
   if (!csrfToken()) return null;
   const res = await raw('/auth/refresh', { method: 'POST', auth: false });
@@ -122,7 +125,11 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   try {
     res = await raw(path, options);
   } catch {
-    throw new ApiError({ statusCode: 0, errorCode: 'NETWORK', message: 'Sem conexão. Verifique a internet e tente novamente.' });
+    throw new ApiError({
+      statusCode: 0,
+      errorCode: 'NETWORK',
+      message: 'Sem conexão. Verifique a internet e tente novamente.',
+    });
   }
   if (res.status === 401 && options.auth !== false && accessToken) {
     const token = await refreshOnce();

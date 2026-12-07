@@ -34,7 +34,13 @@ export function BrandPanel({ children }: { children?: ReactNode }) {
       <Box sx={{ maxWidth: 440, display: { xs: 'none', md: 'block' } }}>
         <Typography
           component="p"
-          sx={{ fontFamily: tokens.fontDisplay, fontSize: 40, lineHeight: 1.12, fontWeight: 800, letterSpacing: '-0.03em' }}
+          sx={{
+            fontFamily: tokens.fontDisplay,
+            fontSize: 40,
+            lineHeight: 1.12,
+            fontWeight: 800,
+            letterSpacing: '-0.03em',
+          }}
         >
           Cada etapa.
           <br />
@@ -47,7 +53,15 @@ export function BrandPanel({ children }: { children?: ReactNode }) {
         </Typography>
         {children}
       </Box>
-      <Box sx={{ display: { xs: 'none', md: 'block' }, fontSize: 12, color: '#6F87A3' }}>Demanda · Pré-Solução · PPI · Revisão · Cliente</Box>
+      <Box
+        sx={{
+          display: { xs: 'none', md: 'block' },
+          fontSize: 12,
+          color: '#6F87A3',
+        }}
+      >
+        Demanda · Pré-Solução · PPI · Revisão · Cliente
+      </Box>
     </Box>
   );
 }

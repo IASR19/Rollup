@@ -1,0 +1,392 @@
+import { Box, Button, IconButton, OutlinedInput } from '@mui/material';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
+
+import { projectKeys, useDeliverableTypes } from '@/features/projects/queries';
+import type { ProjectDetail } from '@/features/projects/types';
+import { formatInt, formatMonth } from '@/lib/format';
+import { api, ApiError, errorMessage } from '@/shared/api/client';
+import { Note, StatusChip } from '@/shared/ui/Feedback';
+import { CheckLine, SelectInput, TextInput } from '@/shared/ui/Fields';
+import { ActionBar, Panel, PanelBody, PanelHead, TwoCol } from '@/shared/ui/Layout';
+import { useToast } from '@/shared/ui/Toast';
+import { tokens } from '@/theme/tokens';
+
+import type { ProjectOutletContext } from './ProjectLayout';
+import { projectBody, ProjectFields, projectForm, type ProjectForm } from './ProjectsPage';
+
+function useSaveProject(projectId: string) {
+  const qc = useQueryClient();
+  return async (data: ProjectDetail) => {
+    qc.setQueryData(projectKeys.detail(projectId), data);
+    await qc.invalidateQueries({ queryKey: projectKeys.list });
+    await qc.invalidateQueries({ queryKey: ['sites', projectId] });
+    await qc.invalidateQueries({ queryKey: ['lookups'] });
+  };
+}
+
+function DataPanel({ project }: { project: ProjectDetail }) {
+  const toast = useToast();
+  const apply = useSaveProject(project.id);
+  const [form, setForm] = useState(projectForm(project));
+  const set = <K extends keyof ProjectForm>(k: K, v: ProjectForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const save = useMutation({
+    mutationFn: () =>
+      api.patch<ProjectDetail>(`/projects/${project.id}`, {
+        ...projectBody(form),
+        active: form.active,
+      }),
+    onSuccess: async (data) => {
+      await apply(data);
+      toast('Projeto atualizado.');
+    },
+  });
+  const fe = save.error instanceof ApiError ? save.error.fieldErrors : undefined;
+  return (
+    <Panel>
+      <PanelHead title="Dados do projeto" />
+      <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 2.25 }}>
+        {save.isError && !fe && <Note tone="red">{errorMessage(save.error)}</Note>}
+        <ProjectFields form={form} set={set} fe={fe} />
+        <CheckLine checked={form.active} onChange={(v) => set('active', v)}>
+          Projeto ativo (desmarque quando o projeto for encerrado)
+        </CheckLine>
+        <ActionBar sx={{ pt: 0 }}>
+          <Button variant="cta" onClick={() => save.mutate()} disabled={save.isPending || !form.name || !form.nickname || !form.clientName}>
+            {save.isPending ? 'Salvando' : 'Salvar dados'}
+          </Button>
+        </ActionBar>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function PipelinePanel({ project }: { project: ProjectDetail }) {
+  const toast = useToast();
+  const apply = useSaveProject(project.id);
+  const types = useDeliverableTypes();
+  const [items, setItems] = useState(
+    project.pipeline.map((p) => ({
+      deliverableTypeId: p.deliverableTypeId,
+      sla: String(p.slaBusinessDays),
+    })),
+  );
+  const [adding, setAdding] = useState('');
+  const typeName = (id: string) => types.data?.items.find((t) => t.id === id)?.name ?? project.pipeline.find((p) => p.deliverableTypeId === id)?.name ?? '—';
+  const available = (types.data?.items ?? []).filter((t) => t.active && !items.some((i) => i.deliverableTypeId === t.id));
+  const invalid = items.some((i) => !/^\d+$/.test(i.sla) || Number(i.sla) < 1 || Number(i.sla) > 365);
+  const save = useMutation({
+    mutationFn: () =>
+      api.put<ProjectDetail>(`/projects/${project.id}/pipeline`, {
+        items: items.map((i) => ({
+          deliverableTypeId: i.deliverableTypeId,
+          slaBusinessDays: Number(i.sla),
+        })),
+      }),
+    onSuccess: async (data) => {
+      await apply(data);
+      toast('Pipeline salvo. Os documentos dos sites foram ajustados.');
+    },
+  });
+  const move = (from: number, to: number) =>
+    setItems((list) => {
+      const next = [...list];
+      const [x] = next.splice(from, 1);
+      next.splice(to, 0, x);
+      return next;
+    });
+
+  return (
+    <Panel>
+      <PanelHead
+        title="Pipeline de documentos"
+        subtitle="Ordem de produção de cada site e SLA em dias úteis, contado a partir de quando o documento fica disponível ao parceiro."
+      />
+      <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        {items.map((item, i) => (
+          <Box
+            key={item.deliverableTypeId}
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: '28px 1fr 110px auto',
+              gap: 1.25,
+              alignItems: 'center',
+            }}
+          >
+            <Box
+              sx={{
+                fontFamily: tokens.fontDisplay,
+                fontWeight: 800,
+                color: tokens.subtle,
+                fontSize: 13,
+              }}
+            >
+              {String(i + 1).padStart(2, '0')}
+            </Box>
+            <Box sx={{ fontWeight: 600, color: tokens.ink, minWidth: 0 }}>{typeName(item.deliverableTypeId)}</Box>
+            <OutlinedInput
+              size="small"
+              value={item.sla}
+              onChange={(e) => setItems((list) => list.map((x, j) => (j === i ? { ...x, sla: e.target.value.replace(/\D/g, '') } : x)))}
+              inputProps={{
+                inputMode: 'numeric',
+                'aria-label': `SLA de ${typeName(item.deliverableTypeId)} em dias úteis`,
+              }}
+              endAdornment={
+                <Box component="span" sx={{ fontSize: 12, color: tokens.muted, pl: 0.5 }}>
+                  d.u.
+                </Box>
+              }
+            />
+            <Box sx={{ display: 'flex' }}>
+              <IconButton size="small" aria-label="Subir" disabled={i === 0} onClick={() => move(i, i - 1)}>
+                <ArrowUp size={16} />
+              </IconButton>
+              <IconButton size="small" aria-label="Descer" disabled={i === items.length - 1} onClick={() => move(i, i + 1)}>
+                <ArrowDown size={16} />
+              </IconButton>
+              <IconButton size="small" aria-label="Remover do pipeline" disabled={items.length === 1} onClick={() => setItems((list) => list.filter((_, j) => j !== i))}>
+                <Trash2 size={16} />
+              </IconButton>
+            </Box>
+          </Box>
+        ))}
+        {available.length > 0 && (
+          <Box sx={{ display: 'flex', gap: 1.25, alignItems: 'flex-end' }}>
+            <Box sx={{ flex: 1 }}>
+              <SelectInput
+                label="Incluir documento"
+                value={adding}
+                placeholder="Escolha o documento"
+                options={available.map((t) => ({
+                  value: t.id,
+                  label: `${t.name} (${t.code})`,
+                }))}
+                onValueChange={setAdding}
+              />
+            </Box>
+            <Button
+              variant="outline"
+              startIcon={<Plus />}
+              disabled={!adding}
+              onClick={() => {
+                setItems((list) => [...list, { deliverableTypeId: adding, sla: '5' }]);
+                setAdding('');
+              }}
+            >
+              Incluir
+            </Button>
+          </Box>
+        )}
+        <Note tone="yellow">Ao incluir um documento, ele é criado em todos os sites. Só sai do pipeline um documento que nenhum site começou a produzir.</Note>
+        {save.isError && <Note tone="red">{errorMessage(save.error)}</Note>}
+        <ActionBar sx={{ pt: 0 }}>
+          <Button variant="cta" onClick={() => save.mutate()} disabled={save.isPending || invalid || !items.length}>
+            {save.isPending ? 'Salvando' : 'Salvar pipeline'}
+          </Button>
+        </ActionBar>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function TargetsPanel({ project }: { project: ProjectDetail }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [month, setMonth] = useState('');
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: projectKeys.detail(project.id) }), qc.invalidateQueries({ queryKey: ['lookups'] })]);
+  const add = useMutation({
+    mutationFn: () => api.post(`/projects/${project.id}/targets`, { month }),
+    onSuccess: async () => {
+      setMonth('');
+      await refresh();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api.delete(`/projects/${project.id}/targets/${id}`),
+    onSuccess: async () => {
+      await refresh();
+      toast('Meta removida.');
+    },
+  });
+  return (
+    <Panel>
+      <PanelHead title="Metas mensais" subtitle="Cada site pertence a uma meta (o mês em que deve ficar pronto)." />
+      <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+        {project.targets.length === 0 && <Box sx={{ fontSize: 13, color: tokens.muted }}>Nenhuma meta ainda. A importação também cria as metas citadas na planilha.</Box>}
+        {project.targets.map((t) => (
+          <Box
+            key={t.id}
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1,
+              py: 0.5,
+              borderBottom: `1px solid ${tokens.lineSoft}`,
+            }}
+          >
+            <Box>
+              <Box component="strong" sx={{ fontWeight: 600 }}>
+                {formatMonth(t.month, true)}
+              </Box>
+              <Box component="span" sx={{ color: tokens.muted, fontSize: 13 }}>
+                {' '}
+                · {formatInt(t.siteCount)} sites
+              </Box>
+            </Box>
+            <IconButton size="small" aria-label={`Remover meta ${formatMonth(t.month)}`} disabled={t.siteCount > 0 || remove.isPending} onClick={() => remove.mutate(t.id)}>
+              <Trash2 size={16} />
+            </IconButton>
+          </Box>
+        ))}
+        <Box sx={{ display: 'flex', gap: 1.25, alignItems: 'flex-end', mt: 1 }}>
+          <Box sx={{ flex: 1 }}>
+            <TextInput label="Novo mês" type="month" value={month} onValueChange={setMonth} />
+          </Box>
+          <Button variant="outline" startIcon={<Plus />} disabled={!month || add.isPending} onClick={() => add.mutate()}>
+            Adicionar
+          </Button>
+        </Box>
+        {(add.isError || remove.isError) && <Note tone="red">{errorMessage(add.error ?? remove.error)}</Note>}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+/** Editable list of labels (rejection categories, checklist items). Items removed are deactivated by the API. */
+function LabelListEditor({
+  title,
+  subtitle,
+  initial,
+  onSave,
+  saveLabel,
+}: {
+  title: string;
+  subtitle: string;
+  initial: { id?: string; label: string; active: boolean }[];
+  onSave: (items: { id?: string; label: string; active: boolean }[]) => Promise<unknown>;
+  saveLabel: string;
+}) {
+  const toast = useToast();
+  const [items, setItems] = useState(initial.filter((i) => i.active));
+  const [draft, setDraft] = useState('');
+  const save = useMutation({
+    mutationFn: () => onSave(items.filter((i) => i.label.trim())),
+    onSuccess: () => toast('Lista salva.'),
+  });
+  return (
+    <Panel>
+      <PanelHead title={title} subtitle={subtitle} />
+      <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+        {items.map((item, i) => (
+          <Box key={item.id ?? `new-${i}`} sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+            <OutlinedInput
+              fullWidth
+              size="small"
+              value={item.label}
+              onChange={(e) => setItems((list) => list.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
+              inputProps={{ 'aria-label': `Item ${i + 1}`, maxLength: 120 }}
+            />
+            <IconButton size="small" aria-label="Remover" onClick={() => setItems((list) => list.filter((_, j) => j !== i))}>
+              <Trash2 size={16} />
+            </IconButton>
+          </Box>
+        ))}
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+          <OutlinedInput
+            fullWidth
+            size="small"
+            placeholder="Novo item"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && draft.trim()) {
+                e.preventDefault();
+                setItems((list) => [...list, { label: draft.trim(), active: true }]);
+                setDraft('');
+              }
+            }}
+            inputProps={{ 'aria-label': 'Novo item', maxLength: 120 }}
+          />
+          <IconButton
+            size="small"
+            aria-label="Adicionar item"
+            disabled={!draft.trim()}
+            onClick={() => {
+              setItems((list) => [...list, { label: draft.trim(), active: true }]);
+              setDraft('');
+            }}
+          >
+            <Plus size={16} />
+          </IconButton>
+        </Box>
+        {save.isError && <Note tone="red">{errorMessage(save.error)}</Note>}
+        <ActionBar sx={{ pt: 1 }}>
+          <Button variant="outline" onClick={() => save.mutate()} disabled={save.isPending}>
+            {save.isPending ? 'Salvando' : saveLabel}
+          </Button>
+        </ActionBar>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function ChecklistPanel({ project }: { project: ProjectDetail }) {
+  const qc = useQueryClient();
+  const [typeId, setTypeId] = useState(project.pipeline[0]?.deliverableTypeId ?? '');
+  const items = project.checklist.filter((c) => c.deliverableTypeId === typeId);
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      <SelectInput
+        label="Checklist de revisão do documento"
+        value={typeId}
+        options={project.pipeline.map((p) => ({
+          value: p.deliverableTypeId,
+          label: p.name,
+        }))}
+        onValueChange={setTypeId}
+      />
+      <LabelListEditor
+        key={typeId}
+        title={`Checklist · ${project.pipeline.find((p) => p.deliverableTypeId === typeId)?.name ?? ''}`}
+        subtitle="Itens que o revisor confere antes de aprovar ou reprovar uma entrega."
+        initial={items}
+        saveLabel="Salvar checklist"
+        onSave={async (list) => {
+          const data = await api.put<ProjectDetail>(`/projects/${project.id}/checklists/${typeId}`, { items: list });
+          qc.setQueryData(projectKeys.detail(project.id), data);
+        }}
+      />
+    </Box>
+  );
+}
+
+export default function SettingsTab() {
+  const { project } = useOutletContext<ProjectOutletContext>();
+  const qc = useQueryClient();
+  return (
+    <TwoCol ratio="1.2fr 1fr">
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+        <DataPanel key={project.id} project={project} />
+        <PipelinePanel key={`p-${project.pipeline.map((p) => p.id).join()}`} project={project} />
+      </Box>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+        <TargetsPanel project={project} />
+        <LabelListEditor
+          title="Categorias de reprovação"
+          subtitle="Toda reprovação e devolução do cliente precisa de uma categoria. Alimenta os painéis de retrabalho."
+          initial={project.rejectionCategories}
+          saveLabel="Salvar categorias"
+          onSave={async (list) => {
+            const data = await api.put<ProjectDetail>(`/projects/${project.id}/rejection-categories`, { items: list });
+            qc.setQueryData(projectKeys.detail(project.id), data);
+          }}
+        />
+        {project.pipeline.length > 0 ? <ChecklistPanel project={project} /> : <StatusChip label="Defina o pipeline para criar checklists" />}
+      </Box>
+    </TwoCol>
+  );
+}

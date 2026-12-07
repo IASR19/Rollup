@@ -36,7 +36,14 @@ export function RollupSymbol({ size = 32, sx }: { size?: number; sx?: SxProps<Th
 export function RollupLogo({ size = 28, tone = 'light', sx }: { size?: number; tone?: 'light' | 'dark'; sx?: SxProps<Theme> }) {
   return (
     <Box
-      sx={[{ display: 'inline-flex', alignItems: 'center', gap: `${Math.round(size * 0.32)}px` }, ...(Array.isArray(sx) ? sx : [sx])]}
+      sx={[
+        {
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: `${Math.round(size * 0.32)}px`,
+        },
+        ...(Array.isArray(sx) ? sx : [sx]),
+      ]}
       role="img"
       aria-label="Rollup"
     >

@@ -30,7 +30,11 @@ img { max-width: 100%; }
 export const theme = createTheme({
   breakpoints: { values: { xs: 0, sm: 700, md: 960, lg: 1200, xl: 1536 } },
   palette: {
-    primary: { main: tokens.primary, dark: tokens.primaryDark, contrastText: '#FFFFFF' },
+    primary: {
+      main: tokens.primary,
+      dark: tokens.primaryDark,
+      contrastText: '#FFFFFF',
+    },
     secondary: { main: tokens.accent, contrastText: tokens.accentInk },
     error: { main: tokens.danger },
     success: { main: tokens.green },
@@ -47,15 +51,43 @@ export const theme = createTheme({
     fontWeightRegular: 400,
     fontWeightMedium: 500,
     fontWeightBold: 600,
-    h1: { fontFamily: tokens.fontDisplay, fontSize: 28, lineHeight: 1.2, fontWeight: 800, letterSpacing: '-0.025em' },
-    h2: { fontFamily: tokens.fontDisplay, fontSize: 18, lineHeight: 1.35, fontWeight: 700, letterSpacing: '-0.015em' },
-    h3: { fontFamily: tokens.fontDisplay, fontSize: 15, lineHeight: 1.4, fontWeight: 700 },
+    h1: {
+      fontFamily: tokens.fontDisplay,
+      fontSize: 28,
+      lineHeight: 1.2,
+      fontWeight: 800,
+      letterSpacing: '-0.025em',
+    },
+    h2: {
+      fontFamily: tokens.fontDisplay,
+      fontSize: 18,
+      lineHeight: 1.35,
+      fontWeight: 700,
+      letterSpacing: '-0.015em',
+    },
+    h3: {
+      fontFamily: tokens.fontDisplay,
+      fontSize: 15,
+      lineHeight: 1.4,
+      fontWeight: 700,
+    },
     h4: { fontFamily: tokens.fontDisplay, fontSize: 13, fontWeight: 700 },
     body1: { fontSize: 14, lineHeight: 1.55 },
     body2: { fontSize: 13, lineHeight: 1.6 },
     caption: { fontSize: 12, lineHeight: 1.5 },
-    overline: { fontFamily: tokens.fontDisplay, fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', lineHeight: 1.5, textTransform: 'uppercase' },
-    button: { fontFamily: tokens.fontDisplay, textTransform: 'none', fontWeight: 700 },
+    overline: {
+      fontFamily: tokens.fontDisplay,
+      fontSize: 11,
+      fontWeight: 700,
+      letterSpacing: '0.1em',
+      lineHeight: 1.5,
+      textTransform: 'uppercase',
+    },
+    button: {
+      fontFamily: tokens.fontDisplay,
+      textTransform: 'none',
+      fontWeight: 700,
+    },
   },
   components: {
     MuiCssBaseline: { styleOverrides: baseline },
@@ -89,7 +121,10 @@ export const theme = createTheme({
             borderColor: tokens.accentBorder,
             color: tokens.accentInk,
             '&:hover': { background: '#A9D93A' },
-            '&.Mui-disabled': { background: tokens.accent, color: tokens.accentInk },
+            '&.Mui-disabled': {
+              background: tokens.accent,
+              color: tokens.accentInk,
+            },
           },
         },
         {
@@ -112,7 +147,12 @@ export const theme = createTheme({
         },
         {
           props: { variant: 'link' },
-          style: { background: 'transparent', color: tokens.primary, padding: '0 6px', '&:hover': { background: '#EEF2FF' } },
+          style: {
+            background: 'transparent',
+            color: tokens.primary,
+            padding: '0 6px',
+            '&:hover': { background: '#EEF2FF' },
+          },
         },
       ],
     },
@@ -123,12 +163,24 @@ export const theme = createTheme({
           borderRadius: tokens.radiusSm,
           fontSize: 14,
           color: tokens.inputText,
-          '& .MuiOutlinedInput-notchedOutline': { borderColor: tokens.inputBorder },
-          '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#BFC8D6' },
-          '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: tokens.primary, borderWidth: 1 },
+          '& .MuiOutlinedInput-notchedOutline': {
+            borderColor: tokens.inputBorder,
+          },
+          '&:hover .MuiOutlinedInput-notchedOutline': {
+            borderColor: '#BFC8D6',
+          },
+          '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+            borderColor: tokens.primary,
+            borderWidth: 1,
+          },
           '&.Mui-focused': { boxShadow: `0 0 0 3px rgba(41,91,255,.14)` },
-          '&.Mui-error .MuiOutlinedInput-notchedOutline': { borderColor: tokens.danger },
-          '&.Mui-readOnly, &.Mui-disabled': { background: '#F7F8FA', color: '#667285' },
+          '&.Mui-error .MuiOutlinedInput-notchedOutline': {
+            borderColor: tokens.danger,
+          },
+          '&.Mui-readOnly, &.Mui-disabled': {
+            background: '#F7F8FA',
+            color: '#667285',
+          },
           [theme.breakpoints.down('sm')]: { fontSize: 16 },
         }),
         input: ({ theme }) => ({
@@ -147,7 +199,14 @@ export const theme = createTheme({
       },
     },
     MuiFormHelperText: {
-      styleOverrides: { root: { margin: '6px 0 0', fontSize: 12, color: '#8B93A0', '&.Mui-error': { color: '#B92C2B' } } },
+      styleOverrides: {
+        root: {
+          margin: '6px 0 0',
+          fontSize: 12,
+          color: '#8B93A0',
+          '&.Mui-error': { color: '#B92C2B' },
+        },
+      },
     },
     MuiCheckbox: { defaultProps: { color: 'primary', size: 'small' } },
     MuiMenuItem: { styleOverrides: { root: { fontSize: 14, minHeight: 36 } } },
@@ -174,7 +233,9 @@ export const theme = createTheme({
         },
       },
     },
-    MuiTableRow: { styleOverrides: { root: { '&:last-child td': { borderBottom: 0 } } } },
+    MuiTableRow: {
+      styleOverrides: { root: { '&:last-child td': { borderBottom: 0 } } },
+    },
     MuiDialog: {
       styleOverrides: {
         // The dialog container receives programmatic focus; inner controls keep their focus ring.
@@ -189,7 +250,13 @@ export const theme = createTheme({
         },
       },
     },
-    MuiBackdrop: { styleOverrides: { root: { '&:not(.MuiBackdrop-invisible)': { background: 'rgba(23,32,48,.24)' } } } },
+    MuiBackdrop: {
+      styleOverrides: {
+        root: {
+          '&:not(.MuiBackdrop-invisible)': { background: 'rgba(23,32,48,.24)' },
+        },
+      },
+    },
     MuiTabs: {
       styleOverrides: {
         root: { minHeight: 0, borderBottom: `1px solid ${tokens.line}` },
@@ -211,8 +278,17 @@ export const theme = createTheme({
         },
       },
     },
-    MuiAlert: { styleOverrides: { root: { fontSize: 13, borderRadius: tokens.radiusSm } } },
-    MuiSnackbar: { defaultProps: { anchorOrigin: { vertical: 'bottom', horizontal: 'center' } } },
-    MuiLink: { defaultProps: { underline: 'hover' }, styleOverrides: { root: { color: tokens.primary, fontWeight: 500 } } },
+    MuiAlert: {
+      styleOverrides: { root: { fontSize: 13, borderRadius: tokens.radiusSm } },
+    },
+    MuiSnackbar: {
+      defaultProps: {
+        anchorOrigin: { vertical: 'bottom', horizontal: 'center' },
+      },
+    },
+    MuiLink: {
+      defaultProps: { underline: 'hover' },
+      styleOverrides: { root: { color: tokens.primary, fontWeight: 500 } },
+    },
   },
 });

@@ -1,4 +1,4 @@
-import { Box, Table, TableBody, TableCell, TableHead, TableRow, useMediaQuery, useTheme } from '@mui/material';
+import { Box, Checkbox, Table, TableBody, TableCell, TableHead, TableRow, useMediaQuery, useTheme } from '@mui/material';
 import type { KeyboardEvent, ReactNode } from 'react';
 
 import { tokens } from '@/theme/tokens';
@@ -17,7 +17,12 @@ export interface Column<T> {
   width?: number | string;
 }
 
-const focusRing = { '&:focus-visible': { outline: `2px solid ${tokens.primary}`, outlineOffset: -2 } };
+const focusRing = {
+  '&:focus-visible': {
+    outline: `2px solid ${tokens.primary}`,
+    outlineOffset: -2,
+  },
+};
 
 /** Clickable rows are also reachable and openable by keyboard (Tab + Enter/Space). */
 function rowInteraction<T>(row: T, onRowClick?: (row: T) => void) {
@@ -47,6 +52,7 @@ export function DataTable<T>({
   empty,
   onRowClick,
   ariaLabel,
+  selection,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -54,11 +60,47 @@ export function DataTable<T>({
   empty?: ReactNode;
   onRowClick?: (row: T) => void;
   ariaLabel?: string;
+  /** Row checkboxes (bulk actions). */
+  selection?: {
+    selected: ReadonlySet<string>;
+    onChange: (next: Set<string>) => void;
+  };
 }) {
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('sm'));
 
   if (!rows.length) return <>{empty ?? <EmptyState title="Nada por aqui ainda." />}</>;
+
+  const keys = rows.map(rowKey);
+  const allChecked = selection ? keys.every((k) => selection.selected.has(k)) : false;
+  const someChecked = selection ? keys.some((k) => selection.selected.has(k)) : false;
+  const toggle = (key: string) => {
+    if (!selection) return;
+    const next = new Set(selection.selected);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    selection.onChange(next);
+  };
+  const toggleAll = () => {
+    if (!selection) return;
+    const next = new Set(selection.selected);
+    for (const k of keys) {
+      if (allChecked) next.delete(k);
+      else next.add(k);
+    }
+    selection.onChange(next);
+  };
+  const rowCheckbox = (row: T) =>
+    selection ? (
+      <Checkbox
+        size="small"
+        checked={selection.selected.has(rowKey(row))}
+        onClick={(e) => e.stopPropagation()}
+        onChange={() => toggle(rowKey(row))}
+        inputProps={{ 'aria-label': 'Selecionar linha' }}
+        sx={{ p: 0.5 }}
+      />
+    ) : null;
 
   if (mobile) {
     const primary = columns.find((c) => c.primary) ?? columns[0];
@@ -82,9 +124,30 @@ export function DataTable<T>({
               gap: 1,
             }}
           >
-            <Box sx={{ fontSize: 12, fontWeight: 600, color: tokens.inputText }}>{primary.render(row)}</Box>
+            <Box
+              sx={{
+                fontSize: 12,
+                fontWeight: 600,
+                color: tokens.inputText,
+                display: 'flex',
+                gap: 1,
+                alignItems: 'flex-start',
+              }}
+            >
+              {rowCheckbox(row)}
+              <Box sx={{ minWidth: 0, flex: 1 }}>{primary.render(row)}</Box>
+            </Box>
             {rest.map((c) => (
-              <Box key={c.key} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2, fontSize: 13 }}>
+              <Box
+                key={c.key}
+                sx={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  gap: 2,
+                  fontSize: 13,
+                }}
+              >
                 {c.header ? (
                   <Box component="span" sx={{ color: tokens.tableHead, flexShrink: 0 }}>
                     {c.header}
@@ -92,7 +155,16 @@ export function DataTable<T>({
                 ) : (
                   <span />
                 )}
-                <Box sx={{ color: tokens.tableText, textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>{c.render(row)}</Box>
+                <Box
+                  sx={{
+                    color: tokens.tableText,
+                    textAlign: 'right',
+                    minWidth: 0,
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {c.render(row)}
+                </Box>
               </Box>
             ))}
           </Box>
@@ -106,6 +178,20 @@ export function DataTable<T>({
       <Table aria-label={ariaLabel} size="small">
         <TableHead>
           <TableRow>
+            {selection && (
+              <TableCell padding="checkbox" sx={{ width: 44 }}>
+                <Checkbox
+                  size="small"
+                  checked={allChecked}
+                  indeterminate={!allChecked && someChecked}
+                  onChange={toggleAll}
+                  inputProps={{
+                    'aria-label': 'Selecionar todas as linhas da página',
+                  }}
+                  sx={{ p: 0.5 }}
+                />
+              </TableCell>
+            )}
             {columns.map((c) => (
               <TableCell key={c.key} align={c.align} sx={{ width: c.width }}>
                 {c.header}
@@ -119,8 +205,10 @@ export function DataTable<T>({
               key={rowKey(row)}
               hover={Boolean(onRowClick)}
               {...rowInteraction(row, onRowClick)}
+              selected={selection?.selected.has(rowKey(row))}
               sx={{ cursor: onRowClick ? 'pointer' : undefined, ...focusRing }}
             >
+              {selection && <TableCell padding="checkbox">{rowCheckbox(row)}</TableCell>}
               {columns.map((c, i) => (
                 <TableCell key={c.key} align={c.align} sx={i === 0 ? { color: tokens.inputText, fontWeight: 500 } : undefined}>
                   {c.render(row)}
