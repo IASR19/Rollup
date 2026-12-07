@@ -172,11 +172,18 @@ export class UsersService {
     }
 
     const role = dto.role ?? user.role;
-    const wantedPartner = dto.partnerId !== undefined ? dto.partnerId : user.partnerId;
-    const partnerId =
-      dto.role !== undefined || dto.partnerId !== undefined
-        ? await this.resolvePartner(role, role === UserRole.PARTNER ? wantedPartner : dto.partnerId)
-        : user.partnerId;
+    const requestedPartner =
+      role === UserRole.PARTNER
+        ? dto.partnerId !== undefined
+          ? dto.partnerId
+          : user.partnerId
+        : (dto.partnerId ?? null);
+    // Only a change of role or company is validated: editing (or deactivating) a person of a
+    // company that has since been deactivated must keep working.
+    const unchanged = role === user.role && requestedPartner === user.partnerId;
+    const partnerId = unchanged
+      ? user.partnerId
+      : await this.resolvePartner(role, requestedPartner);
 
     const patch: Partial<User> = {};
     if (dto.name !== undefined) patch.name = dto.name;

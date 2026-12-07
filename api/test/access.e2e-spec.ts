@@ -67,6 +67,30 @@ describe('Access links (invitation) and login lockout', () => {
     await http(ctx.app).get(`/auth/access/${second}`).expect(200);
   });
 
+  it('a link of a deactivated company is not consumed and sets no password', async () => {
+    const partner = await createPartner(ctx);
+    const { email, token } = await invite('PARTNER', partner.id);
+    await http(ctx.app, ctx.admin)
+      .patch(`/partners/${partner.id}`)
+      .send({ active: false })
+      .expect(200);
+    const res = await http(ctx.app)
+      .post('/auth/access/accept')
+      .send({ token, password: TEST_PASSWORD });
+    expect(res.status).toBe(401);
+    expect(res.body.errorCode).toBe('AUTH_USER_INACTIVE');
+    // Reactivated company: the same link still works.
+    await http(ctx.app, ctx.admin)
+      .patch(`/partners/${partner.id}`)
+      .send({ active: true })
+      .expect(200);
+    await http(ctx.app)
+      .post('/auth/access/accept')
+      .send({ token, password: TEST_PASSWORD })
+      .expect(200);
+    await http(ctx.app).post('/auth/login').send({ email, password: TEST_PASSWORD }).expect(200);
+  });
+
   it('weak passwords are refused on the access page', async () => {
     const { token } = await invite();
     const res = await http(ctx.app).post('/auth/access/accept').send({ token, password: 'curta' });

@@ -196,8 +196,13 @@ export class AuthService {
         .execute();
       const id = (taken.raw as { user_id: string }[])[0]?.user_id;
       if (!id) throw this.invalidLink();
-      const user = await manager.getRepository(User).findOneBy({ id });
+      const user = await manager
+        .getRepository(User)
+        .findOne({ where: { id }, relations: { partner: true } });
       if (!user || !user.active) throw this.invalidLink();
+      // Checked before consuming the link: a person of a deactivated company keeps the link
+      // unused and no password is set (the transaction rolls back).
+      if (user.partner && !user.partner.active) throw this.inactive();
       await manager
         .getRepository(User)
         .update(id, { passwordHash, failedLoginCount: 0, lockedUntil: null });

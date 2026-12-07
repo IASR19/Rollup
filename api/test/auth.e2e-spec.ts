@@ -99,6 +99,29 @@ describe('Auth and permissions baseline', () => {
     expect(relog.status).toBe(401);
   });
 
+  it('people of a deactivated company can still be edited and deactivated by the admin', async () => {
+    const partner = await createPartner(ctx);
+    const p = await userSession(ctx, UserRole.PARTNER, partner.id);
+    await http(ctx.app, ctx.admin)
+      .patch(`/partners/${partner.id}`)
+      .send({ active: false })
+      .expect(200);
+    // The admin screen always sends role + partnerId along with the change.
+    const res = await http(ctx.app, ctx.admin)
+      .patch(`/users/${p.id}`)
+      .send({ name: 'Renomeado', role: 'PARTNER', partnerId: partner.id, active: false });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('INACTIVE');
+    // Moving them to an inactive company is still refused.
+    const other = await createPartner(ctx);
+    const q = await userSession(ctx, UserRole.PARTNER, other.id);
+    const move = await http(ctx.app, ctx.admin)
+      .patch(`/users/${q.id}`)
+      .send({ role: 'PARTNER', partnerId: partner.id });
+    expect(move.status).toBe(400);
+    expect(move.body.errorCode).toBe('USER_PARTNER_REQUIRED');
+  });
+
   it('admin cannot change their own role nor deactivate themselves', async () => {
     const me = await http(ctx.app, ctx.admin).get('/auth/me').expect(200);
     const res = await http(ctx.app, ctx.admin).patch(`/users/${me.body.id}`).send({ role: 'PMO' });
