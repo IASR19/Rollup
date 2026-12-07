@@ -353,7 +353,7 @@ export class ActivitiesService {
   async get(id: string, user: ClsUser) {
     const row = await this.loadCard(id, user);
     const partnerView = user.role === UserRole.PARTNER;
-    const [submissions, inputPackage, events, categories, pipeline] = await Promise.all([
+    const [submissions, inputPackage, events, categories, pipeline, [work]] = await Promise.all([
       this.files.list({ activityId: id, kind: FileKind.SUBMISSION }, partnerView),
       this.files.list(
         { siteId: row.site_id, kind: FileKind.INPUT_PACKAGE, packageFor: id },
@@ -383,9 +383,25 @@ export class ActivitiesService {
           WHERE a.site_id = $1 AND a.deleted_at IS NULL ORDER BY pd.position`,
         [row.site_id],
       ),
+      // What will be done on the site (scope and its detail, e.g. everything the PMO sheet says).
+      this.ds.query<
+        { scope: string | null; scope_detail: string | null; tower_owner: string | null }[]
+      >(
+        `SELECT sc.name AS scope, s.scope_detail, s.tower_owner FROM sites s
+           LEFT JOIN scopes sc ON sc.id = s.scope_id
+          WHERE s.id = $1`,
+        [row.site_id],
+      ),
     ]);
+    const card = this.card(row, user);
     return {
-      ...this.card(row, user),
+      ...card,
+      site: {
+        ...card.site,
+        scope: work?.scope ?? null,
+        scopeDetail: work?.scope_detail ?? null,
+        towerOwner: work?.tower_owner ?? null,
+      },
       // The rest of the site pipeline (state only) so the partner knows what comes before/after.
       pipeline: pipeline.map((p) => ({
         id: p.id,

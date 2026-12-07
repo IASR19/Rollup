@@ -11,6 +11,7 @@ import { activityKeys, useActivity } from '@/features/activities/queries';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { ACTION_LABEL, type ActivityDetail, type ActivityHistoryItem, type FileItem, type TransitionAction } from '@/features/activities/types';
 import { useLookups } from '@/features/projects/queries';
+import { ScopeDetail } from '@/features/projects/ScopeDetail';
 import { FLOW_LABEL, type FlowStatus, flowStatusOf, revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
 import { formatDateTime, formatDay } from '@/lib/format';
 import { api, errorMessage } from '@/shared/api/client';
@@ -389,6 +390,14 @@ export default function ActivityPage() {
               ))}
             </PanelBody>
           </Panel>
+          {(a.site.scope || a.site.scopeDetail) && (
+            <Panel>
+              <PanelHead title="O que será feito no site" subtitle={[a.site.scope && `Escopo ${a.site.scope}`, a.site.towerOwner && `Detentora ${a.site.towerOwner}`].filter(Boolean).join(' · ') || undefined} />
+              <PanelBody>
+                {a.site.scopeDetail ? <ScopeDetail text={a.site.scopeDetail} /> : <Box sx={{ fontSize: 13.5, color: tokens.muted }}>Sem detalhe do escopo.</Box>}
+              </PanelBody>
+            </Panel>
+          )}
           <Panel>
             <PanelHead title="Anexos da tarefa" subtitle="Material de referência enviado pela equipe Rollup, por campo." />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>

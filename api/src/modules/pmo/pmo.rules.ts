@@ -93,42 +93,106 @@ export function existingTechnologies(input: {
   return existing.size ? formatTechBands(existing) : 'Nenhuma';
 }
 
-export interface ScopeText {
-  kind?: string | null;
-  intervention?: string;
-  workType?: string;
-  pmtsType?: string;
-  category?: string;
-  technology?: string;
-  frequencies?: string;
-  existingTechnologies?: string;
-  finalTechnologies?: string;
-  structure?: string;
-  cabinet?: string;
-  transport?: string;
-  objective?: string;
-  program?: string;
-}
+/**
+ * Every column of the sheet that says what will be done on the site, grouped as shown on screen.
+ * The keys are stored in `pmo_sites.scope`; only filled cells are kept.
+ */
+export const SCOPE_GROUPS = [
+  {
+    title: 'Intervenção',
+    fields: [
+      ['pmtsType', 'Tipo de PMTS'],
+      ['category', 'Categoria'],
+      ['intervention', 'Intervenção'],
+      ['workType', 'Tipo de obra'],
+      ['modality', 'Modalidade'],
+      ['coverage', 'Cobertura'],
+      ['ranSharing', 'RAN sharing'],
+    ],
+  },
+  {
+    title: 'Rádio',
+    fields: [
+      ['existingTechnologies', 'Tecnologias existentes'],
+      ['technology', 'Tecnologia a instalar'],
+      ['frequencies', 'Frequências a instalar'],
+      ['finalTechnologies', 'Tecnologias finais'],
+      ['mimo', 'MIMO'],
+      ['remoteRru', 'RRU remota'],
+      ['equipmentNotes', 'Equipamento (observação da obra)'],
+      ['itemsToRemove', 'Itens a retirar'],
+      ['cityBandwidth', 'Banda por frequência (município)'],
+    ],
+  },
+  {
+    title: 'Infraestrutura',
+    fields: [
+      ['structure', 'Estrutura'],
+      ['cabinet', 'Tipo de gabinete'],
+      ['cabinetNew', 'Gabinete novo ou existente'],
+      ['cabinetFence', 'Gradil do gabinete'],
+      ['cabinetStep', 'Step do gabinete'],
+      ['cabinetSharing', 'Gabinete sharing, vendor ou reuso'],
+      ['cabinetOwner', 'Detentora do gabinete'],
+      ['cabinetMaker', 'Fabricante do gabinete'],
+      ['infraSupplier', 'Fornecedor de infra'],
+      ['alarm', 'Alarme'],
+    ],
+  },
+  {
+    title: 'Transmissão',
+    fields: [
+      ['transport', 'Solução de transmissão'],
+      ['transportStatus', 'Status da transmissão'],
+    ],
+  },
+  {
+    title: 'Engenharia',
+    fields: [
+      ['engStatus', 'Status da engenharia'],
+      ['engPending', 'Pendência da engenharia'],
+    ],
+  },
+  {
+    title: 'Objetivo',
+    fields: [
+      ['objective', 'Objetivo'],
+      ['macroObjective', 'Objetivo macro'],
+      ['program', 'Programa'],
+      ['subProgram', 'Subprograma'],
+      ['megaProject', 'Mega projeto'],
+      ['synergy', 'PMTS em sinergia'],
+      ['siteNotes', 'Observação do site'],
+    ],
+  },
+] as const;
 
-/** Scope detail written into the project's site: topics split by "; ", only what the sheet has. */
-export function scopeDetail(s: ScopeText): string | undefined {
-  const installing = [s.technology, s.frequencies].filter(Boolean).join(' · ');
-  const final = parseTechBands(s.finalTechnologies);
-  const lines: [string, string | undefined][] = [
-    ['Intervenção', [s.pmtsType, s.workType, s.category].filter(Boolean).join(' · ') || undefined],
-    ['Tecnologias existentes', s.existingTechnologies],
-    ['Instalar', installing || undefined],
-    ['Tecnologias finais', final.size ? formatTechBands(final) : s.finalTechnologies],
-    ['Estrutura', s.structure],
-    ['Gabinete', s.cabinet],
-    ['Transmissão', s.transport],
-    ['Objetivo', [s.objective, s.program].filter(Boolean).join(' · ') || undefined],
-  ];
-  const text = lines
-    .filter(([, v]) => v)
-    .map(([k, v]) => `${k}: ${v}`)
-    .join('; ');
-  return text ? text.slice(0, 2000) : undefined;
+export type ScopeKey = (typeof SCOPE_GROUPS)[number]['fields'][number][0];
+export type PmoScope = Partial<Record<ScopeKey, string>>;
+
+export const SCOPE_KEYS: ScopeKey[] = SCOPE_GROUPS.flatMap((g) => g.fields.map(([key]) => key));
+export const SCOPE_LABEL = Object.fromEntries(
+  SCOPE_GROUPS.flatMap((g) => g.fields.map(([key, label]) => [key, label])),
+) as Record<ScopeKey, string>;
+
+/**
+ * Scope detail written into the project's site: every filled field of the sheet ("label: value",
+ * split by "; "), final technologies in readable form. Cut at the site's 2,000 characters.
+ */
+export function scopeDetail(s: PmoScope): string | undefined {
+  const parts: string[] = [];
+  for (const key of SCOPE_KEYS) {
+    let value = s[key];
+    if (!value) continue;
+    if (key === 'finalTechnologies') {
+      const final = parseTechBands(value);
+      if (final.size) value = formatTechBands(final);
+    }
+    parts.push(`${SCOPE_LABEL[key]}: ${value}`);
+  }
+  const text = parts.join('; ');
+  if (!text) return undefined;
+  return text.length > 2000 ? `${text.slice(0, 1999)}…` : text;
 }
 
 /** Labels of the fields compared between the pulled snapshot and the current sheet. */

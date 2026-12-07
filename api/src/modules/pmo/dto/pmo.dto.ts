@@ -144,19 +144,43 @@ export class PmoRowDto {
   @IsIn(PO)
   poIntegrator?: string;
 
-  // Scope (what will be installed and done), free text of the sheet.
+  // Scope (what will be done on the site): free text of the sheet. Keys: SCOPE_GROUPS.
   @IsOptional() @Transform(clean) @IsString() @MaxLength(60) intervention?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(60) workType?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(60) pmtsType?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(60) category?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(60) modality?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(40) coverage?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(200) ranSharing?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(60) technology?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(200) frequencies?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(300) finalTechnologies?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(40) mimo?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(10) remoteRru?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(500) equipmentNotes?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) itemsToRemove?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(200) cityBandwidth?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(80) structure?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(80) cabinet?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(80) cabinetNew?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(80) cabinetFence?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(40) cabinetStep?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(40) cabinetSharing?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) cabinetOwner?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) cabinetMaker?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) infraSupplier?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(80) alarm?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(80) transport?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) transportStatus?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) engStatus?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(500) engPending?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(120) objective?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) macroObjective?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(80) program?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) subProgram?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) megaProject?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(300) synergy?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(500) siteNotes?: string;
 }
 
 export class PmoImportDto {

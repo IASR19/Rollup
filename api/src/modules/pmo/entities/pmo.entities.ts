@@ -3,6 +3,7 @@ import { Check, Column, Entity, Index, JoinColumn, ManyToOne, ValueTransformer }
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { Project } from '../../projects/entities/project.entities';
 import { Site } from '../../sites/entities/site.entity';
+import type { PmoScope } from '../pmo.rules';
 
 /** numeric → number | null (pg returns numeric as string). */
 const decimal: ValueTransformer = {
@@ -31,24 +32,6 @@ export class PmoImport extends BaseEntity {
   /** PMTS of earlier imports that are not in this sheet any more. */
   @Column({ type: 'int' })
   removed: number;
-}
-
-/** Scope of the PMTS as the PMO describes it (what will be installed and done). */
-export interface PmoScope {
-  intervention?: string;
-  workType?: string;
-  pmtsType?: string;
-  category?: string;
-  technology?: string;
-  frequencies?: string;
-  /** Derived: final technologies minus what the work installs. */
-  existingTechnologies?: string;
-  finalTechnologies?: string;
-  structure?: string;
-  cabinet?: string;
-  transport?: string;
-  objective?: string;
-  program?: string;
 }
 
 /**
@@ -132,6 +115,7 @@ export class PmoSite extends BaseEntity {
   @Column({ name: 'po_integrator', type: 'varchar', length: 3, nullable: true })
   poIntegrator: string | null;
 
+  /** What will be done on the site, as the sheet says (see SCOPE_GROUPS). */
   @Column({ type: 'jsonb' })
   scope: PmoScope;
 

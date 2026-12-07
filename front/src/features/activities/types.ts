@@ -113,6 +113,12 @@ export interface ActivityHistoryItem {
 }
 
 export interface ActivityDetail extends ActivityCard {
+  site: ActivityCard['site'] & {
+    /** What will be done on the site (catalog scope and its detail, e.g. from the PMO sheet). */
+    scope: string | null;
+    scopeDetail: string | null;
+    towerOwner: string | null;
+  };
   pipeline: { id: string; code: string; name: string; state: ActivityState; stateLabel: string }[];
   submissions: FileItem[];
   inputPackage: FileItem[];

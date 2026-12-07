@@ -17,6 +17,7 @@ const ProjectsPage = lazy(() => import('@/pages/admin/projects/ProjectsPage'));
 const ProjectLayout = lazy(() => import('@/pages/admin/projects/ProjectLayout'));
 const SitesTab = lazy(() => import('@/pages/admin/projects/SitesTab'));
 const ImportTab = lazy(() => import('@/pages/admin/projects/ImportTab'));
+const PmoImportTab = lazy(() => import('@/pages/admin/projects/PmoImportTab'));
 const SettingsTab = lazy(() => import('@/pages/admin/projects/SettingsTab'));
 const SitePage = lazy(() => import('@/pages/admin/projects/SitePage'));
 const CatalogPage = lazy(() => import('@/pages/admin/CatalogPage'));
@@ -54,6 +55,7 @@ export function App() {
             <Route path="projetos/:projectId" element={<ProjectLayout />}>
               <Route index element={<SitesTab />} />
               <Route path="importar" element={<ImportTab />} />
+              <Route path="pmo" element={<PmoImportTab />} />
               <Route path="configuracao" element={<SettingsTab />} />
             </Route>
             <Route path="sites/:siteId" element={<SitePage />} />

@@ -1,6 +1,6 @@
 import { Box, Button, InputAdornment, OutlinedInput } from '@mui/material';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, CheckCheck, FileSpreadsheet, ListChecks, PackageCheck, PackageX, Plus, Search, Target, Trash2, Unlock, UserRound, X } from 'lucide-react';
+import { CalendarDays, ChartColumnBig, CheckCheck, FileSpreadsheet, ListChecks, PackageCheck, PackageX, Plus, Search, Target, Trash2, Unlock, UserRound, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 
@@ -605,6 +605,9 @@ export default function SitesTab() {
           <Button variant="cta" startIcon={<FileSpreadsheet />} onClick={() => navigate('importar')}>
             Importar planilha
           </Button>
+          <Button variant="outline" startIcon={<ChartColumnBig />} onClick={() => navigate('pmo')}>
+            Importar do Painel PMO
+          </Button>
           <Button variant="outline" startIcon={<Plus />} onClick={() => setCreating(true)}>
             Novo site
           </Button>
@@ -636,12 +639,17 @@ export default function SitesTab() {
                 <EmptyState
                   title="Este projeto ainda não tem sites"
                   action={
-                    <Button variant="cta" onClick={() => navigate(`/admin/projetos/${project.id}/importar`)}>
-                      Importar planilha de demanda
-                    </Button>
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'center' }}>
+                      <Button variant="cta" onClick={() => navigate(`/admin/projetos/${project.id}/importar`)}>
+                        Importar planilha de demanda
+                      </Button>
+                      <Button variant="outline" onClick={() => navigate(`/admin/projetos/${project.id}/pmo`)}>
+                        Importar do Painel PMO
+                      </Button>
+                    </Box>
                   }
                 >
-                  Importe a planilha do cliente ou cadastre um site de cada vez.
+                  Importe a planilha do cliente, traga os PMTS do Painel PMO ou cadastre um site de cada vez.
                 </EmptyState>
               )
             }

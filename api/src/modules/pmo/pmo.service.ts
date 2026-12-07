@@ -14,8 +14,14 @@ import { normalizeKey } from '../sites/site-import.parser';
 import { SiteImportService } from '../sites/site-import.service';
 import { escapeLike } from '../sites/sites.service';
 import { PmoFilterQuery, PmoImportDto, PmoPullDto, PmoRowDto, PmoStatus } from './dto/pmo.dto';
-import { PmoScope } from './entities/pmo.entities';
-import { existingTechnologies, PMO_FIELD_LABEL, scopeDetail } from './pmo.rules';
+import {
+  existingTechnologies,
+  PMO_FIELD_LABEL,
+  PmoScope,
+  SCOPE_KEYS,
+  SCOPE_LABEL,
+  scopeDetail,
+} from './pmo.rules';
 
 /** Fields that make a "change" of a PMTS (and go into the pulled snapshot). */
 interface PmoData {
@@ -73,22 +79,6 @@ interface PmoRow {
   projects: { id: string; name: string }[] | null;
 }
 
-const SCOPE_KEYS: (keyof PmoScope)[] = [
-  'intervention',
-  'workType',
-  'pmtsType',
-  'category',
-  'technology',
-  'frequencies',
-  'existingTechnologies',
-  'finalTechnologies',
-  'structure',
-  'cabinet',
-  'transport',
-  'objective',
-  'program',
-];
-
 const SORT_SQL: Record<string, string> = {
   pmts: 'p.pmts',
   meta: 'p.meta_month',
@@ -110,7 +100,7 @@ const n = (v: unknown) => (v === undefined || v === null ? null : v);
 function dataOf(row: PmoRowDto): PmoData {
   const scope: PmoScope = {};
   for (const key of SCOPE_KEYS) {
-    const value = key === 'existingTechnologies' ? undefined : row[key];
+    const value = key === 'existingTechnologies' ? undefined : (row as PmoScope)[key];
     if (value) scope[key] = value;
   }
   const existing = existingTechnologies({ kind: row.kind, ...scope });
@@ -178,12 +168,19 @@ export function hashOf(data: PmoData): string {
   return createHash('md5').update(stable(data)).digest('hex');
 }
 
-/** Labels of what changed between the pulled snapshot and the sheet today. */
+/** Labels of what changed between the pulled snapshot and the sheet today (scope field by field). */
 function changesOf(snapshot: Partial<PmoData> | null, now: PmoData): string[] {
   if (!snapshot) return [];
-  return (Object.keys(PMO_FIELD_LABEL) as (keyof PmoData)[])
-    .filter((k) => stable(snapshot[k] ?? null) !== stable(now[k] ?? null))
-    .map((k) => PMO_FIELD_LABEL[k]);
+  const out: string[] = [];
+  for (const k of Object.keys(PMO_FIELD_LABEL) as (keyof PmoData)[]) {
+    if (k === 'scope') {
+      const before = snapshot.scope ?? {};
+      for (const key of SCOPE_KEYS)
+        if ((before[key] ?? null) !== (now.scope[key] ?? null))
+          out.push(`Escopo: ${SCOPE_LABEL[key].toLowerCase()}`);
+    } else if (stable(snapshot[k] ?? null) !== stable(now[k] ?? null)) out.push(PMO_FIELD_LABEL[k]);
+  }
+  return out;
 }
 
 /**
@@ -621,7 +618,7 @@ export class PmoService {
         longitude: data.longitude,
         target: data.metaMonth,
         scope,
-        scopeDetail: scopeDetail({ kind: data.kind, ...data.scope }),
+        scopeDetail: scopeDetail(data.scope),
       };
       for (const key of Object.keys(row)) if (row[key] === null) delete row[key];
       return row;

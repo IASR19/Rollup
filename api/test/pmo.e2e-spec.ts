@@ -25,6 +25,7 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     technology: '5G',
     frequencies: '3500',
     finalTechnologies: '3G:2100|4G:700|5G:3500',
+    equipmentNotes: 'AAU 32T32R',
     ...extra,
   });
   const byPmts = async (query: string) => {
@@ -98,7 +99,7 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     );
     expect(site).toMatchObject({ site_code: 'SE2E2', name: 'Site E2E2', month: '2027-01' });
     expect(site.scope_detail).toContain('Tecnologias existentes: 3G 2100 · 4G 700');
-    expect(site.scope_detail).toContain('Instalar: 5G · 3500');
+    expect(site.scope_detail).toContain('Tecnologia a instalar: 5G; Frequências a instalar: 3500');
 
     const synced = await byPmts(`projectId=${project.id}`);
     expect(synced.get('E2E2').status).toBe('SYNCED');
@@ -112,7 +113,11 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
         fileName: 'painel-2.xlsm',
         rows: [
           row('E2E1', { kind: 'SN', metaMonth: '2026-12', poProject: 'NOK', daysInStage: 11 }),
-          row('E2E2', { stage: '11.WR APROVAÇÃO', name: 'Site E2E2 novo nome' }),
+          row('E2E2', {
+            stage: '11.WR APROVAÇÃO',
+            name: 'Site E2E2 novo nome',
+            equipmentNotes: 'AAU 64T64R',
+          }),
           row('E2E4', { uf: undefined, siteCode: undefined }),
         ],
       })
@@ -121,7 +126,10 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
 
     const after = await byPmts(`projectId=${project.id}&inSheet=all`);
     expect(after.get('E2E1').status).toBe('SYNCED');
-    expect(after.get('E2E2')).toMatchObject({ status: 'UPDATED', changes: ['Nome', 'Etapa'] });
+    expect(after.get('E2E2')).toMatchObject({
+      status: 'UPDATED',
+      changes: ['Nome', 'Etapa', 'Escopo: equipamento (observação da obra)'],
+    });
     expect(after.get('E2E3').inSheet).toBe(false);
     const recent = await byPmts(`projectId=${project.id}&recent=true`);
     expect([...recent.keys()]).toEqual(['E2E2']);
@@ -147,6 +155,19 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
       [project.id],
     );
     expect(updated).toMatchObject({ site_code: 'MANUAL1', name: 'Site E2E2 novo nome' });
+    const [detail] = await ctx.ds.query(`SELECT scope_detail FROM sites WHERE id = $1`, [
+      updated.id,
+    ]);
+    expect(detail.scope_detail).toContain('Equipamento (observação da obra): AAU 64T64R');
+
+    // The task of the site carries the whole scope, for whoever does the work.
+    const [task] = await ctx.ds.query(
+      `SELECT id FROM activities WHERE site_id = $1 AND deleted_at IS NULL LIMIT 1`,
+      [updated.id],
+    );
+    const activity = await admin.get(`/activities/${task.id}`).expect(200);
+    expect(activity.body.site.scopeDetail).toContain('Tipo de PMTS: FOOT PRINT');
+    expect(activity.body.site.scopeDetail).toContain('AAU 64T64R');
 
     const ofSite = await admin.get(`/pmo/by-site/${updated.id}`).expect(200);
     expect(ofSite.body.pmo).toMatchObject({

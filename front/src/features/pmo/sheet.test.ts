@@ -13,7 +13,10 @@ const HEADER = [
   'SCIENCE_LATITUDE',
   'SCIENCE_LONGITUDE',
   'DIAS_ETAPA_ATUAL',
-  'PMO_TIPO_INTERV',
+  'PMO_TIPO_INTERV_2',
+  'FLG_RRU_REMOTA',
+  'PROJETO_ENGENHARIA_DEF',
+  'MASTEROBRA_OBS',
 ];
 
 describe('PMO sheet', () => {
@@ -27,9 +30,10 @@ describe('PMO sheet', () => {
   it('maps the BASE rows by header name', () => {
     const { rows, skipped } = parsePmoBase([
       HEADER,
-      ['SN', 'AL504099', 'alyop', 'al', 46539, '13.AQS+PO+OBRA', 'ok', -9.604361, -35.731801, 31, '1.SN'],
-      [null, 'CE1', 'CEX', 'CE', null, '23.ENTREGA', 'Talvez', 0, 0, null, '3.AS'],
-      [null, null, 'SOBRA', null, null, null, null, null, null, null, null],
+      ['SN', 'AL504099', 'alyop', 'al', 46539, '13.AQS+PO+OBRA', 'ok', -9.604361, -35.731801, 31, '1.SN', '[S]', 'Falta TX', 'AAU   32T32R'],
+      [null, 'CE1', 'CEX', 'CE', null, '23.ENTREGA', 'Talvez', 0, 0, null, '3.AS', '[N]', '0', null],
+      [null, 'BA1', 'BAX', 'BA', null, '10.WR PENDENTE', null, null, null, null, '2.SN(AS)', null, null, null],
+    [null, null, 'SOBRA', null, null, null, null, null, null, null, null, null, null, null],
     ]);
     expect(skipped).toBe(1);
     expect(rows[0]).toEqual({
@@ -44,8 +48,12 @@ describe('PMO sheet', () => {
       longitude: -35.731801,
       daysInStage: 31,
       intervention: '1.SN',
+      remoteRru: 'Sim',
+      engPending: 'Falta TX',
+      equipmentNotes: 'AAU 32T32R',
     });
-    // Unknown PO status and placeholder coordinates are dropped; the kind falls back to the intervention.
+    // Unknown PO status, placeholder coordinates, a "no" flag and a "0" pending item are dropped; the kind falls back to the intervention.
+    expect(rows[2].kind).toBe('AS');
     expect(rows[1]).toEqual({ pmts: 'CE1', kind: 'AS', siteCode: 'CEX', uf: 'CE', stage: '23.ENTREGA', intervention: '3.AS' });
   });
 

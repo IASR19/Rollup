@@ -8,8 +8,8 @@ import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { Panel, PanelBody, PanelHead } from '@/shared/ui/Layout';
 import { tokens } from '@/theme/tokens';
 
-import { Facts, PoChip } from './PmtsDialog';
-import { lightTone, PO_LABEL, type PmoSite, type PoKey, scopeFacts } from './types';
+import { Facts, PoChip, ScopeFacts } from './PmtsDialog';
+import { lightTone, PO_LABEL, type PmoSite, type PoKey } from './types';
 
 type PmoOfSite = Omit<PmoSite, 'id' | 'projects' | 'status' | 'siteId' | 'changedAt'> & { syncedAt: string; outdated: boolean };
 
@@ -49,9 +49,9 @@ export function PmoSitePanel({ siteId }: { siteId: string }) {
             ['Etapa', p.stage],
             ['Dias na etapa', p.daysInStage === null ? null : formatInt(p.daysInStage)],
             ['Onda', p.reference],
-            ...scopeFacts(p.scope),
           ]}
         />
+        <ScopeFacts scope={p.scope} />
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
           {(Object.keys(PO_LABEL) as PoKey[]).map((k) => (
             <Box key={k} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, fontSize: 12.5, color: tokens.muted }}>

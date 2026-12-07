@@ -75,7 +75,7 @@ describe('pmo rules', () => {
     ).toBeUndefined();
   });
 
-  it('writes the scope of the site, only with what the sheet has', () => {
+  it('writes every filled scope field into the site, in the panel order', () => {
     expect(
       scopeDetail({
         pmtsType: 'FOOT PRINT',
@@ -84,17 +84,26 @@ describe('pmo rules', () => {
         frequencies: '3500',
         existingTechnologies: '4G 700',
         finalTechnologies: '4G:700|5G:3500',
+        equipmentNotes: 'AAU 32T32R',
+        itemsToRemove: 'BBU',
         transport: 'RD',
+        engStatus: '3.2.WAR ROOM - A PRODUZIR',
       }),
     ).toBe(
       [
-        'Intervenção: FOOT PRINT · Lógico',
+        'Tipo de PMTS: FOOT PRINT',
+        'Tipo de obra: Lógico',
         'Tecnologias existentes: 4G 700',
-        'Instalar: 5G · 3500',
+        'Tecnologia a instalar: 5G',
+        'Frequências a instalar: 3500',
         'Tecnologias finais: 4G 700 · 5G 3500',
-        'Transmissão: RD',
+        'Equipamento (observação da obra): AAU 32T32R',
+        'Itens a retirar: BBU',
+        'Solução de transmissão: RD',
+        'Status da engenharia: 3.2.WAR ROOM - A PRODUZIR',
       ].join('; '),
     );
     expect(scopeDetail({})).toBeUndefined();
+    expect(scopeDetail({ siteNotes: 'x'.repeat(2100) })!.length).toBe(2000);
   });
 });

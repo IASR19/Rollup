@@ -17,6 +17,7 @@ export interface ProjectOutletContext {
 const TABS = [
   { to: '', label: 'Sites' },
   { to: 'importar', label: 'Importar planilha' },
+  { to: 'pmo', label: 'Importar do Painel PMO' },
   { to: 'configuracao', label: 'Configuração' },
 ];
 

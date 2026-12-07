@@ -6,6 +6,7 @@ import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 
 import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
 import { PmoSitePanel } from '@/features/pmo/PmoSitePanel';
+import { ScopeDetail } from '@/features/projects/ScopeDetail';
 import { useLookups } from '@/features/projects/queries';
 import {
   type ActivityState,
@@ -394,7 +395,6 @@ export default function SitePage() {
             <PanelHead title="Dados do site" />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
               <Between label="Escopo" value={s.scope?.name ?? '—'} />
-              {s.scopeDetail && <Between label="Detalhe" value={<Box component="span" sx={{ whiteSpace: 'pre-line' }}>{s.scopeDetail}</Box>} strong={false} />}
               <Between label="Meta" value={s.target ? formatMonth(s.target.month, true) : '—'} />
               <Between label="Demanda recebida" value={formatDay(s.demandReceivedAt)} />
               <Between label="Região" value={s.region ?? '—'} />
@@ -418,6 +418,14 @@ export default function SitePage() {
               )}
             </PanelBody>
           </Panel>
+          {s.scopeDetail && (
+            <Panel>
+              <PanelHead title="Detalhe do escopo" subtitle="É o que o executor vê na tarefa." />
+              <PanelBody>
+                <ScopeDetail text={s.scopeDetail} />
+              </PanelBody>
+            </Panel>
+          )}
           <PmoSitePanel siteId={s.id} />
         </Box>
       </TwoCol>

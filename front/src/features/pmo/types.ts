@@ -6,21 +6,82 @@ export const STATUS_LABEL: Record<PmoStatus, string> = {
   SYNCED: 'Em dia',
 };
 
-export interface PmoScope {
-  intervention?: string;
-  workType?: string;
-  pmtsType?: string;
-  category?: string;
-  technology?: string;
-  frequencies?: string;
-  existingTechnologies?: string;
-  finalTechnologies?: string;
-  structure?: string;
-  cabinet?: string;
-  transport?: string;
-  objective?: string;
-  program?: string;
-}
+/**
+ * Every column of the sheet that says what will be done on the site, grouped as shown on screen.
+ * Same keys and labels as the API (pmo.rules.ts).
+ */
+export const SCOPE_GROUPS = [
+  {
+    title: 'Intervenção',
+    fields: [
+      ['pmtsType', 'Tipo de PMTS'],
+      ['category', 'Categoria'],
+      ['intervention', 'Intervenção'],
+      ['workType', 'Tipo de obra'],
+      ['modality', 'Modalidade'],
+      ['coverage', 'Cobertura'],
+      ['ranSharing', 'RAN sharing'],
+    ],
+  },
+  {
+    title: 'Rádio',
+    fields: [
+      ['existingTechnologies', 'Tecnologias existentes'],
+      ['technology', 'Tecnologia a instalar'],
+      ['frequencies', 'Frequências a instalar'],
+      ['finalTechnologies', 'Tecnologias finais'],
+      ['mimo', 'MIMO'],
+      ['remoteRru', 'RRU remota'],
+      ['equipmentNotes', 'Equipamento (observação da obra)'],
+      ['itemsToRemove', 'Itens a retirar'],
+      ['cityBandwidth', 'Banda por frequência (município)'],
+    ],
+  },
+  {
+    title: 'Infraestrutura',
+    fields: [
+      ['structure', 'Estrutura'],
+      ['cabinet', 'Tipo de gabinete'],
+      ['cabinetNew', 'Gabinete novo ou existente'],
+      ['cabinetFence', 'Gradil do gabinete'],
+      ['cabinetStep', 'Step do gabinete'],
+      ['cabinetSharing', 'Gabinete sharing, vendor ou reuso'],
+      ['cabinetOwner', 'Detentora do gabinete'],
+      ['cabinetMaker', 'Fabricante do gabinete'],
+      ['infraSupplier', 'Fornecedor de infra'],
+      ['alarm', 'Alarme'],
+    ],
+  },
+  {
+    title: 'Transmissão',
+    fields: [
+      ['transport', 'Solução de transmissão'],
+      ['transportStatus', 'Status da transmissão'],
+    ],
+  },
+  {
+    title: 'Engenharia',
+    fields: [
+      ['engStatus', 'Status da engenharia'],
+      ['engPending', 'Pendência da engenharia'],
+    ],
+  },
+  {
+    title: 'Objetivo',
+    fields: [
+      ['objective', 'Objetivo'],
+      ['macroObjective', 'Objetivo macro'],
+      ['program', 'Programa'],
+      ['subProgram', 'Subprograma'],
+      ['megaProject', 'Mega projeto'],
+      ['synergy', 'PMTS em sinergia'],
+      ['siteNotes', 'Observação do site'],
+    ],
+  },
+] as const;
+
+export type ScopeKey = (typeof SCOPE_GROUPS)[number]['fields'][number][0];
+export type PmoScope = Partial<Record<ScopeKey, string>>;
 
 export type PoKey = 'equipment' | 'survey' | 'project' | 'installer' | 'integrator';
 
@@ -159,18 +220,16 @@ export function lightTone(light: string | null): 'red' | 'yellow' | 'green' | 'n
   return 'neutral';
 }
 
-/** What will be installed and done on the site, as the PMO describes it. */
-export function scopeFacts(scope: PmoScope): [string, string | undefined][] {
-  return [
-    ['Tipo de PMTS', [scope.pmtsType, scope.category].filter(Boolean).join(' · ')],
-    ['Intervenção', [scope.intervention, scope.workType].filter(Boolean).join(' · ')],
-    ['Tecnologias existentes', scope.existingTechnologies],
-    ['Instalar', [scope.technology, scope.frequencies].filter(Boolean).join(' · ')],
-    ['Tecnologias finais', scope.finalTechnologies?.replace(/\|/g, ' · ').replace(/:/g, ' ')],
-    ['Estrutura', scope.structure],
-    ['Gabinete', scope.cabinet],
-    ['Transmissão', scope.transport],
-    ['Objetivo', [scope.objective, scope.program].filter(Boolean).join(' · ')],
-  ];
+/** The filled scope fields of a PMTS, by group (empty groups left out). */
+export function scopeGroups(scope: PmoScope): { title: string; items: [string, string][] }[] {
+  return SCOPE_GROUPS.map((g) => ({
+    title: g.title,
+    items: g.fields
+      .map(([key, label]): [string, string] => {
+        const value = scope[key] ?? '';
+        // "3G:2100|4G:700/2600" → "3G 2100 · 4G 700/2600"
+        return [label, key === 'finalTechnologies' ? value.replace(/\|/g, ' · ').replace(/:/g, ' ') : value];
+      })
+      .filter(([, v]) => v !== ''),
+  })).filter((g) => g.items.length > 0);
 }
-

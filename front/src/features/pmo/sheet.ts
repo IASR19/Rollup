@@ -19,7 +19,31 @@ const COLUMNS = {
   projectVendor: 'VENDOR_PROJETO',
   technology: 'PMO_TECN_EQUIP',
   frequencies: 'PMO_FREQ_EQUIP',
-  intervention: 'PMO_TIPO_INTERV',
+  intervention: 'PMO_TIPO_INTERV_2',
+  modality: 'RSO_RSA_MODALIDADE',
+  coverage: 'MASTERSITE_COBERTURA',
+  ranSharing: 'MASTERSITE_RANSHARING',
+  mimo: 'PMO_MIMO_MASSIVE',
+  remoteRru: 'FLG_RRU_REMOTA',
+  equipmentNotes: 'MASTEROBRA_OBS',
+  itemsToRemove: 'INSTALADOR_ITENS_A_RETIRAR',
+  cityBandwidth: 'IBGE_BW_FREQUENCIA',
+  cabinetNew: 'ENG_GABINETE_NOVO',
+  cabinetFence: 'ENG_GRADIL_GABINETE',
+  cabinetStep: 'ENG_STEP_GABINETE',
+  cabinetSharing: 'TIPO_GABINETE_SHARING',
+  cabinetOwner: 'ENG_DETENTORA_GABINETE',
+  cabinetMaker: 'ENG_FABRICANTE_GABINETE',
+  infraSupplier: 'ENG_FORNECEDOR_INFRA',
+  alarm: 'TIPO_ALARME',
+  transportStatus: 'TX_STATUS_ACIONAMENTO',
+  engStatus: 'PROJETO_STATUS_ENG',
+  engPending: 'PROJETO_ENGENHARIA_DEF',
+  macroObjective: 'ENG_OBJ_MACRO',
+  subProgram: 'PMO_SUB_PROJETO',
+  megaProject: 'MASTEROBRA_MEGA_PROJETO',
+  synergy: 'PROJETO_SINERGIA',
+  siteNotes: 'MASTERSITE_OBS',
   workType: 'PMO_TIPO_OBRA',
   pmtsType: 'PMO_TIPO_PMTS',
   category: 'PMO_CATEGORIA',
@@ -72,6 +96,29 @@ const MAX: Partial<Record<Field, number>> = {
   transport: 80,
   objective: 120,
   program: 80,
+  modality: 60,
+  coverage: 40,
+  ranSharing: 200,
+  mimo: 40,
+  equipmentNotes: 500,
+  itemsToRemove: 120,
+  cityBandwidth: 200,
+  cabinetNew: 80,
+  cabinetFence: 80,
+  cabinetStep: 40,
+  cabinetSharing: 40,
+  cabinetOwner: 120,
+  cabinetMaker: 120,
+  infraSupplier: 120,
+  alarm: 80,
+  transportStatus: 120,
+  engStatus: 120,
+  engPending: 500,
+  macroObjective: 120,
+  subProgram: 120,
+  megaProject: 120,
+  synergy: 300,
+  siteNotes: 500,
 };
 
 const PO_FIELDS: Field[] = ['poEquipment', 'poSurvey', 'poProject', 'poInstaller', 'poIntegrator'];
@@ -117,9 +164,9 @@ function coordinate(value: CellValue, max: number): number | undefined {
 function kindOf(first: CellValue, intervention: string | undefined): 'SN' | 'AS' | undefined {
   const t = text(first)?.toUpperCase();
   if (t === 'SN' || t === 'AS') return t;
-  if (intervention?.includes('SN')) return 'SN';
-  if (intervention?.includes('AS')) return 'AS';
-  return undefined;
+  // Same rule as the sheet's own formula: only "1.SN" is a new site.
+  if (!intervention) return undefined;
+  return /^1\.SN/i.test(intervention) ? 'SN' : 'AS';
 }
 
 /** Reads the BASE matrix (header in the first line). Throws when it is not the PMO template. */
@@ -156,6 +203,10 @@ export function parsePmoBase(matrix: CellValue[][]): PmoParseResult {
       if (value === 'OK' || value === 'NOK') row[field] = value;
       else delete row[field];
     }
+    // Flag cells: "[S]" / "[N]". Only a yes is worth showing.
+    if (/^\[?S\]?$/i.test(text(cell('remoteRru')) ?? '')) row.remoteRru = 'Sim';
+    // "0" means no pending item in engineering.
+    if (row.engPending === '0') delete row.engPending;
     const meta = monthOf(cell('metaMonth'));
     if (meta) row.metaMonth = meta;
     const lat = coordinate(cell('latitude'), 90);

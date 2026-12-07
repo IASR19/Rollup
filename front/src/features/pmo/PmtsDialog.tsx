@@ -7,7 +7,7 @@ import { formatDateShort, formatInt, formatMonth } from '@/lib/format';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { tokens } from '@/theme/tokens';
 
-import { lightTone, PO_LABEL, type PoKey, type PmoSite, scopeFacts, STATUS_LABEL } from './types';
+import { lightTone, PO_LABEL, type PmoScope, type PoKey, type PmoSite, scopeGroups, STATUS_LABEL } from './types';
 
 const PO_FIELD: Record<PoKey, keyof PmoSite> = {
   equipment: 'poEquipment',
@@ -35,6 +35,22 @@ export function Facts({ items }: { items: [string, ReactNode][] }) {
           <Box component="dd" sx={{ m: 0, color: tokens.ink, mb: { xs: 0.75, sm: 0 }, overflowWrap: 'anywhere' }}>
             {v}
           </Box>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+/** Every filled scope column of the sheet, by group. */
+export function ScopeFacts({ scope }: { scope: PmoScope }) {
+  const groups = scopeGroups(scope);
+  if (!groups.length) return <Box sx={{ fontSize: 13.5, color: tokens.muted }}>A planilha não traz o escopo deste PMTS.</Box>;
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      {groups.map((g) => (
+        <Box key={g.title}>
+          <Box sx={{ fontSize: 12.5, fontWeight: 700, color: tokens.ink, mb: 0.5 }}>{g.title}</Box>
+          <Facts items={g.items} />
         </Box>
       ))}
     </Box>
@@ -106,7 +122,7 @@ export function PmtsDialog({ site, projectName, onClose }: { site: PmoSite; proj
       </Section>
 
       <Section title="Escopo">
-        <Facts items={scopeFacts(site.scope)} />
+        <ScopeFacts scope={site.scope} />
       </Section>
 
       <Section title="Local">
