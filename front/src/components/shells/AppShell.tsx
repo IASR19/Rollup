@@ -1,10 +1,11 @@
 import { Box, Drawer, IconButton, useMediaQuery, useTheme } from '@mui/material';
-import { Building2, Columns3, FolderKanban, LayoutGrid, ListChecks, LogOut, Menu, PieChart, SlidersHorizontal, Users, X } from 'lucide-react';
+import { Building2, Columns3, FolderKanban, LayoutGrid, ListChecks, LogOut, Menu, Moon, PieChart, SlidersHorizontal, Sun, Users, X } from 'lucide-react';
 import { type ReactNode, Suspense, useState } from 'react';
 import { NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
 
 import { RollupLogo } from '@/components/brand/Logo';
 import { useAuth } from '@/context/AuthContext';
+import { useThemeMode } from '@/context/ThemeModeContext';
 import { ROLE_LABEL } from '@/lib/roles';
 import type { Role } from '@/shared/api/client';
 import { LoadingBlock } from '@/shared/ui/States';
@@ -214,6 +215,7 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
             {user.partner ? user.partner.name : ROLE_LABEL[user.role]}
           </Box>
         </Box>
+        <ThemeToggle />
         <IconButton
           aria-label="Sair"
           title="Sair"
@@ -233,6 +235,22 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
         </IconButton>
       </Box>
     </Box>
+  );
+}
+
+/** Light/dark switch (kept per browser). The sidebar is navy in both themes. */
+function ThemeToggle() {
+  const { mode, toggle } = useThemeMode();
+  const label = mode === 'dark' ? 'Usar tema claro' : 'Usar tema escuro';
+  return (
+    <IconButton
+      aria-label={label}
+      title={label}
+      onClick={toggle}
+      sx={{ color: '#8FA3BA', '&:hover': { color: '#FFFFFF', background: 'rgba(255,255,255,.06)' } }}
+    >
+      {mode === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+    </IconButton>
   );
 }
 

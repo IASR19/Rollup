@@ -3,7 +3,7 @@ import { Inbox, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { errorMessage } from '@/shared/api/client';
-import { tokens } from '@/theme/tokens';
+import { noteTones, tokens } from '@/theme/tokens';
 
 export function LoadingBlock({ label = 'Carregando', fullHeight = false }: { label?: string; fullHeight?: boolean }) {
   return (
@@ -34,7 +34,7 @@ export function ErrorBlock({ error, onRetry }: { error: unknown; onRetry?: () =>
         py: 5,
         px: 3,
         textAlign: 'center',
-        color: '#A14646',
+        color: noteTones.red.fg,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',

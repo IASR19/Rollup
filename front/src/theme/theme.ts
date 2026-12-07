@@ -1,6 +1,6 @@
 import { createTheme } from '@mui/material/styles';
 
-import { tokens } from './tokens';
+import { chipTones, noteTones, palettes, type ThemeMode, themeVariablesCss, tokens } from './tokens';
 
 declare module '@mui/material/Button' {
   interface ButtonPropsVariantOverrides {
@@ -18,6 +18,7 @@ declare module '@mui/material/Button' {
 // Fonts (Manrope + Inter, variable) are bundled via @fontsource-variable imports in main.tsx.
 
 const baseline = `
+${themeVariablesCss}
 html { -webkit-text-size-adjust: 100%; }
 body { background-color: ${tokens.canvas}; color: ${tokens.ink}; -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
@@ -26,22 +27,29 @@ img { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } }
 `;
 
-/** Breakpoint "sm" = 700px, the mobile cut used by the design. */
-export const theme = createTheme({
+/**
+ * MUI theme of one mode (light or dark). Breakpoint "sm" = 700px, the mobile cut used by the design.
+ * Component styles use `tokens` (CSS variables that follow `<html data-theme>`); the palette gets
+ * the raw colors because MUI derives hover and disabled shades from them.
+ */
+export function makeTheme(mode: ThemeMode) {
+  const raw = palettes[mode];
+  return createTheme({
   breakpoints: { values: { xs: 0, sm: 700, md: 960, lg: 1200, xl: 1536 } },
   palette: {
+    mode,
     primary: {
-      main: tokens.primary,
-      dark: tokens.primaryDark,
+      main: raw.primary,
+      dark: raw.primaryDark,
       contrastText: '#FFFFFF',
     },
-    secondary: { main: tokens.accent, contrastText: tokens.accentInk },
-    error: { main: tokens.danger },
-    success: { main: tokens.green },
-    warning: { main: '#A07606' },
-    text: { primary: tokens.ink, secondary: tokens.muted },
-    background: { default: tokens.canvas, paper: '#FFFFFF' },
-    divider: tokens.line,
+    secondary: { main: raw.accent, contrastText: raw.accentInk },
+    error: { main: raw.danger },
+    success: { main: raw.green },
+    warning: { main: mode === 'dark' ? '#E0B23C' : '#A07606' },
+    text: { primary: raw.ink, secondary: raw.muted },
+    background: { default: raw.canvas, paper: raw.white },
+    divider: raw.line,
   },
   shape: { borderRadius: tokens.radiusSm },
   typography: {
@@ -92,6 +100,8 @@ export const theme = createTheme({
   components: {
     MuiCssBaseline: { styleOverrides: baseline },
     MuiButtonBase: { defaultProps: { disableRipple: true } },
+    // Dark mode: no white overlay on elevated paper (surfaces come from the tokens).
+    MuiPaper: { styleOverrides: { root: { backgroundImage: 'none' } } },
     MuiButton: {
       defaultProps: { disableElevation: true, variant: 'outline' },
       styleOverrides: {
@@ -130,19 +140,19 @@ export const theme = createTheme({
         {
           props: { variant: 'outline' },
           style: {
-            background: '#FFFFFF',
-            borderColor: '#D5DCE6',
+            background: tokens.white,
+            borderColor: tokens.inputBorder,
             color: tokens.ink,
-            '&:hover': { background: tokens.soft, borderColor: '#C9D1DD' },
+            '&:hover': { background: tokens.soft, borderColor: tokens.inputBorderHover },
           },
         },
         {
           props: { variant: 'danger' },
           style: {
-            background: '#FFFFFF',
-            borderColor: '#E9CAC9',
-            color: '#B92C2B',
-            '&:hover': { background: '#FFF6F6' },
+            background: tokens.white,
+            borderColor: noteTones.red.border,
+            color: chipTones.red.fg,
+            '&:hover': { background: noteTones.red.bg },
           },
         },
         {
@@ -151,7 +161,7 @@ export const theme = createTheme({
             background: 'transparent',
             color: tokens.primary,
             padding: '0 6px',
-            '&:hover': { background: '#EEF2FF' },
+            '&:hover': { background: tokens.highlight },
           },
         },
       ],
@@ -159,7 +169,7 @@ export const theme = createTheme({
     MuiOutlinedInput: {
       styleOverrides: {
         root: ({ theme }) => ({
-          background: '#FFFFFF',
+          background: tokens.white,
           borderRadius: tokens.radiusSm,
           fontSize: 14,
           color: tokens.inputText,
@@ -167,7 +177,7 @@ export const theme = createTheme({
             borderColor: tokens.inputBorder,
           },
           '&:hover .MuiOutlinedInput-notchedOutline': {
-            borderColor: '#BFC8D6',
+            borderColor: tokens.inputBorderHover,
           },
           '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
             borderColor: tokens.primary,
@@ -178,8 +188,8 @@ export const theme = createTheme({
             borderColor: tokens.danger,
           },
           '&.Mui-readOnly, &.Mui-disabled': {
-            background: '#F7F8FA',
-            color: '#667285',
+            background: tokens.disabledBg,
+            color: tokens.muted,
           },
           [theme.breakpoints.down('sm')]: { fontSize: 16 },
         }),
@@ -203,8 +213,8 @@ export const theme = createTheme({
         root: {
           margin: '6px 0 0',
           fontSize: 12,
-          color: '#8B93A0',
-          '&.Mui-error': { color: '#B92C2B' },
+          color: tokens.subtle,
+          '&.Mui-error': { color: chipTones.red.fg },
         },
       },
     },
@@ -213,7 +223,7 @@ export const theme = createTheme({
     MuiTableCell: {
       styleOverrides: {
         head: {
-          background: '#F8FAFC',
+          background: tokens.soft,
           fontFamily: tokens.fontDisplay,
           fontSize: 11,
           fontWeight: 700,
@@ -243,8 +253,8 @@ export const theme = createTheme({
         paper: {
           outline: 'none',
           borderRadius: tokens.radius,
-          border: '1px solid #D9DEE7',
-          boxShadow: '0 12px 50px rgba(20,33,54,.12)',
+          border: `1px solid ${tokens.line}`,
+          boxShadow: `0 12px 50px ${tokens.dialogShadow}`,
           margin: 16,
           width: 'calc(100% - 32px)',
         },
@@ -292,3 +302,4 @@ export const theme = createTheme({
     },
   },
 });
+}

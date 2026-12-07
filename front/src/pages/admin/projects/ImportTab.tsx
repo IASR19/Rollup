@@ -283,7 +283,7 @@ export default function ImportTab() {
               onDrop={onDrop}
               sx={{
                 border: `1.5px dashed ${dragging ? tokens.primary : tokens.inputBorder}`,
-                background: dragging ? '#F2F5FF' : tokens.soft,
+                background: dragging ? tokens.highlight : tokens.soft,
                 borderRadius: '8px',
                 p: { xs: 3, sm: 5 },
                 display: 'flex',
@@ -296,7 +296,7 @@ export default function ImportTab() {
               <Box sx={{ fontSize: 13, color: tokens.muted, maxWidth: 560, mb: 1 }}>
                 1. Baixe o modelo deste projeto (já vem com as etapas {project.pipeline.map((p) => p.name).join(', ')} e a lista de executores). 2. Preencha. 3. Importe aqui.
               </Box>
-              <FileSpreadsheet size={34} strokeWidth={1.6} color={tokens.primary} />
+              <FileSpreadsheet size={34} strokeWidth={1.6} style={{ color: tokens.primary }} />
               <Box sx={{ fontWeight: 700, color: tokens.ink }}>Arraste a planilha aqui</Box>
               <Box sx={{ fontSize: 13, color: tokens.muted }}>.xlsx, .xlsm ou .csv · até 5.000 linhas por vez · o arquivo é lido no seu navegador</Box>
               <input ref={input} type="file" hidden accept=".xlsx,.xlsm,.csv,.txt" onChange={onPick} />

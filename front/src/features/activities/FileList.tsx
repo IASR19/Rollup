@@ -217,7 +217,7 @@ export function UploadBox({
         onDrop={onDrop}
         sx={{
           border: `1.5px dashed ${over ? tokens.primary : tokens.inputBorder}`,
-          background: over ? '#F2F5FF' : tokens.soft,
+          background: over ? tokens.highlight : tokens.soft,
           borderRadius: `${tokens.radius}px`,
           px: 2,
           py: 2.5,
@@ -229,7 +229,7 @@ export function UploadBox({
           '&:focus-visible': { outline: `2px solid ${tokens.primary}`, outlineOffset: 2 },
         }}
       >
-        <UploadCloud size={22} color={tokens.primary} />
+        <UploadCloud size={22} style={{ color: tokens.primary }} />
         <Box>
           <Box sx={{ fontSize: 13.5, fontWeight: 600, color: tokens.ink }}>{label}</Box>
           <Box sx={{ fontSize: 12, color: tokens.muted }}>

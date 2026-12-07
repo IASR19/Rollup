@@ -9,7 +9,7 @@ import { api } from '@/shared/api/client';
 import { StatsRail } from '@/shared/ui/Feedback';
 import { PageHeading, Panel } from '@/shared/ui/Layout';
 import { ErrorBlock, LoadingBlock } from '@/shared/ui/States';
-import { tokens } from '@/theme/tokens';
+import { chipTones, tokens } from '@/theme/tokens';
 
 /** Pipeline stages, drawn with the slanted bars of the brand. Projects and sites arrive in phase 1. */
 const STAGES = ['Demanda recebida', 'Pacote de entrada', 'Pré-Solução', 'PPI', 'Enviado ao cliente', 'Aprovado pelo cliente'];
@@ -45,7 +45,7 @@ function StageStrip() {
               flexShrink: 0,
               borderRadius: '2px',
               transform: 'skewX(-14deg)',
-              background: i === STAGES.length - 1 ? tokens.accent : i >= 3 ? '#4C7BFF' : '#C9D6F5',
+              background: i === STAGES.length - 1 ? tokens.accent : i >= 3 ? tokens.primary : tokens.stageSoft,
             }}
           />
           <Box sx={{ minWidth: 0 }}>
@@ -116,7 +116,7 @@ export default function AdminHomePage() {
               {
                 label: 'Aguardando 1º acesso',
                 value: String(users.data.summary.pending),
-                color: users.data.summary.pending ? '#835F00' : undefined,
+                color: users.data.summary.pending ? chipTones.yellow.fg : undefined,
               },
               { label: 'Usuários PMO', value: String(users.data.summary.pmo) },
             ]}

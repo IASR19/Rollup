@@ -83,7 +83,7 @@ export function StatsRail({ items, sx }: { items: StatItem[]; sx?: SxProps<Theme
         (t) => ({
           display: 'grid',
           gridTemplateColumns: `repeat(${items.length}, minmax(0,1fr))`,
-          background: '#FFFFFF',
+          background: tokens.white,
           border: `1px solid ${tokens.line}`,
           borderRadius: `${tokens.radius}px`,
           py: '23px',

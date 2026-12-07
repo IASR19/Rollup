@@ -26,7 +26,7 @@ export function RollupSymbol({ size = 32, sx }: { size?: number; sx?: SxProps<Th
       <path d="M24 38 L30 14 L37 14 L31 38 Z" fill={`url(#g${id})`} />
       <path
         d="M30 2 H41 C47.6 2 51.2 7.4 49.6 13.2 C48.2 18.4 43.6 21.6 38.4 21.6 H35.2 L37 14.4 H39.4 C41.6 14.4 43 13.2 43.4 11.6 C43.9 9.8 42.8 8.6 40.8 8.6 H28.4 Z"
-        fill={tokens.accent}
+        style={{ fill: tokens.accent }}
       />
     </Box>
   );

@@ -1,7 +1,6 @@
 import '@fontsource-variable/manrope/wght.css';
 import '@fontsource-variable/inter/wght.css';
 
-import { CssBaseline, ThemeProvider } from '@mui/material';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -9,9 +8,9 @@ import { BrowserRouter } from 'react-router-dom';
 
 import { App } from '@/App';
 import { AuthProvider } from '@/context/AuthContext';
+import { initialThemeMode, ThemeModeProvider } from '@/context/ThemeModeContext';
 import { ApiError } from '@/shared/api/client';
 import { ToastProvider } from '@/shared/ui/Toast';
-import { theme } from '@/theme/theme';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -24,10 +23,12 @@ const queryClient = new QueryClient({
   },
 });
 
+// Theme applied before the first paint (no light flash for dark-mode users).
+document.documentElement.dataset.theme = initialThemeMode();
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
+    <ThemeModeProvider>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <ToastProvider>
@@ -37,7 +38,7 @@ createRoot(document.getElementById('root')!).render(
           </ToastProvider>
         </BrowserRouter>
       </QueryClientProvider>
-    </ThemeProvider>
+    </ThemeModeProvider>
   </StrictMode>,
 );
 

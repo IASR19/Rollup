@@ -71,7 +71,7 @@ export function Panel({ children, sx, component = 'section' }: { children: React
       component={component}
       sx={[
         {
-          background: '#FFFFFF',
+          background: tokens.white,
           border: `1px solid ${tokens.line}`,
           borderRadius: `${tokens.radius}px`,
           overflow: 'hidden',
@@ -306,7 +306,7 @@ export function Photo({ src, alt, height = 220, sx }: { src?: string | null; alt
           height,
           objectFit: 'cover',
           borderRadius: '6px',
-          background: '#F2F3F6',
+          background: tokens.surfaceMuted,
         },
         ...(Array.isArray(sx) ? sx : [sx]),
       ]}

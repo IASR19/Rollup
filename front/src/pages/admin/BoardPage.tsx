@@ -30,7 +30,7 @@ import { CheckLine, SelectInput } from '@/shared/ui/Fields';
 import { PageHeading, Panel } from '@/shared/ui/Layout';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
-import { chipTones, tokens } from '@/theme/tokens';
+import { chipTones, noteTones, tokens } from '@/theme/tokens';
 
 /** Cards rendered per column before "mostrar mais" (keeps big projects fluid). */
 const COLUMN_PAGE = 60;
@@ -43,12 +43,12 @@ const CardBody = memo(function CardBody({ card, dragging = false }: { card: Acti
     <Box
       sx={{
         background: tokens.white,
-        border: `1px solid ${card.overdue ? '#F0D3D0' : tokens.line}`,
+        border: `1px solid ${card.overdue ? noteTones.red.border : tokens.line}`,
         borderLeft: `3px solid ${card.overdue ? tokens.danger : chipTones[STATE_TONE[card.state]].fg}`,
         borderRadius: `${tokens.radiusSm}px`,
         px: 1.25,
         py: 1,
-        boxShadow: dragging ? '0 10px 24px rgba(16,42,67,.18)' : 'none',
+        boxShadow: dragging ? `0 10px 24px ${tokens.shadow}` : 'none',
         cursor: 'grab',
         fontSize: 12.5,
         color: tokens.label,
@@ -128,7 +128,7 @@ function SelectableCard({ card, selected, onToggle }: { card: ActivityCard; sele
       }}
     >
       {selected && (
-        <Box sx={{ position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: '50%', background: tokens.primary, color: tokens.white, display: 'grid', placeItems: 'center', zIndex: 1 }}>
+        <Box sx={{ position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: '50%', background: tokens.primary, color: '#FFFFFF', display: 'grid', placeItems: 'center', zIndex: 1 }}>
           <Check size={12} strokeWidth={3} />
         </Box>
       )}
@@ -168,7 +168,7 @@ function Column({
         flexShrink: 0,
         display: 'flex',
         flexDirection: 'column',
-        background: isOver && allowed ? '#EAF0FF' : tokens.soft,
+        background: isOver && allowed ? tokens.highlight : tokens.soft,
         border: `1px ${dragging && allowed ? 'dashed' : 'solid'} ${dragging && allowed ? tokens.primary : tokens.line}`,
         opacity: dragging && !allowed ? 0.45 : 1,
         borderRadius: `${tokens.radius}px`,

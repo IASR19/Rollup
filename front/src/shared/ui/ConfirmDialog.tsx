@@ -112,7 +112,7 @@ export function ReviewBox({ children }: { children: ReactNode }) {
     <Box
       sx={{
         border: `1px solid ${tokens.line}`,
-        background: '#FAFBFC',
+        background: tokens.soft,
         p: 2,
         borderRadius: '6px',
         display: 'flex',

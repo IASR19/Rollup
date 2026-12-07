@@ -29,7 +29,7 @@ import { Panel } from '@/shared/ui/Layout';
 import { Pager } from '@/shared/ui/Pager';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
-import { tokens } from '@/theme/tokens';
+import { chipTones, tokens } from '@/theme/tokens';
 
 import type { ProjectOutletContext } from './ProjectLayout';
 import { SiteFormDialog } from './SiteFormDialog';
@@ -68,7 +68,7 @@ export function ActivityCell({ activity }: { activity?: SiteActivity }) {
       </Box>
       <Box sx={{ fontSize: 12, color: tokens.muted, lineHeight: 1.35 }}>
         {activity.partner?.name ?? (
-          <Box component="span" sx={{ color: '#835F00' }}>
+          <Box component="span" sx={{ color: chipTones.yellow.fg }}>
             Sem executor
           </Box>
         )}

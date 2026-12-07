@@ -17,7 +17,7 @@ export function AuthLayout({ children, labelledBy }: { children: React.ReactNode
         minHeight: '100vh',
         display: 'grid',
         gridTemplateColumns: 'minmax(380px, 44%) 1fr',
-        background: '#FFFFFF',
+        background: tokens.white,
         [t.breakpoints.down('md')]: {
           display: 'flex',
           flexDirection: 'column',
