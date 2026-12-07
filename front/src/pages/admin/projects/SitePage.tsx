@@ -24,7 +24,7 @@ function describeEvent(e: SiteHistoryItem, deliverable: string | undefined): str
       if (e.action === 'AUTO') return `${doc}${e.toState === 'TODO' ? 'liberado (documento anterior concluído)' : 'voltou a aguardar o documento anterior'}`;
       return `${doc}${e.fromState ? STATE_LABEL[e.fromState] : '—'} → ${e.toState ? STATE_LABEL[e.toState] : '—'}`;
     case 'ASSIGN':
-      return `${doc}${e.data?.to ? 'parceiro atribuído' : 'parceiro removido'}`;
+      return `${doc}${e.data?.to ? 'executor atribuído' : 'executor removido'}`;
     case 'DATES': {
       const planned = (e.data?.planned as (string | null)[] | undefined) ?? [];
       const replanned = (e.data?.replanned as (string | null)[] | undefined) ?? [];
@@ -34,7 +34,7 @@ function describeEvent(e: SiteHistoryItem, deliverable: string | undefined): str
       return `${doc}${parts.join(' · ') || 'datas alteradas'}`;
     }
     case 'FORECAST':
-      return `${doc}${e.data?.to ? `previsão do parceiro ${formatDay(e.data.to as string)}` : 'previsão do parceiro removida'}`;
+      return `${doc}${e.data?.to ? `previsão do executor ${formatDay(e.data.to as string)}` : 'previsão do executor removida'}`;
     default:
       return doc;
   }
@@ -230,7 +230,7 @@ export default function SitePage() {
                         {a.deliverableName}
                       </Box>
                       <Box sx={{ fontSize: 12, color: tokens.muted }}>
-                        {revisionLabel(a.revision)} · {a.partner?.name ?? 'sem parceiro'}
+                        {revisionLabel(a.revision)} · {a.partner?.name ?? 'sem executor'}
                       </Box>
                     </Box>
                     <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
@@ -245,7 +245,7 @@ export default function SitePage() {
                       }}
                     >
                       <div>Prazo: {formatDay(due)}</div>
-                      {a.forecastDate && <div>Previsão do parceiro: {formatDay(a.forecastDate)}</div>}
+                      {a.forecastDate && <div>Previsão do executor: {formatDay(a.forecastDate)}</div>}
                       {a.actualDate && <div>Concluído: {formatDay(a.actualDate)}</div>}
                     </Box>
                   </Box>
@@ -269,7 +269,7 @@ export default function SitePage() {
           }}
         >
           <Panel>
-            <PanelHead title="Pacote de entrada" subtitle="Referências e fotos do levantamento que o parceiro baixa para produzir." />
+            <PanelHead title="Pacote de entrada" subtitle="Referências e fotos do levantamento que o executor baixa para produzir." />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
               <UploadBox
                 target={{ purpose: 'INPUT_PACKAGE', siteId: s.id }}
@@ -361,7 +361,7 @@ export default function SitePage() {
           {confirm === 'DELETE'
             ? 'A exclusão é lógica: o histórico fica guardado. Sites com documentos já em produção não podem ser excluídos.'
             : confirm === 'PACKAGE_READY'
-              ? 'O primeiro documento fica disponível para o parceiro e o prazo de SLA começa a contar.'
+              ? 'O primeiro documento fica disponível para o executor e o prazo de SLA começa a contar.'
               : 'Documentos ainda não iniciados voltam a esperar o pacote de entrada.'}
         </ConfirmDialog>
       )}

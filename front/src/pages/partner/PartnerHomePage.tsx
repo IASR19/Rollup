@@ -94,7 +94,7 @@ export default function PartnerHomePage() {
 
   return (
     <>
-      <PageHeading eyebrow={user?.partner?.name} title="Minhas atividades" subtitle="Sites e documentos atribuídos à sua empresa, ordenados por prazo." />
+      <PageHeading eyebrow={user?.partner?.name} title="Minhas atividades" subtitle="Sites e documentos atribuídos a você, ordenados por prazo." />
       {s && (
         <StatsRail
           sx={{ mb: 2.5 }}
@@ -152,7 +152,7 @@ export default function PartnerHomePage() {
         ) : (
           <>
             <DataTable
-              ariaLabel="Atividades da empresa"
+              ariaLabel="Minhas atividades"
               columns={columns}
               rows={list.data.items}
               rowKey={(a) => a.id}

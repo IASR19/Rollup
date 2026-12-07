@@ -66,7 +66,7 @@ export function ProjectFields({ form, set, fe }: { form: ProjectForm; set: <K ex
         <TextInput label="Nome do projeto" value={form.name} onValueChange={(v) => set('name', v)} error={fieldError(fe, 'name')} required />
         <TextInput
           label="Apelido"
-          help="É o nome que o parceiro vê quando o projeto é confidencial."
+          help="É o nome que o executor vê quando o projeto é confidencial."
           value={form.nickname}
           onValueChange={(v) => set('nickname', v)}
           error={fieldError(fe, 'nickname')}
@@ -89,7 +89,7 @@ export function ProjectFields({ form, set, fe }: { form: ProjectForm; set: <K ex
       />
       <TextArea label="Observações (opcional)" rows={2} value={form.notes} onValueChange={(v) => set('notes', v)} error={fieldError(fe, 'notes')} />
       <CheckLine checked={form.confidential} onChange={(v) => set('confidential', v)}>
-        Projeto confidencial: parceiros veem só o apelido, nunca o nome nem o cliente
+        Projeto confidencial: executores veem só o apelido, nunca o nome nem o cliente
       </CheckLine>
     </>
   );
@@ -144,7 +144,7 @@ export default function ProjectsPage() {
               {p.confidential && <EyeOff size={14} aria-label="Confidencial" />}
             </Box>
           }
-          sub={p.confidential ? `Parceiros veem: ${p.nickname}` : p.nickname}
+          sub={p.confidential ? `Executores veem: ${p.nickname}` : p.nickname}
         />
       ),
     },

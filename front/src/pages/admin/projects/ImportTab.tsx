@@ -588,7 +588,7 @@ export default function ImportTab() {
                 },
               ]}
             />
-            <Note tone="green">Os sites novos já têm os documentos do pipeline criados. Próximo passo: atribuir parceiros e marcar os pacotes de entrada como prontos.</Note>
+            <Note tone="green">Os sites novos já têm os documentos do pipeline criados. Próximo passo: atribuir executores e marcar os pacotes de entrada como prontos.</Note>
             <Box sx={{ display: 'flex', gap: 1.25, flexWrap: 'wrap' }}>
               <Button variant="cta" onClick={() => navigate(`/admin/projetos/${project.id}`)}>
                 Ver sites do projeto

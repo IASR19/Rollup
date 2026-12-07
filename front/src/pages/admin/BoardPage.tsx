@@ -57,7 +57,7 @@ const CardBody = memo(function CardBody({ card, dragging = false }: { card: Acti
       <Box sx={{ color: tokens.muted, fontSize: 12 }}>
         {card.deliverable.code} · {card.site.city ? `${card.site.city}/${card.site.uf}` : card.site.uf}
       </Box>
-      <Box sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>{card.partner?.name ?? <em>sem parceiro</em>}</Box>
+      <Box sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>{card.partner?.name ?? <em>sem executor</em>}</Box>
       <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.75, alignItems: 'center' }}>
         {card.dueDate && (
           <Box component="span" sx={{ fontSize: 11.5, color: card.overdue ? tokens.danger : tokens.muted, fontWeight: card.overdue ? 700 : 500 }}>
@@ -259,10 +259,10 @@ export default function BoardPage() {
             options={[{ value: '', label: 'Todos' }, ...pipeline.map((p) => ({ value: p.id, label: p.name }))]}
           />
           <SelectInput
-            label="Parceiro"
+            label="Executor"
             value={params.get('partnerId') ?? ''}
             onValueChange={(v) => setParam('partnerId', v)}
-            options={[{ value: '', label: 'Todos' }, { value: 'none', label: 'Sem parceiro' }, ...(lookups.data?.partners ?? []).map((p) => ({ value: p.id, label: p.name }))]}
+            options={[{ value: '', label: 'Todos' }, { value: 'none', label: 'Sem executor' }, ...(lookups.data?.partners ?? []).map((p) => ({ value: p.id, label: p.name }))]}
           />
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
             <Box component="label" htmlFor="board-search" sx={{ fontSize: 13, fontWeight: 600, color: tokens.label }}>

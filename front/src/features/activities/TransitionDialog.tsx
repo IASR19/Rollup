@@ -66,7 +66,7 @@ export function TransitionDialog({
     return (
       <FormDialog
         title={title}
-        subtitle={`A atividade volta para "Em andamento" na ${next}. O parceiro precisa enviar um arquivo novo para entregar de novo.`}
+        subtitle={`A atividade volta para "Em andamento" na ${next}. O executor precisa enviar um arquivo novo para entregar de novo.`}
         onClose={onClose}
         onSubmit={submit}
         busy={transition.isPending}

@@ -102,7 +102,7 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
     <Panel>
       <PanelHead
         title="Pipeline de documentos"
-        subtitle="Ordem de produção de cada site e SLA em dias úteis, contado a partir de quando o documento fica disponível ao parceiro."
+        subtitle="Ordem de produção de cada site e SLA em dias úteis, contado a partir de quando o documento fica disponível ao executor."
       />
       <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {items.map((item, i) => (

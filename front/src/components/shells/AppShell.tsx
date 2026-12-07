@@ -52,7 +52,7 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
         },
         {
           to: '/admin/parceiros',
-          label: 'Parceiros',
+          label: 'Executores',
           icon: <Building2 {...iconProps} />,
         },
         {

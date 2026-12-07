@@ -68,7 +68,7 @@ export default function ProjectLayout() {
                 tone="yellow"
                 label={
                   <>
-                    <EyeOff size={13} /> Confidencial · parceiros veem “{p.nickname}”
+                    <EyeOff size={13} /> Confidencial · executores veem “{p.nickname}”
                   </>
                 }
               />

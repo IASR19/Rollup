@@ -1,19 +1,27 @@
 import type { Role } from '@/shared/api/client';
 
-export type PartnerKind = 'COMPANY' | 'INDIVIDUAL';
 export type UserStatus = 'PENDING' | 'ACTIVE' | 'LOCKED' | 'INACTIVE';
 
+/** Executor: the person activities are assigned to (PARTNER role), optionally linked to a company. */
 export interface PartnerRow {
   id: string;
   name: string;
-  kind: PartnerKind;
   document: string | null;
-  contactEmail: string | null;
+  company: { id: string; name: string; document: string | null } | null;
   contactPhone: string | null;
   notes: string | null;
   active: boolean;
-  userCount: number;
+  login: { userId: string; email: string; status: UserStatus; lastLoginAt: string | null } | null;
   createdAt: string;
+}
+
+export interface CompanyRow {
+  id: string;
+  name: string;
+  document: string | null;
+  notes: string | null;
+  active: boolean;
+  executors: number;
 }
 
 export interface UserRow {
@@ -38,11 +46,6 @@ export interface AccessLink {
   expiresAt: string;
   emailSent: boolean;
 }
-
-export const PARTNER_KIND_LABEL: Record<PartnerKind, string> = {
-  COMPANY: 'Empresa',
-  INDIVIDUAL: 'Profissional PJ',
-};
 
 export function formatDocument(doc: string | null): string {
   if (!doc) return '—';

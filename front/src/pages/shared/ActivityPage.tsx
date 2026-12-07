@@ -29,7 +29,7 @@ function describe(e: ActivityHistoryItem): string {
       if (e.action === 'CLIENT_RETURN') return `Devolvido pelo cliente (${revisionLabel(e.revision)})`;
       return `${e.fromState ? STATE_LABEL[e.fromState] : '—'} → ${e.toState ? STATE_LABEL[e.toState] : '—'}`;
     case 'ASSIGN':
-      return e.data === null ? 'Empresa responsável definida' : e.data.to ? 'Empresa responsável alterada' : 'Empresa responsável removida';
+      return e.data === null ? 'Executor definido' : e.data.to ? 'Executor alterado' : 'Executor removido';
     case 'DATES': {
       if (e.action === 'ACTUAL') {
         const actual = (e.data?.actual as (string | null)[] | undefined) ?? [];
@@ -153,12 +153,12 @@ function PlanningDialog({ activity, onClose }: { activity: ActivityDetail; onClo
       maxWidth={520}
     >
       <SelectInput
-        label="Empresa responsável"
+        label="Executor"
         value={partnerId}
         onValueChange={setPartnerId}
         disabled={!canReassign}
-        help={canReassign ? undefined : 'Depois da entrega a empresa não muda.'}
-        options={[{ value: '', label: 'Sem parceiro' }, ...partners.map((p) => ({ value: p.id, label: p.name }))]}
+        help={canReassign ? undefined : 'Depois da entrega o executor não muda.'}
+        options={[{ value: '', label: 'Sem executor' }, ...partners.map((p) => ({ value: p.id, label: p.name }))]}
       />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
         <TextInput label="Data planejada" type="date" value={planned} onValueChange={setPlanned} />
@@ -324,7 +324,7 @@ export default function ActivityPage() {
               <Between label="SLA" value={formatDay(a.slaDueDate)} strong={false} />
               <Between label="Planejado" value={formatDay(a.plannedDate)} strong={false} />
               {a.replannedDate && <Between label="Replanejado" value={formatDay(a.replannedDate)} strong={false} />}
-              <Between label="Previsão do parceiro" value={formatDay(a.forecastDate)} strong={false} />
+              <Between label="Previsão do executor" value={formatDay(a.forecastDate)} strong={false} />
               {a.actualDate && <Between label="Concluído (data real)" value={formatDay(a.actualDate)} />}
               <Between label="Disponível desde" value={a.availableAt ? formatDateTime(a.availableAt) : '—'} strong={false} />
               {a.startedAt && <Between label="Iniciado em" value={formatDateTime(a.startedAt)} strong={false} />}

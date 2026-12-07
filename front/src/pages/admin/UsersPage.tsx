@@ -5,7 +5,9 @@ import { type FormEvent, useState } from 'react';
 
 import { useAuth } from '@/context/AuthContext';
 import { AccessLinkDialog } from '@/features/admin/AccessLinkDialog';
-import type { AccessLink, PartnerRow, UserRow, UsersResponse, UserStatus } from '@/features/admin/types';
+import { Link as RouterLink } from 'react-router-dom';
+
+import type { AccessLink, UserRow, UsersResponse, UserStatus } from '@/features/admin/types';
 import { formatDateTime } from '@/lib/format';
 import { ROLE_LABEL } from '@/lib/roles';
 import { api, ApiError, errorMessage, type Role } from '@/shared/api/client';
@@ -25,10 +27,6 @@ const STATUS: Record<UserStatus, { label: string; tone: Tone }> = {
 };
 
 const ROLE_OPTIONS: { value: Role; label: string }[] = [
-  {
-    value: 'PARTNER',
-    label: 'Parceiro — executa as atividades atribuídas à empresa',
-  },
   { value: 'ADMIN', label: 'Administrador — acesso total' },
   { value: 'PMO', label: 'PMO — somente leitura de painéis e relatórios' },
 ];
@@ -37,20 +35,17 @@ interface FormState {
   name: string;
   email: string;
   role: Role | '';
-  partnerId: string;
   active: boolean;
 }
 
 function UserFormDialog({
   open,
   editing,
-  partners,
   onClose,
   onCreated,
 }: {
   open: boolean;
   editing: UserRow | null;
-  partners: PartnerRow[];
   onClose: () => void;
   onCreated: (user: UserRow, link: AccessLink) => void;
 }) {
@@ -63,23 +58,21 @@ function UserFormDialog({
           name: editing.name,
           email: editing.email,
           role: editing.role,
-          partnerId: editing.partner?.id ?? '',
           active: editing.active,
         }
-      : { name: '', email: '', role: '', partnerId: '', active: true },
+      : { name: '', email: '', role: '', active: true },
   );
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
   const isSelf = editing?.id === me?.id;
+  const isExecutor = editing?.role === 'PARTNER';
 
   const save = useMutation({
     mutationFn: async () => {
-      const partnerId = form.role === 'PARTNER' ? form.partnerId || null : null;
       if (editing) {
         return {
           user: await api.patch<UserRow>(`/users/${editing.id}`, {
             name: form.name,
-            role: form.role,
-            partnerId,
+            ...(isExecutor ? {} : { role: form.role }),
             active: form.active,
           }),
         };
@@ -88,7 +81,6 @@ function UserFormDialog({
         name: form.name,
         email: form.email,
         role: form.role,
-        partnerId,
       });
     },
     onSuccess: async (res) => {
@@ -100,7 +92,6 @@ function UserFormDialog({
   });
 
   const fe = save.error instanceof ApiError ? save.error.fieldErrors : undefined;
-  const activePartners = partners.filter((p) => p.active || p.id === form.partnerId);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate();
@@ -125,7 +116,11 @@ function UserFormDialog({
         </Box>
         {!editing && (
           <Typography sx={{ fontSize: 14, color: 'text.secondary', mt: -1 }}>
-            A pessoa recebe um link para criar a própria senha. Você também pode copiar o link e enviar.
+            A pessoa recebe um link para criar a própria senha. Executores são cadastrados em{' '}
+            <Box component={RouterLink} to="/admin/parceiros" sx={{ color: 'inherit', fontWeight: 600 }}>
+              Executores
+            </Box>
+            .
           </Typography>
         )}
         {save.isError && !fe && <Note tone="red">{errorMessage(save.error)}</Note>}
@@ -140,28 +135,18 @@ function UserFormDialog({
           help={editing ? 'O e-mail é o login e não pode ser alterado.' : undefined}
           required
         />
-        <SelectInput
-          label="Perfil"
-          value={form.role}
-          placeholder="Escolha o perfil"
-          options={ROLE_OPTIONS}
-          onValueChange={(v) => set('role', v as Role)}
-          disabled={isSelf}
-          help={isSelf ? 'Você não pode alterar o próprio perfil.' : undefined}
-          error={fieldError(fe, 'role')}
-        />
-        {form.role === 'PARTNER' && (
+        {isExecutor ? (
+          <Note>Login de executor. Nome, e-mail e empresa são editados em Executores.</Note>
+        ) : (
           <SelectInput
-            label="Empresa parceira"
-            value={form.partnerId}
-            placeholder={activePartners.length ? 'Escolha a empresa' : 'Cadastre um parceiro primeiro'}
-            options={activePartners.map((p) => ({
-              value: p.id,
-              label: p.name,
-            }))}
-            onValueChange={(v) => set('partnerId', v)}
-            help="Todas as pessoas da empresa veem as atividades atribuídas a ela."
-            error={fieldError(fe, 'partnerId')}
+            label="Perfil"
+            value={form.role}
+            placeholder="Escolha o perfil"
+            options={ROLE_OPTIONS}
+            onValueChange={(v) => set('role', v as Role)}
+            disabled={isSelf}
+            help={isSelf ? 'Você não pode alterar o próprio perfil.' : undefined}
+            error={fieldError(fe, 'role')}
           />
         )}
         {editing && !isSelf && (
@@ -183,7 +168,7 @@ function UserFormDialog({
           <Button variant="outline" onClick={onClose} disabled={save.isPending}>
             Cancelar
           </Button>
-          <Button type="submit" variant="cta" disabled={save.isPending || !form.name || !form.email || !form.role || (form.role === 'PARTNER' && !form.partnerId)}>
+          <Button type="submit" variant="cta" disabled={save.isPending || !form.name || !form.email || !form.role}>
             {save.isPending ? 'Salvando' : editing ? 'Salvar alterações' : 'Convidar'}
           </Button>
         </Box>
@@ -202,10 +187,6 @@ export default function UsersPage() {
     queryKey: ['users'],
     queryFn: () => api.get<UsersResponse>('/users'),
   });
-  const partners = useQuery({
-    queryKey: ['partners'],
-    queryFn: () => api.get<{ items: PartnerRow[] }>('/partners'),
-  });
 
   const newLink = useMutation({
     mutationFn: (u: UserRow) => api.post<AccessLink>(`/users/${u.id}/access-link`).then((l) => ({ name: u.name, link: l })),
@@ -221,11 +202,6 @@ export default function UsersPage() {
       render: (u) => <CellTitle title={u.name} sub={u.email} />,
     },
     { key: 'role', header: 'Perfil', render: (u) => ROLE_LABEL[u.role] },
-    {
-      key: 'partner',
-      header: 'Empresa',
-      render: (u) => u.partner?.name ?? '—',
-    },
     {
       key: 'status',
       header: 'Situação',
@@ -276,7 +252,7 @@ export default function UsersPage() {
       <PageHeading
         eyebrow="Administração"
         title="Usuários"
-        subtitle="Quem entra na Rollup. Parceiros veem apenas o que é da própria empresa; o PMO só consulta painéis e relatórios."
+        subtitle="Quem entra na Rollup. Executores veem apenas as próprias atividades; o PMO só consulta painéis e relatórios."
         actions={
           <Button
             variant="cta"
@@ -303,7 +279,7 @@ export default function UsersPage() {
                 value: String(users.data.summary.admins),
               },
               {
-                label: 'Parceiros',
+                label: 'Executores',
                 value: String(users.data.summary.partners),
               },
               { label: 'PMO', value: String(users.data.summary.pmo) },
@@ -318,15 +294,7 @@ export default function UsersPage() {
           </Panel>
         </Box>
       )}
-      {formOpen && (
-        <UserFormDialog
-          open={formOpen}
-          editing={editing}
-          partners={partners.data?.items ?? []}
-          onClose={() => setFormOpen(false)}
-          onCreated={(u, l) => setLink({ name: u.name, link: l })}
-        />
-      )}
+      {formOpen && <UserFormDialog open={formOpen} editing={editing} onClose={() => setFormOpen(false)} onCreated={(u, l) => setLink({ name: u.name, link: l })} />}
       <AccessLinkDialog link={link?.link ?? null} name={link?.name ?? ''} onClose={() => setLink(null)} />
     </>
   );

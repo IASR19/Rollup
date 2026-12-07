@@ -57,7 +57,7 @@ export function ActivityCell({ activity }: { activity?: SiteActivity }) {
       <Box sx={{ fontSize: 12, color: tokens.muted, lineHeight: 1.35 }}>
         {activity.partner?.name ?? (
           <Box component="span" sx={{ color: '#835F00' }}>
-            Sem parceiro
+            Sem executor
           </Box>
         )}
         {due && (
@@ -146,7 +146,7 @@ function BulkDialog({
       },
       PACKAGE_READY: {
         title: 'Marcar pacote de entrada como pronto?',
-        body: `${count}. O primeiro documento de cada site fica disponível para o parceiro e o prazo de SLA começa a contar.`,
+        body: `${count}. O primeiro documento de cada site fica disponível para o executor e o prazo de SLA começa a contar.`,
         label: 'Marcar como pronto',
         danger: false,
       },
@@ -178,7 +178,7 @@ function BulkDialog({
       title={
         {
           SET_TARGET: 'Definir meta',
-          ASSIGN_PARTNER: 'Atribuir parceiro',
+          ASSIGN_PARTNER: 'Atribuir executor',
           SET_DATES: 'Datas planejadas',
         }[kind]
       }
@@ -209,14 +209,14 @@ function BulkDialog({
       {kind === 'ASSIGN_PARTNER' && (
         <>
           <SelectInput
-            label="Parceiro"
+            label="Executor"
             value={partnerId}
-            placeholder="Escolha o parceiro"
-            options={[{ value: 'none', label: 'Remover parceiro' }, ...(lookups.data?.partners ?? []).filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }))]}
+            placeholder="Escolha o executor"
+            options={[{ value: 'none', label: 'Remover executor' }, ...(lookups.data?.partners ?? []).filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }))]}
             onValueChange={setPartnerId}
           />
           <SelectInput label="Documento" value={deliverable} options={deliverableOptions} onValueChange={setDeliverable} />
-          <Note>Documentos já entregues ou em revisão mantêm o parceiro atual.</Note>
+          <Note>Documentos já entregues ou em revisão mantêm o executor atual.</Note>
         </>
       )}
       {kind === 'SET_DATES' && (
@@ -423,12 +423,12 @@ export default function SitesTab() {
             ]}
           />
           <SelectInput
-            label="Parceiro"
+            label="Executor"
             value={filters.partnerId ?? ''}
             onValueChange={(v) => setFilter('partnerId', v)}
             options={[
               { value: '', label: 'Todos' },
-              { value: 'none', label: 'Sem parceiro' },
+              { value: 'none', label: 'Sem executor' },
               ...(lookups.data?.partners ?? []).map((p) => ({
                 value: p.id,
                 label: p.name,
@@ -519,7 +519,7 @@ export default function SitesTab() {
               Meta
             </Button>
             <Button size="small" variant="outline" startIcon={<UserRound size={15} />} onClick={() => setBulk('ASSIGN_PARTNER')}>
-              Parceiro
+              Executor
             </Button>
             <Button size="small" variant="outline" startIcon={<CalendarDays size={15} />} onClick={() => setBulk('SET_DATES')}>
               Datas
@@ -547,7 +547,7 @@ export default function SitesTab() {
               gap: 0.75,
             }}
           >
-            <CheckCheck size={15} /> Marque sites para definir meta, parceiro, datas ou pacote em massa.
+            <CheckCheck size={15} /> Marque sites para definir meta, executor, datas ou pacote em massa.
           </Box>
         )}
         <Button variant="outline" startIcon={<Plus />} onClick={() => setCreating(true)}>

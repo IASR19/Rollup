@@ -106,11 +106,11 @@ export default function AdminHomePage() {
           <StatsRail
             items={[
               {
-                label: 'Parceiros ativos',
+                label: 'Executores ativos',
                 value: String(partners.data.items.filter((p) => p.active).length),
               },
               {
-                label: 'Pessoas de parceiros',
+                label: 'Executores com login',
                 value: String(users.data.summary.partners),
               },
               {
@@ -144,12 +144,12 @@ export default function AdminHomePage() {
                     maxWidth: 620,
                   }}
                 >
-                  Os projetos, a demanda do cliente e o andamento de cada site entram aqui na próxima etapa. Por enquanto, deixe parceiros e pessoas cadastrados.
+                  Os projetos, a demanda do cliente e o andamento de cada site entram aqui na próxima etapa. Por enquanto, deixe executores e pessoas cadastrados.
                 </Typography>
               </Box>
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
                 <Button component={RouterLink} to="/admin/parceiros" variant="outline" endIcon={<ArrowRight />}>
-                  Parceiros
+                  Executores
                 </Button>
                 <Button component={RouterLink} to="/admin/usuarios" variant="outline" endIcon={<ArrowRight />}>
                   Usuários
