@@ -189,6 +189,8 @@ export interface SessionUser {
   role: Role;
   /** Partner company (PARTNER users only). */
   partner: { id: string; name: string } | null;
+  /** Temporary password (set by the admin): the app only offers "Trocar senha" until it changes. */
+  mustChangePassword: boolean;
 }
 
 export const api = {

@@ -19,6 +19,7 @@ export function FormDialog({
   submitDisabled = false,
   submitVariant = 'cta',
   maxWidth = 620,
+  cancelLabel = 'Cancelar',
   children,
 }: {
   title: ReactNode;
@@ -33,6 +34,8 @@ export function FormDialog({
   submitDisabled?: boolean;
   submitVariant?: 'cta' | 'danger' | 'contained';
   maxWidth?: number;
+  /** null hides the button (result dialogs that only need "Concluir"). */
+  cancelLabel?: string | null;
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -75,9 +78,11 @@ export function FormDialog({
             flexWrap: 'wrap',
           }}
         >
-          <Button variant="outline" onClick={onClose} disabled={busy}>
-            Cancelar
-          </Button>
+          {cancelLabel !== null && (
+            <Button variant="outline" onClick={onClose} disabled={busy}>
+              {cancelLabel}
+            </Button>
+          )}
           <Button type="submit" variant={submitVariant} disabled={busy || submitDisabled}>
             {busy ? busyLabel : submitLabel}
           </Button>

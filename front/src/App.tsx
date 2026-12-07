@@ -7,6 +7,8 @@ import { LoadingBlock } from '@/shared/ui/States';
 // Pages are lazy-loaded: each area ships in its own chunk.
 const LoginPage = lazy(() => import('@/pages/auth/LoginPage'));
 const AccessPage = lazy(() => import('@/pages/auth/AccessPage'));
+const ChangePasswordPage = lazy(() => import('@/pages/auth/ChangePasswordPage'));
+const SignupPage = lazy(() => import('@/pages/auth/SignupPage'));
 const AppShell = lazy(() => import('@/components/shells/AppShell'));
 const AdminHomePage = lazy(() => import('@/pages/admin/AdminHomePage'));
 const UsersPage = lazy(() => import('@/pages/admin/UsersPage'));
@@ -25,7 +27,8 @@ const PmoHomePage = lazy(() => import('@/pages/pmo/PmoHomePage'));
 
 /**
  * Route map. UX guards only — every permission is enforced again by the API.
- * /entrar · /acesso/:token (invitation / new password) · /admin · /parceiro · /pmo
+ * /entrar · /acesso/:token (invitation / new password) · /cadastro/:token (shared executor sign-up)
+ * /trocar-senha (temporary password) · /admin · /parceiro · /pmo
  */
 export function App() {
   return (
@@ -33,6 +36,8 @@ export function App() {
       <Routes>
         <Route path="entrar" element={<LoginPage />} />
         <Route path="acesso/:token" element={<AccessPage />} />
+        <Route path="cadastro/:token" element={<SignupPage />} />
+        <Route path="trocar-senha" element={<ChangePasswordPage />} />
 
         <Route element={<RequireRole roles={['ADMIN']} />}>
           <Route path="admin" element={<AppShell />}>

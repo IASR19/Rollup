@@ -1,10 +1,11 @@
 import { Box, Button, Dialog, IconButton, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Pencil, UserPlus, X } from 'lucide-react';
+import { KeyRound, LockKeyhole, Pencil, UserPlus, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
 import { useAuth } from '@/context/AuthContext';
 import { AccessLinkDialog } from '@/features/admin/AccessLinkDialog';
+import { SetPasswordDialog } from '@/features/admin/SetPasswordDialog';
 import { Link as RouterLink } from 'react-router-dom';
 
 import type { AccessLink, UserRow, UsersResponse, UserStatus } from '@/features/admin/types';
@@ -22,6 +23,7 @@ import type { Tone } from '@/theme/tokens';
 const STATUS: Record<UserStatus, { label: string; tone: Tone }> = {
   ACTIVE: { label: 'Ativo', tone: 'green' },
   PENDING: { label: 'Aguardando 1º acesso', tone: 'yellow' },
+  TEMPORARY: { label: 'Senha provisória', tone: 'blue' },
   LOCKED: { label: 'Bloqueado temporariamente', tone: 'red' },
   INACTIVE: { label: 'Inativo', tone: 'neutral' },
 };
@@ -182,6 +184,8 @@ export default function UsersPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<UserRow | null>(null);
   const [link, setLink] = useState<{ name: string; link: AccessLink } | null>(null);
+  const [passwordFor, setPasswordFor] = useState<UserRow | null>(null);
+  const { user: me } = useAuth();
 
   const users = useQuery({
     queryKey: ['users'],
@@ -229,6 +233,11 @@ export default function UsersPage() {
               title={u.status === 'PENDING' ? 'Gerar novo convite' : 'Gerar link para nova senha (também desbloqueia)'}
             >
               {u.status === 'PENDING' ? 'Novo convite' : 'Link de acesso'}
+            </Button>
+          )}
+          {u.active && u.id !== me?.id && (
+            <Button size="small" variant="outline" startIcon={<LockKeyhole />} onClick={() => setPasswordFor(u)}>
+              Definir senha
             </Button>
           )}
           <Button
@@ -296,6 +305,7 @@ export default function UsersPage() {
       )}
       {formOpen && <UserFormDialog open={formOpen} editing={editing} onClose={() => setFormOpen(false)} onCreated={(u, l) => setLink({ name: u.name, link: l })} />}
       <AccessLinkDialog link={link?.link ?? null} name={link?.name ?? ''} onClose={() => setLink(null)} />
+      {passwordFor && <SetPasswordDialog userId={passwordFor.id} name={passwordFor.name} onClose={() => setPasswordFor(null)} />}
     </>
   );
 }

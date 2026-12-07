@@ -13,6 +13,8 @@ export function RequireRole({ roles }: { roles: Role[] }) {
   const location = useLocation();
   if (loading) return <LoadingBlock label="Carregando sessão" fullHeight />;
   if (!user) return <Navigate to="/entrar" replace state={{ from: location.pathname }} />;
+  // Temporary password: nothing else works on the server until it is changed.
+  if (user.mustChangePassword) return <Navigate to="/trocar-senha" replace />;
   if (!roles.includes(user.role)) return <Navigate to={homeForRole(user.role)} replace />;
   return <Outlet />;
 }
