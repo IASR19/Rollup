@@ -1,9 +1,10 @@
 import { Box, Button, Dialog, IconButton, Tab, Tabs, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, KeyRound, Link2, Pencil, Plus, UserPlus, X } from 'lucide-react';
+import { Building2, KeyRound, Link2, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
+import { DeleteUserDialog } from '@/features/admin/DeleteUserDialog';
 import { SetPasswordDialog } from '@/features/admin/SetPasswordDialog';
 import { CreateSignupLinkDialog, SignupLinksTab } from '@/features/admin/SignupLinks';
 import { type TemporaryAccess, TemporaryPasswordDialog } from '@/features/admin/TemporaryPasswordDialog';
@@ -220,6 +221,7 @@ function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCre
   const [choosing, setChoosing] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [passwordFor, setPasswordFor] = useState<PartnerRow | null>(null);
+  const [deleting, setDeleting] = useState<PartnerRow | null>(null);
   const partners = useQuery({ queryKey: ['partners'], queryFn: () => api.get<{ items: PartnerRow[] }>('/partners') });
 
   const columns: Column<PartnerRow>[] = [
@@ -261,6 +263,11 @@ function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCre
           <Button size="small" variant="outline" startIcon={<Pencil />} onClick={() => setDialog({ editing: p })}>
             Editar
           </Button>
+          {p.login && (
+            <IconButton size="small" aria-label={`Excluir ${p.name}`} title="Excluir executor" onClick={() => setDeleting(p)}>
+              <Trash2 size={16} />
+            </IconButton>
+          )}
         </Box>
       ),
     },
@@ -304,6 +311,10 @@ function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCre
       {dialog && <ExecutorDialog editing={dialog.editing} companies={companies} onClose={() => setDialog(null)} onCreated={onCreated} />}
       {linkOpen && <CreateSignupLinkDialog companies={companies} onClose={() => setLinkOpen(false)} />}
       {passwordFor?.login && <SetPasswordDialog userId={passwordFor.login.userId} name={passwordFor.name} onClose={() => setPasswordFor(null)} />}
+      <DeleteUserDialog
+        target={deleting?.login ? { userId: deleting.login.userId, name: deleting.name, executor: true } : null}
+        onClose={() => setDeleting(null)}
+      />
     </>
   );
 }

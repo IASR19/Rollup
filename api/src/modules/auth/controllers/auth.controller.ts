@@ -7,7 +7,11 @@ import { Permission } from '../../../common/auth/permissions';
 import { ClsUser } from '../../../common/types/cls-user';
 import { SignupDto } from '../../partners/dto/partner.dto';
 import { PartnersService } from '../../partners/partners.service';
-import { AcceptAccessDto, ChangePasswordDto } from '../../users/dto/user.dto';
+import {
+  AcceptAccessDto,
+  ChangePasswordDto,
+  ConfirmPasswordChangeDto,
+} from '../../users/dto/user.dto';
 import { REFRESH_COOKIE } from '../auth.constants';
 import { clearSessionCookies, setSessionCookies } from '../auth.cookies';
 import { CurrentUser, RequirePermissions } from '../decorators/permissions.decorator';
@@ -113,7 +117,39 @@ export class AuthController {
     return { accessToken: session.accessToken, user: session.user };
   }
 
-  /** Own password change (every role). Other sessions end; this one is renewed. */
+  /** Own password change, step 1 (every role): e-mails a confirmation code. */
+  @ApiBearerAuth()
+  @RequirePermissions(Permission.SESSION)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('password/code')
+  @HttpCode(200)
+  requestPasswordCode(@CurrentUser() user: ClsUser) {
+    return this.auth.requestPasswordCode(user.id);
+  }
+
+  /** Own password change, step 2: the e-mailed code confirms it. Other sessions end. */
+  @ApiBearerAuth()
+  @RequirePermissions(Permission.SESSION)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('password/confirm')
+  @HttpCode(200)
+  async confirmPasswordChange(
+    @Body() dto: ConfirmPasswordChangeDto,
+    @CurrentUser() user: ClsUser,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<SessionResponseDto> {
+    const session = await this.auth.confirmPasswordChange(
+      user.id,
+      dto.code,
+      dto.newPassword,
+      req.cookies?.[REFRESH_COOKIE],
+    );
+    setSessionCookies(res, session.refreshToken, session.remember);
+    return { accessToken: session.accessToken, user: session.user };
+  }
+
+  /** First access: the temporary password is replaced by the person's own. */
   @ApiBearerAuth()
   @RequirePermissions(Permission.SESSION)
   @AllowPendingPassword()

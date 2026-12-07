@@ -9,7 +9,10 @@ import { Company } from './company.entity';
  * informative (decision I41). The table keeps the original "partners" name: it is the PARTNER role.
  */
 @Entity('partners')
-@Index('UQ_partners_document', ['document'], { unique: true, where: 'document IS NOT NULL' })
+@Index('UQ_partners_document', ['document'], {
+  unique: true,
+  where: 'document IS NOT NULL AND deleted_at IS NULL',
+})
 @Index('IDX_partners_active', ['active'])
 @Index('IDX_partners_company', ['companyId'])
 export class Partner extends BaseEntity {

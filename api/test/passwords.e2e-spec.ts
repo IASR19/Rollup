@@ -1,6 +1,7 @@
 import type { Response } from 'supertest';
 
 import { UserRole } from '../src/common/types/cls-user';
+import { MailMessage, MailService } from '../src/modules/mail/mail.service';
 import {
   allKeys,
   createPartner,
@@ -36,59 +37,155 @@ describe('Passwords: own change and admin reset (e2e)', () => {
     await teardown(ctx);
   });
 
-  it('a user changes their own password: other sessions end, this one goes on', async () => {
-    const partner = await createPartner(ctx);
-    const me = await userSession(ctx, UserRole.PARTNER, partner.id);
-    const otherDevice = await login(ctx.app, me.email, TEST_PASSWORD);
+  /** Captures the e-mails the app sends (as if Resend were on) and returns the last code. */
+  function captureMail() {
+    const mail = ctx.app.get(MailService);
+    const sent: MailMessage[] = [];
+    const enabled = jest.spyOn(mail, 'enabled', 'get').mockReturnValue(true);
+    const send = jest.spyOn(mail, 'send').mockImplementation((m) => {
+      sent.push(m);
+      return Promise.resolve(true);
+    });
+    return {
+      sent,
+      code: () => /\b(\d{6})\b/.exec(sent[sent.length - 1]?.text ?? '')?.[1] ?? '',
+      fail: () => send.mockResolvedValue(false),
+      restore: () => {
+        enabled.mockRestore();
+        send.mockRestore();
+      },
+    };
+  }
 
-    const wrong = await http(ctx.app, me.session)
-      .post('/auth/password')
-      .send({ currentPassword: 'nao-e-essa-1', newPassword: 'NovaSenha2027' });
-    expect(wrong.status).toBe(400);
-    expect(wrong.body.errorCode).toBe('PASSWORD_INCORRECT');
+  it('own password change is confirmed by a code sent by e-mail', async () => {
+    const mail = captureMail();
+    try {
+      const partner = await createPartner(ctx);
+      const me = await userSession(ctx, UserRole.PARTNER, partner.id);
+      const otherDevice = await login(ctx.app, me.email, TEST_PASSWORD);
 
-    const weak = await http(ctx.app, me.session)
-      .post('/auth/password')
-      .send({ currentPassword: TEST_PASSWORD, newPassword: 'curta' });
-    expect(weak.status).toBe(400);
+      // Without the code the current-password route is refused (it is only for first access).
+      const direct = await http(ctx.app, me.session)
+        .post('/auth/password')
+        .send({ currentPassword: TEST_PASSWORD, newPassword: 'NovaSenha2027' });
+      expect(direct.status).toBe(400);
+      expect(direct.body.errorCode).toBe('PASSWORD_CODE_REQUIRED');
 
-    const ok = await http(ctx.app, me.session)
-      .post('/auth/password')
-      .send({ currentPassword: TEST_PASSWORD, newPassword: 'NovaSenha2027' })
-      .expect(200);
-    expect(ok.body.accessToken).toEqual(expect.any(String));
-    expect(allKeys(ok.body).has('passwordHash')).toBe(false);
+      const asked = await http(ctx.app, me.session).post('/auth/password/code').expect(200);
+      expect(asked.body.email).toBe(me.email);
+      const codes = mail.sent.filter((m) => m.subject.startsWith('Código'));
+      expect(codes).toHaveLength(1);
+      expect(codes[0].to).toBe(me.email);
+      const code = mail.code();
+      expect(code).toMatch(/^\d{6}$/);
+      // Only a hash is stored.
+      const stored = await ctx.ds.query(
+        `SELECT code_hash FROM password_change_codes WHERE user_id = $1`,
+        [me.id],
+      );
+      expect(stored[0].code_hash).not.toContain(code);
 
-    // The renewed token works; the old one and the other device do not.
-    await http(ctx.app, { ...me.session, token: ok.body.accessToken })
-      .get('/auth/me')
-      .expect(200);
-    expect((await http(ctx.app, me.session).get('/auth/me')).status).toBe(401);
-    expect((await http(ctx.app, otherDevice).get('/auth/me')).status).toBe(401);
+      // A second request within a minute is refused.
+      const again = await http(ctx.app, me.session).post('/auth/password/code');
+      expect(again.status).toBe(429);
+      expect(again.body.errorCode).toBe('PASSWORD_CODE_TOO_SOON');
 
-    await expect(login(ctx.app, me.email, TEST_PASSWORD)).rejects.toThrow();
-    await login(ctx.app, me.email, 'NovaSenha2027');
+      const wrongCode = code === '000000' ? '111111' : '000000';
+      const wrong = await http(ctx.app, me.session)
+        .post('/auth/password/confirm')
+        .send({ code: wrongCode, newPassword: 'NovaSenha2027' });
+      expect(wrong.status).toBe(400);
+      expect(wrong.body.errorCode).toBe('PASSWORD_CODE_INVALID');
+
+      const weak = await http(ctx.app, me.session)
+        .post('/auth/password/confirm')
+        .send({ code, newPassword: 'curta' });
+      expect(weak.status).toBe(400);
+
+      const ok = await http(ctx.app, me.session)
+        .post('/auth/password/confirm')
+        .send({ code, newPassword: 'NovaSenha2027' })
+        .expect(200);
+      expect(allKeys(ok.body).has('passwordHash')).toBe(false);
+
+      // The renewed token works; the old one and the other device do not; the code is spent.
+      const renewed = { ...me.session, token: ok.body.accessToken as string };
+      await http(ctx.app, renewed).get('/auth/me').expect(200);
+      expect((await http(ctx.app, me.session).get('/auth/me')).status).toBe(401);
+      expect((await http(ctx.app, otherDevice).get('/auth/me')).status).toBe(401);
+      const reuse = await http(ctx.app, renewed)
+        .post('/auth/password/confirm')
+        .send({ code, newPassword: 'OutraSenha2027' });
+      expect(reuse.body.errorCode).toBe('PASSWORD_CODE_INVALID');
+
+      await expect(login(ctx.app, me.email, TEST_PASSWORD)).rejects.toThrow();
+      await login(ctx.app, me.email, 'NovaSenha2027');
+    } finally {
+      mail.restore();
+    }
   });
 
-  it('wrong current passwords lock the account like failed logins do', async () => {
+  it('a code allows a few attempts, and a failed e-mail voids it', async () => {
+    const mail = captureMail();
+    try {
+      const pmo = await userSession(ctx, UserRole.PMO);
+      await http(ctx.app, pmo.session).post('/auth/password/code').expect(200);
+      const code = mail.code();
+      const wrongCode = code === '000000' ? '111111' : '000000';
+      for (let i = 0; i < 5; i++)
+        await http(ctx.app, pmo.session)
+          .post('/auth/password/confirm')
+          .send({ code: wrongCode, newPassword: 'NovaSenha2027' })
+          .expect(400);
+      // Five wrong attempts: even the right code no longer works.
+      const late = await http(ctx.app, pmo.session)
+        .post('/auth/password/confirm')
+        .send({ code, newPassword: 'NovaSenha2027' });
+      expect(late.body.errorCode).toBe('PASSWORD_CODE_INVALID');
+
+      // E-mail failure: the request fails and the code it created is not usable.
+      await ctx.ds.query(
+        `UPDATE password_change_codes SET created_at = now() - interval '2 minutes' WHERE user_id = $1`,
+        [pmo.id],
+      );
+      mail.fail();
+      const down = await http(ctx.app, pmo.session).post('/auth/password/code');
+      expect(down.status).toBe(503);
+      expect(down.body.errorCode).toBe('MAIL_UNAVAILABLE');
+      const usable = await ctx.ds.query(
+        `SELECT COUNT(*)::int AS n FROM password_change_codes WHERE user_id = $1 AND used_at IS NULL`,
+        [pmo.id],
+      );
+      expect(usable[0].n).toBe(0);
+    } finally {
+      mail.restore();
+    }
+  });
+
+  it('wrong temporary passwords lock the account like failed logins do', async () => {
     const partner = await createPartner(ctx);
     const me = await userSession(ctx, UserRole.PARTNER, partner.id);
+    await http(ctx.app, ctx.admin)
+      .put(`/users/${me.id}/password`)
+      .send({ password: 'Provisoria123' })
+      .expect(200);
+    const pending = await login(ctx.app, me.email, 'Provisoria123');
     for (let i = 0; i < 5; i++) {
-      const wrong = await http(ctx.app, me.session)
+      const wrong = await http(ctx.app, pending)
         .post('/auth/password')
         .send({ currentPassword: `errada-${i}-x9`, newPassword: 'NovaSenha2027' });
       expect(wrong.body.errorCode).toBe('PASSWORD_INCORRECT');
     }
-    // Locked: even the right current password is refused, and so is the login.
-    const locked = await http(ctx.app, me.session)
+    // Locked: even the right temporary password is refused, and so is the login.
+    const locked = await http(ctx.app, pending)
       .post('/auth/password')
-      .send({ currentPassword: TEST_PASSWORD, newPassword: 'NovaSenha2027' });
+      .send({ currentPassword: 'Provisoria123', newPassword: 'NovaSenha2027' });
     expect(locked.status).toBe(403);
     expect(locked.body.errorCode).toBe('AUTH_ACCOUNT_LOCKED');
-    await expect(login(ctx.app, me.email, TEST_PASSWORD)).rejects.toThrow();
+    await expect(login(ctx.app, me.email, 'Provisoria123')).rejects.toThrow();
   });
 
-  it('the admin sets a password for anyone else, signing them out; never for themselves', async () => {
+  it('the admin sets anyone’s password, their own included (not temporary then)', async () => {
     const pmo = await userSession(ctx, UserRole.PMO);
     const link = await http(ctx.app, ctx.admin).post(`/users/${pmo.id}/access-link`).expect(200);
     expect(link.body).toBeDefined();
@@ -112,20 +209,72 @@ describe('Passwords: own change and admin reset (e2e)', () => {
       .send({ password: 'semnumero' });
     expect(weak.status).toBe(400);
 
-    const adminId = (await http(ctx.app, ctx.admin).get('/auth/me')).body.id as string;
-    const self = await http(ctx.app, ctx.admin)
-      .put(`/users/${adminId}/password`)
-      .send({ password: 'OutraSenha2027' });
-    expect(self.status).toBe(400);
+    // Their own password: allowed, ends their sessions, and is not a temporary one.
+    const other = await userSession(ctx, UserRole.ADMIN);
+    await http(ctx.app, other.session)
+      .put(`/users/${other.id}/password`)
+      .send({ password: 'MinhaNova2027' })
+      .expect(200);
+    expect((await http(ctx.app, other.session).get('/auth/me')).status).toBe(401);
+    const relog = await http(ctx.app)
+      .post('/auth/login')
+      .send({ email: other.email, password: 'MinhaNova2027' })
+      .expect(200);
+    expect(relog.body.user.mustChangePassword).toBe(false);
 
     // Not for other roles.
     expect(
       (
         await http(ctx.app, pmoNow)
-          .put(`/users/${adminId}/password`)
+          .put(`/users/${other.id}/password`)
           .send({ password: 'OutraSenha2027' })
       ).status,
     ).toBe(403);
+  });
+
+  it('the admin deletes users (logically); executors leave the lists, history stays', async () => {
+    const created = await http(ctx.app, ctx.admin)
+      .post('/partners')
+      .send({ name: 'Executor Apagado', email: 'apagado@e2e.test', document: '12345678000195' })
+      .expect(201);
+    const userId = created.body.executor.login.userId as string;
+    const pmo = await userSession(ctx, UserRole.PMO);
+
+    // Not by other roles, never themselves.
+    expect((await http(ctx.app, pmo.session).delete(`/users/${userId}`)).status).toBe(403);
+    const adminId = (await http(ctx.app, ctx.admin).get('/auth/me')).body.id as string;
+    expect((await http(ctx.app, ctx.admin).delete(`/users/${adminId}`)).status).toBe(400);
+
+    await http(ctx.app, ctx.admin).delete(`/users/${userId}`).expect(204);
+    await http(ctx.app, ctx.admin).delete(`/users/${userId}`).expect(404);
+    await http(ctx.app, ctx.admin).get(`/users/${userId}`).expect(404);
+    const users = await http(ctx.app, ctx.admin).get('/users').expect(200);
+    expect(users.body.items.some((u: { id: string }) => u.id === userId)).toBe(false);
+    const executors = await http(ctx.app, ctx.admin).get('/partners').expect(200);
+    expect(
+      executors.body.items.some((p: { id: string }) => p.id === created.body.executor.id),
+    ).toBe(false);
+    const lookups = await http(ctx.app, ctx.admin).get('/lookups').expect(200);
+    expect(
+      (lookups.body.partners ?? []).some((p: { id: string }) => p.id === created.body.executor.id),
+    ).toBe(false);
+    // Still in the database (history), but cannot sign in.
+    const row = await ctx.ds.query(`SELECT deleted_at, active FROM users WHERE id = $1`, [userId]);
+    expect(row[0].deleted_at).not.toBeNull();
+    expect(row[0].active).toBe(false);
+    await expect(
+      login(ctx.app, 'apagado@e2e.test', created.body.temporaryPassword as string),
+    ).rejects.toThrow();
+
+    // E-mail and CNPJ are free for a new executor.
+    await http(ctx.app, ctx.admin)
+      .post('/partners')
+      .send({ name: 'Executor Novo', email: 'apagado@e2e.test', document: '12345678000195' })
+      .expect(201);
+
+    // A PMO can be deleted too; their session ends.
+    await http(ctx.app, ctx.admin).delete(`/users/${pmo.id}`).expect(204);
+    expect((await http(ctx.app, pmo.session).get('/auth/me')).status).toBe(401);
   });
 
   it('a manual executor gets a temporary password and must change it before anything else', async () => {

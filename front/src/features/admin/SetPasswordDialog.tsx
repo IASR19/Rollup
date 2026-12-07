@@ -2,6 +2,9 @@ import { Box, Button } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+
+import { useAuth } from '@/context/AuthContext';
 
 import { generatePassword, PASSWORD_HINT, PASSWORD_RULE, PASSWORD_WEAK } from '@/lib/password';
 import { api, ApiError } from '@/shared/api/client';
@@ -13,17 +16,28 @@ import { useToast } from '@/shared/ui/Toast';
 import { CopyField } from './CopyField';
 
 /**
- * Admin defines a new password for someone (never for themselves). The person is signed out
- * everywhere and must choose their own password at the next login.
+ * Admin defines a new password for anyone. Someone else is signed out everywhere and must choose
+ * their own password at the next login. For the admin's own account the password is final: they
+ * are signed out and enter again with it.
  */
 export function SetPasswordDialog({ userId, name, onClose }: { userId: string; name: string; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [password, setPassword] = useState(() => generatePassword());
+  const { user: me, logout } = useAuth();
+  const navigate = useNavigate();
+  const own = me?.id === userId;
+  const [password, setPassword] = useState(() => (own ? '' : generatePassword()));
+  const [confirm, setConfirm] = useState('');
   const [saved, setSaved] = useState(false);
   const save = useMutation({
     mutationFn: () => api.put(`/users/${userId}/password`, { password }),
     onSuccess: async () => {
+      if (own) {
+        // The server ended every session of this account, this one included.
+        await logout();
+        navigate('/entrar', { replace: true, state: { notice: 'Senha alterada. Entre com a nova senha.' } });
+        return;
+      }
       await qc.invalidateQueries({ queryKey: ['users'] });
       await qc.invalidateQueries({ queryKey: ['partners'] });
       setSaved(true);
@@ -53,33 +67,50 @@ export function SetPasswordDialog({ userId, name, onClose }: { userId: string; n
 
   return (
     <FormDialog
-      title={`Definir senha de ${name}`}
-      subtitle="Use para quem esqueceu a senha ou não recebeu o convite."
+      title={own ? 'Definir a minha senha' : `Definir senha de ${name}`}
+      subtitle={own ? 'Sem código por e-mail: você entra de novo logo em seguida.' : 'Use para quem esqueceu a senha ou não recebeu o convite.'}
       onClose={onClose}
       onSubmit={() => save.mutate()}
       busy={save.isPending}
       error={save.isError && !fe ? save.error : null}
       submitLabel="Definir senha"
-      submitDisabled={!password || weak}
+      submitDisabled={!password || weak || (own && confirm !== password)}
       maxWidth={500}
     >
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
         <Box sx={{ flex: 1 }}>
           <TextInput
             label="Nova senha"
+            type={own ? 'password' : 'text'}
             value={password}
             onValueChange={setPassword}
             help={PASSWORD_HINT}
             error={weak ? PASSWORD_WEAK : fieldError(fe, 'password')}
-            autoComplete="off"
+            autoComplete={own ? 'new-password' : 'off'}
             inputProps={{ spellCheck: false }}
           />
         </Box>
-        <Button variant="outline" startIcon={<RefreshCw />} onClick={() => setPassword(generatePassword())} sx={{ mt: 3.25, height: 40, flexShrink: 0 }}>
-          Gerar
-        </Button>
+        {!own && (
+          <Button variant="outline" startIcon={<RefreshCw />} onClick={() => setPassword(generatePassword())} sx={{ mt: 3.25, height: 40, flexShrink: 0 }}>
+            Gerar
+          </Button>
+        )}
       </Box>
-      <Note tone="info">É uma senha provisória: a pessoa é desconectada agora e, ao entrar com ela, precisa criar a própria senha.</Note>
+      {own && (
+        <TextInput
+          label="Repita a nova senha"
+          type="password"
+          autoComplete="new-password"
+          value={confirm}
+          onValueChange={setConfirm}
+          error={confirm.length > 0 && confirm !== password ? 'As senhas não conferem.' : null}
+        />
+      )}
+      {own ? (
+        <Note tone="info">Todas as suas sessões serão encerradas, inclusive esta. Entre de novo com a nova senha.</Note>
+      ) : (
+        <Note tone="info">É uma senha provisória: a pessoa é desconectada agora e, ao entrar com ela, precisa criar a própria senha.</Note>
+      )}
     </FormDialog>
   );
 }

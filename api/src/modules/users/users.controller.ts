@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -55,6 +56,13 @@ export class UsersController {
     @CurrentUser() actor: ClsUser,
   ) {
     return this.users.setPassword(id, dto.password, actor);
+  }
+
+  /** Logical delete (admin, never themselves). */
+  @Delete(':id')
+  @HttpCode(204)
+  remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() actor: ClsUser) {
+    return this.users.remove(id, actor);
   }
 
   @Post(':id/access-link')

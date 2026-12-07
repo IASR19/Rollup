@@ -71,7 +71,19 @@ export class SetPasswordDto {
   password: string;
 }
 
-/** Signed-in user changes their own password. */
+/** Own password change confirmed by the code e-mailed to the person. */
+export class ConfirmPasswordChangeDto {
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'Informe o código de 6 dígitos enviado por e-mail.' })
+  code: string;
+
+  @IsString()
+  @MaxLength(200)
+  @Matches(PASSWORD_RULE, { message: PASSWORD_MESSAGE })
+  newPassword: string;
+}
+
+/** Temporary password replaced by the person's own (first access). */
 export class ChangePasswordDto {
   @IsString()
   @MinLength(1, { message: 'Informe a senha atual.' })

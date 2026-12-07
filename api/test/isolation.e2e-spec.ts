@@ -42,8 +42,10 @@ const PUBLIC_ROUTES = [
 
 const PARTNER_ROUTES = [
   'GET /api/auth/me',
-  // Own password only (checks the current one).
+  // Own password only: the temporary one, or confirmed by an e-mailed code.
   'POST /api/auth/password',
+  'POST /api/auth/password/code',
+  'POST /api/auth/password/confirm',
   'GET /api/partners/me',
   // Own company's work only (scoped in ActivitiesService / FilesService).
   'GET /api/activities/mine',
@@ -67,6 +69,8 @@ const PARTNER_ROUTES = [
 const PMO_ROUTES = [
   'GET /api/auth/me',
   'POST /api/auth/password',
+  'POST /api/auth/password/code',
+  'POST /api/auth/password/confirm',
   'GET /api/lookups',
   'GET /api/notifications',
   'POST /api/notifications/read',

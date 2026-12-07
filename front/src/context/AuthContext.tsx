@@ -9,8 +9,12 @@ interface AuthState {
   login: (email: string, password: string, remember: boolean) => Promise<SessionUser>;
   /** Defines the password through an access link and opens the session. */
   acceptAccess: (token: string, password: string) => Promise<SessionUser>;
-  /** Own password change: other sessions end, this one is renewed. */
+  /** First access: replaces the temporary password. Other sessions end, this one is renewed. */
   changePassword: (currentPassword: string, newPassword: string) => Promise<SessionUser>;
+  /** Own password change, step 1: e-mails a confirmation code. */
+  requestPasswordCode: () => Promise<{ email: string; expiresAt: string }>;
+  /** Own password change, step 2: the e-mailed code confirms the new password. */
+  confirmPasswordChange: (code: string, newPassword: string) => Promise<SessionUser>;
   /** Executor sign-up through a shared link; signs the person in. */
   signup: (data: SignupData) => Promise<SessionUser>;
   logout: () => Promise<void>;
@@ -80,6 +84,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return session.user;
   }, []);
 
+  const requestPasswordCode = useCallback(
+    () => api.post<{ email: string; expiresAt: string }>('/auth/password/code'),
+    [],
+  );
+
+  const confirmPasswordChange = useCallback(async (code: string, newPassword: string) => {
+    const session = await api.post<SessionResponse>('/auth/password/confirm', { code, newPassword });
+    setAccessToken(session.accessToken);
+    setUser(session.user);
+    return session.user;
+  }, []);
+
   const signup = useCallback(async (data: SignupData) => {
     const session = await api.publicPost<SessionResponse>('/auth/signup', data);
     setAccessToken(session.accessToken);
@@ -98,8 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo(
-    () => ({ user, loading, login, acceptAccess, changePassword, signup, logout }),
-    [user, loading, login, acceptAccess, changePassword, signup, logout],
+    () => ({ user, loading, login, acceptAccess, changePassword, requestPasswordCode, confirmPasswordChange, signup, logout }),
+    [user, loading, login, acceptAccess, changePassword, requestPasswordCode, confirmPasswordChange, signup, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -1,8 +1,9 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcryptjs';
+import { createHmac, randomInt, timingSafeEqual } from 'crypto';
 import { DataSource, Repository } from 'typeorm';
 
 import { CommonErrorCodes } from '../../../common/constants/error-codes';
@@ -10,7 +11,9 @@ import { AppException } from '../../../common/exceptions';
 import { JwtSettings, jwtSettings } from '../../../config/jwt.config';
 import { withTransaction } from '../../../shared/helpers/transaction';
 import { AuditService } from '../../audit/audit.service';
+import { MailService } from '../../mail/mail.service';
 import { hashToken } from '../../users/access-links.service';
+import { PasswordChangeCode } from '../../users/entities/password-change-code.entity';
 import { User } from '../../users/entities/user.entity';
 import { UserToken } from '../../users/entities/user-token.entity';
 import { BCRYPT_ROUNDS } from '../../users/users.service';
@@ -24,6 +27,11 @@ const DUMMY_HASH = '$2b$12$Cf38TG6Lk7Kq2kUGtqpkmerDDHnjAkRh/1MQ/1pRRS.5qwogVe5tq
 export const MAX_FAILED_LOGINS = 5;
 export const LOCK_MINUTES = 15;
 
+/** E-mailed code for one's own password change. */
+export const PASSWORD_CODE_MINUTES = 15;
+export const PASSWORD_CODE_ATTEMPTS = 5;
+const PASSWORD_CODE_COOLDOWN_SECONDS = 60;
+
 export interface IssuedSession extends SessionResponseDto {
   refreshToken: string;
   remember: boolean;
@@ -32,15 +40,19 @@ export interface IssuedSession extends SessionResponseDto {
 @Injectable()
 export class AuthService {
   private readonly settings: JwtSettings;
+  private readonly logger = new Logger(AuthService.name);
+  private readonly production: boolean;
 
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectDataSource() private readonly ds: DataSource,
     private readonly jwt: JwtService,
     private readonly audit: AuditService,
+    private readonly mail: MailService,
     config: ConfigService,
   ) {
     this.settings = jwtSettings(config);
+    this.production = config.get<string>('NODE_ENV') === 'production';
   }
 
   private invalidCredentials() {
@@ -244,6 +256,13 @@ export class AuthService {
       .getRawAndEntities();
     const user = entities[0];
     if (!user || !user.active) throw this.inactive();
+    // Outside the first access, changing one's own password needs the e-mailed code.
+    if (!user.mustChangePassword)
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        CommonErrorCodes.PASSWORD_CODE_REQUIRED,
+        'Para trocar a senha, confirme com o código enviado ao seu e-mail.',
+      );
     // Wrong attempts count toward the same lockout as the login: a stolen session cannot guess
     // the current password to take the account over.
     if (raw[0]?.is_locked) throw this.locked(HttpStatus.FORBIDDEN);
@@ -255,17 +274,7 @@ export class AuthService {
         'A senha atual não confere.',
       );
     }
-    let remember = false;
-    if (refreshToken)
-      try {
-        const payload = await this.jwt.verifyAsync<RefreshTokenPayload>(refreshToken, {
-          secret: this.settings.refreshSecret,
-          algorithms: ['HS256'],
-        });
-        remember = payload.sub === userId && payload.rem === true;
-      } catch {
-        // Unreadable cookie: the new session simply does not "remember".
-      }
+    const remember = await this.remembers(refreshToken, userId);
     const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
     await withTransaction(this.ds, async (manager) => {
       const repo = manager.getRepository(User);
@@ -280,6 +289,174 @@ export class AuthService {
     });
     const fresh = await this.users.findOne({ where: { id: userId }, relations: { partner: true } });
     return this.issue(fresh!, remember);
+  }
+
+  /** Keeps the "remember me" choice of the current device when its session is renewed. */
+  private async remembers(refreshToken: string | undefined, userId: string): Promise<boolean> {
+    if (!refreshToken) return false;
+    try {
+      const payload = await this.jwt.verifyAsync<RefreshTokenPayload>(refreshToken, {
+        secret: this.settings.refreshSecret,
+        algorithms: ['HS256'],
+      });
+      return payload.sub === userId && payload.rem === true;
+    } catch {
+      return false; // Unreadable cookie: the new session simply does not "remember".
+    }
+  }
+
+  private codeHash(userId: string, code: string) {
+    return createHmac('sha256', this.settings.accessSecret)
+      .update(`${userId}:${code}`)
+      .digest('hex');
+  }
+
+  /**
+   * Step 1 of one's own password change: e-mails a six-digit code (Resend). A new request voids
+   * the previous code and is allowed once a minute.
+   */
+  async requestPasswordCode(userId: string) {
+    const user = await this.users.findOneBy({ id: userId });
+    if (!user || !user.active) throw this.inactive();
+    if (!this.mail.enabled && this.production)
+      throw new AppException(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        CommonErrorCodes.MAIL_UNAVAILABLE,
+        'O envio de e-mail está indisponível. Peça ao administrador para definir a sua senha.',
+      );
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const { id, expiresAt } = await withTransaction(this.ds, async (manager) => {
+      // Serializes requests of the same person (cooldown and "one valid code" stay exact).
+      await manager.query(`SELECT id FROM users WHERE id = $1 FOR UPDATE`, [userId]);
+      const [recent] = await manager.query<{ n: number }[]>(
+        `SELECT COUNT(*)::int AS n FROM password_change_codes
+          WHERE user_id = $1 AND created_at > now() - make_interval(secs => $2)`,
+        [userId, PASSWORD_CODE_COOLDOWN_SECONDS],
+      );
+      if (recent.n > 0)
+        throw new AppException(
+          HttpStatus.TOO_MANY_REQUESTS,
+          CommonErrorCodes.PASSWORD_CODE_TOO_SOON,
+          'Aguarde um minuto para pedir outro código.',
+        );
+      await manager.query(
+        `UPDATE password_change_codes SET used_at = now() WHERE user_id = $1 AND used_at IS NULL`,
+        [userId],
+      );
+      const repo = manager.getRepository(PasswordChangeCode);
+      const saved = await repo.save(
+        repo.create({
+          userId,
+          codeHash: this.codeHash(userId, code),
+          expiresAt: new Date(Date.now() + PASSWORD_CODE_MINUTES * 60_000),
+          attempts: 0,
+          usedAt: null,
+        }),
+      );
+      return { id: saved.id, expiresAt: saved.expiresAt };
+    });
+    if (this.mail.enabled) {
+      const sent = await this.mail.send({
+        to: user.email,
+        subject: 'Código para trocar a sua senha da Rollup',
+        text: [
+          `Olá, ${user.name}.`,
+          '',
+          'Use este código para confirmar a troca da sua senha na Rollup:',
+          '',
+          code,
+          '',
+          `Ele vale por ${PASSWORD_CODE_MINUTES} minutos e só pode ser usado uma vez.`,
+          'Se não foi você que pediu, ignore este e-mail e avise o administrador.',
+        ].join('\n'),
+      });
+      if (!sent) {
+        await this.ds.getRepository(PasswordChangeCode).update(id, { usedAt: new Date() });
+        throw new AppException(
+          HttpStatus.SERVICE_UNAVAILABLE,
+          CommonErrorCodes.MAIL_UNAVAILABLE,
+          'Não conseguimos enviar o e-mail agora. Tente de novo em alguns minutos.',
+        );
+      }
+    } else {
+      // Development without e-mail: the code goes to the server log (never in production).
+      this.logger.warn(`[dev] password change code for ${user.email}: ${code}`);
+    }
+    await this.audit.record(
+      'auth.password_code_sent',
+      'user',
+      userId,
+      undefined,
+      undefined,
+      userId,
+    );
+    return { email: user.email, expiresAt };
+  }
+
+  /**
+   * Step 2: the e-mailed code confirms the new password. Wrong codes count; after a few the code
+   * is void. Other sessions end and this device gets a fresh session.
+   */
+  async confirmPasswordChange(
+    userId: string,
+    code: string,
+    newPassword: string,
+    refreshToken: string | undefined,
+  ): Promise<IssuedSession> {
+    const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+    const outcome = await withTransaction(this.ds, async (manager) => {
+      const [row] = await manager.query<{ id: string; code_hash: string; attempts: number }[]>(
+        `SELECT id, code_hash, attempts FROM password_change_codes
+          WHERE user_id = $1 AND used_at IS NULL AND expires_at > now()
+          ORDER BY created_at DESC LIMIT 1
+          FOR UPDATE`,
+        [userId],
+      );
+      if (!row) return 'invalid' as const;
+      const expected = Buffer.from(row.code_hash, 'hex');
+      const given = Buffer.from(this.codeHash(userId, code), 'hex');
+      if (!timingSafeEqual(expected, given)) {
+        // Counted (and committed) before answering; the last allowed attempt voids the code.
+        await manager.query(
+          `UPDATE password_change_codes
+              SET attempts = attempts + 1,
+                  used_at = CASE WHEN attempts + 1 >= $2 THEN now() ELSE used_at END
+            WHERE id = $1`,
+          [row.id, PASSWORD_CODE_ATTEMPTS],
+        );
+        return 'invalid' as const;
+      }
+      await manager.query(`UPDATE password_change_codes SET used_at = now() WHERE id = $1`, [
+        row.id,
+      ]);
+      const repo = manager.getRepository(User);
+      await repo.update(userId, {
+        passwordHash,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        mustChangePassword: false,
+      });
+      await repo.increment({ id: userId }, 'tokenVersion', 1);
+      await this.audit.record(
+        'auth.password_changed',
+        'user',
+        userId,
+        { via: 'email_code' },
+        manager,
+        userId,
+      );
+      return 'changed' as const;
+    });
+    if (outcome === 'invalid')
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        CommonErrorCodes.PASSWORD_CODE_INVALID,
+        'Código inválido ou expirado. Confira o e-mail ou peça um novo código.',
+      );
+    const remember = await this.remembers(refreshToken, userId);
+    const fresh = await this.users.findOne({ where: { id: userId }, relations: { partner: true } });
+    if (!fresh || !fresh.active) throw this.inactive();
+    return this.issue(fresh, remember);
   }
 
   /** Opens a session for a user who has just been created with their own password (sign-up). */

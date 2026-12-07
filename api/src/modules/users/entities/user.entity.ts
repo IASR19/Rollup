@@ -7,13 +7,13 @@ import { Partner } from '../../partners/entities/partner.entity';
 @Entity('users')
 @Check('CHK_users_partner_role', `(role = 'PARTNER') = (partner_id IS NOT NULL)`)
 @Check('CHK_users_failed_logins', `failed_login_count >= 0`)
-// One login per executor.
-@Index('UQ_users_partner', ['partnerId'], { unique: true })
+// One login per executor. Deleted users (logical delete) free their e-mail and executor.
+@Index('UQ_users_partner', ['partnerId'], { unique: true, where: 'deleted_at IS NULL' })
+@Index('UQ_users_email', ['email'], { unique: true, where: 'deleted_at IS NULL' })
 export class User extends BaseEntity {
   @Column({ type: 'varchar', length: 120 })
   name: string;
 
-  @Index('UQ_users_email', { unique: true })
   @Column({ type: 'varchar', length: 180 })
   email: string;
 

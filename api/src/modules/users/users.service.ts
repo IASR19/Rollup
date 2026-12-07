@@ -229,30 +229,64 @@ export class UsersService {
    * links stop working and a temporary lockout is cleared. The password itself is never logged.
    */
   async setPassword(id: string, password: string, actor: ClsUser) {
-    if (id === actor.id)
-      throw new BusinessException(
-        CommonErrorCodes.VALIDATION_FAILED,
-        'Para trocar a sua própria senha, use "Minha senha" no menu.',
-      );
+    // The admin may also set their own password; then it is not temporary (they chose it).
+    const own = id === actor.id;
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
     await withTransaction(this.ds, async (manager) => {
       const repo = manager.getRepository(User);
       if (!(await repo.existsBy({ id }))) throw new ResourceNotFoundException('Usuário');
-      // The admin knows this password: the person defines their own at the next login.
+      // Someone else's: the admin knows it, so the person defines their own at the next login.
       await repo.update(id, {
         passwordHash,
         failedLoginCount: 0,
         lockedUntil: null,
-        mustChangePassword: true,
+        mustChangePassword: !own,
       });
       await repo.increment({ id }, 'tokenVersion', 1);
       await manager.query(
         `UPDATE user_tokens SET revoked_at = now() WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`,
         [id],
       );
-      await this.audit.record('user.password_set', 'user', id, undefined, manager);
+      await this.audit.record('user.password_set', 'user', id, { own }, manager);
     });
     return this.get(id);
+  }
+
+  /**
+   * Logical delete (admin, never themselves): the user disappears from lists and cannot sign in,
+   * but stays in the history (who did what). The e-mail becomes free for a new account. Deleting
+   * an executor's login deletes the executor too: it leaves the assignment lists, keeps its name on
+   * past tasks, and its open tasks wait for another executor.
+   */
+  async remove(id: string, actor: ClsUser) {
+    if (id === actor.id)
+      throw new BusinessException(
+        CommonErrorCodes.USER_CANNOT_CHANGE_SELF,
+        'Você não pode excluir o seu próprio usuário.',
+      );
+    await withTransaction(this.ds, async (manager) => {
+      const repo = manager.getRepository(User);
+      const user = await repo.findOneBy({ id });
+      if (!user) throw new ResourceNotFoundException('Usuário');
+      await repo.update(id, { active: false });
+      await repo.increment({ id }, 'tokenVersion', 1);
+      await repo.softDelete(id);
+      await manager.query(
+        `UPDATE user_tokens SET revoked_at = now() WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`,
+        [id],
+      );
+      if (user.partnerId) {
+        await manager.getRepository(Partner).update(user.partnerId, { active: false });
+        await manager.getRepository(Partner).softDelete(user.partnerId);
+      }
+      await this.audit.record(
+        'user.delete',
+        'user',
+        id,
+        { email: user.email, role: user.role, partnerId: user.partnerId },
+        manager,
+      );
+    });
   }
 
   /**

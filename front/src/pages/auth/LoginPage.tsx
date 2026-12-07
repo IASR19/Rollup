@@ -79,7 +79,11 @@ export default function LoginPage() {
           </Typography>
           <Typography sx={{ mt: 1, color: tokens.muted, fontSize: 14 }}>Use o e-mail cadastrado pelo administrador.</Typography>
         </Box>
-        {error && <Note tone="red">{error}</Note>}
+        {error ? (
+          <Note tone="red">{error}</Note>
+        ) : (location.state as { notice?: string } | null)?.notice ? (
+          <Note tone="green">{(location.state as { notice: string }).notice}</Note>
+        ) : null}
         <TextInput label="E-mail" type="email" autoComplete="username" value={email} onValueChange={setEmail} required autoFocus />
         <TextInput label="Senha" type="password" autoComplete="current-password" value={password} onValueChange={setPassword} required />
         <CheckLine checked={remember} onChange={setRemember}>

@@ -1,10 +1,11 @@
 import { Box, Button, Dialog, IconButton, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, LockKeyhole, Pencil, UserPlus, X } from 'lucide-react';
+import { KeyRound, LockKeyhole, Pencil, Trash2, UserPlus, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
 import { useAuth } from '@/context/AuthContext';
 import { AccessLinkDialog } from '@/features/admin/AccessLinkDialog';
+import { DeleteUserDialog } from '@/features/admin/DeleteUserDialog';
 import { SetPasswordDialog } from '@/features/admin/SetPasswordDialog';
 import { Link as RouterLink } from 'react-router-dom';
 
@@ -185,6 +186,7 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<UserRow | null>(null);
   const [link, setLink] = useState<{ name: string; link: AccessLink } | null>(null);
   const [passwordFor, setPasswordFor] = useState<UserRow | null>(null);
+  const [deleting, setDeleting] = useState<UserRow | null>(null);
   const { user: me } = useAuth();
 
   const users = useQuery({
@@ -235,7 +237,7 @@ export default function UsersPage() {
               {u.status === 'PENDING' ? 'Novo convite' : 'Link de acesso'}
             </Button>
           )}
-          {u.active && u.id !== me?.id && (
+          {u.active && (
             <Button size="small" variant="outline" startIcon={<LockKeyhole />} onClick={() => setPasswordFor(u)}>
               Definir senha
             </Button>
@@ -251,6 +253,11 @@ export default function UsersPage() {
           >
             Editar
           </Button>
+          {u.id !== me?.id && (
+            <IconButton size="small" aria-label={`Excluir ${u.name}`} title="Excluir usuário" onClick={() => setDeleting(u)}>
+              <Trash2 size={16} />
+            </IconButton>
+          )}
         </Box>
       ),
     },
@@ -306,6 +313,10 @@ export default function UsersPage() {
       {formOpen && <UserFormDialog open={formOpen} editing={editing} onClose={() => setFormOpen(false)} onCreated={(u, l) => setLink({ name: u.name, link: l })} />}
       <AccessLinkDialog link={link?.link ?? null} name={link?.name ?? ''} onClose={() => setLink(null)} />
       {passwordFor && <SetPasswordDialog userId={passwordFor.id} name={passwordFor.name} onClose={() => setPasswordFor(null)} />}
+      <DeleteUserDialog
+        target={deleting && { userId: deleting.id, name: deleting.name, executor: deleting.role === 'PARTNER' }}
+        onClose={() => setDeleting(null)}
+      />
     </>
   );
 }

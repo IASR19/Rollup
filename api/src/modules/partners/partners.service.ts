@@ -105,8 +105,8 @@ export class PartnersService {
               (u.locked_until IS NOT NULL AND u.locked_until > now()) AS locked, u.last_login_at
          FROM partners p
          LEFT JOIN companies c ON c.id = p.company_id
-         LEFT JOIN users u ON u.partner_id = p.id
-        WHERE ${where}
+         LEFT JOIN users u ON u.partner_id = p.id AND u.deleted_at IS NULL
+        WHERE p.deleted_at IS NULL AND ${where}
         ORDER BY p.active DESC, p.name ASC`,
       params,
     );
