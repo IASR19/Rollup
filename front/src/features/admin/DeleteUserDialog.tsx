@@ -42,7 +42,7 @@ export function DeleteUserDialog({
       }}
     >
       {target?.executor
-        ? 'A pessoa perde o acesso na hora e o executor sai das listas e das opções de atribuição. O nome continua no histórico das tarefas; as tarefas abertas dele ficam aguardando outro executor.'
+        ? 'A pessoa perde o acesso na hora e o executor sai das listas e das opções de atribuição. As tarefas ainda não entregues ficam sem executor, para você atribuir a outro; o que ele já entregou continua no nome dele (histórico e pagamentos).'
         : 'A pessoa perde o acesso na hora e sai da lista de usuários. O nome continua no histórico do que ela fez.'}{' '}
       O e-mail fica livre para um novo cadastro.
     </ConfirmDialog>

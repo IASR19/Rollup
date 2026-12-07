@@ -293,7 +293,8 @@ export class FinanceService {
     await this.notifications.flush(outbox);
   }
 
-  async payouts(q: PayoutListQuery, partnerId?: string) {
+  /** Closings, newest month first. `partnerId` scopes an executor; `id` picks one closing. */
+  async payouts(q: PayoutListQuery, partnerId?: string, id?: string) {
     const where = ['po.deleted_at IS NULL'];
     const params: unknown[] = [];
     const add = (sql: string, v: unknown) => {
@@ -303,6 +304,7 @@ export class FinanceService {
     if (partnerId) add('po.partner_id = ?', partnerId);
     else if (q.partnerId) add('po.partner_id = ?', q.partnerId);
     if (q.month) add('po.month = ?', q.month);
+    if (id) add('po.id = ?', id);
     const rows: {
       id: string;
       partner_id: string;
@@ -339,8 +341,7 @@ export class FinanceService {
   async payout(id: string, user: ClsUser) {
     const own = user.role === UserRole.PARTNER;
     if (own && !user.partnerId) throw new ResourceNotFoundException('Fechamento');
-    const list = await this.payouts({}, own ? user.partnerId! : undefined);
-    const head = list.items.find((p) => p.id === id);
+    const [head] = (await this.payouts({}, own ? user.partnerId! : undefined, id)).items;
     if (!head) throw new ResourceNotFoundException('Fechamento');
     const items = await this.itemsOf(id);
     return { ...head, items: items.map((i) => this.itemView(i, own)) };

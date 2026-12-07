@@ -5,6 +5,7 @@ import { MailMessage, MailService } from '../src/modules/mail/mail.service';
 import {
   allKeys,
   createPartner,
+  createProject,
   http,
   login,
   Session,
@@ -238,7 +239,42 @@ describe('Passwords: own change and admin reset (e2e)', () => {
       .send({ name: 'Executor Apagado', email: 'apagado@e2e.test', document: '12345678000195' })
       .expect(201);
     const userId = created.body.executor.login.userId as string;
+    const executorId = created.body.executor.id as string;
     const pmo = await userSession(ctx, UserRole.PMO);
+
+    // One site of theirs: the first document already approved by the client, the next one open.
+    const project = await createProject(ctx);
+    await http(ctx.app, ctx.admin)
+      .post('/sites/import/commit')
+      .send({
+        projectId: project.id,
+        rows: [{ line: 2, clientCode: 'DEL-1', siteCode: 'DL001', uf: 'SP' }],
+      })
+      .expect(200);
+    const siteId = (await http(ctx.app, ctx.admin).get(`/sites/ids?projectId=${project.id}`)).body
+      .ids[0] as string;
+    await http(ctx.app, ctx.admin)
+      .post('/sites/bulk')
+      .send({
+        projectId: project.id,
+        siteIds: [siteId],
+        action: 'ASSIGN_PARTNER',
+        partnerId: executorId,
+      })
+      .expect(200);
+    const activityOf = async (step: number): Promise<string> =>
+      (
+        await ctx.ds.query(
+          `SELECT id FROM activities WHERE site_id = $1 AND project_deliverable_id = $2`,
+          [siteId, project.pipeline[step].id],
+        )
+      )[0].id;
+    const done = await activityOf(0);
+    const open = await activityOf(1);
+    await ctx.ds.query(
+      `UPDATE activities SET state = 'CLIENT_APPROVED', client_approved_at = now() WHERE id = $1`,
+      [done],
+    );
 
     // Not by other roles, never themselves.
     expect((await http(ctx.app, pmo.session).delete(`/users/${userId}`)).status).toBe(403);
@@ -265,6 +301,19 @@ describe('Passwords: own change and admin reset (e2e)', () => {
     await expect(
       login(ctx.app, 'apagado@e2e.test', created.body.temporaryPassword as string),
     ).rejects.toThrow();
+
+    // Delivered work keeps their name; work not delivered yet waits for another executor.
+    const owners = await ctx.ds.query(`SELECT id, partner_id FROM activities WHERE id = ANY($1)`, [
+      [done, open],
+    ]);
+    const ownerOf = (id: string) => owners.find((o: { id: string }) => o.id === id).partner_id;
+    expect(ownerOf(done)).toBe(executorId);
+    expect(ownerOf(open)).toBeNull();
+    const event = await ctx.ds.query(
+      `SELECT data FROM activity_events WHERE activity_id = $1 AND kind = 'ASSIGN' ORDER BY created_at DESC LIMIT 1`,
+      [open],
+    );
+    expect(event[0].data).toEqual({ from: executorId, to: null });
 
     // E-mail and CNPJ are free for a new executor.
     await http(ctx.app, ctx.admin)

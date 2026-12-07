@@ -11,6 +11,7 @@ import {
 } from '../../common/exceptions';
 import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { isUniqueViolation, withTransaction } from '../../shared/helpers/transaction';
+import { ActivityPlanningService } from '../activities/activity-planning.service';
 import { AuditService } from '../audit/audit.service';
 import { Partner } from '../partners/entities/partner.entity';
 import { AccessLinksService } from './access-links.service';
@@ -58,6 +59,7 @@ export class UsersService {
     @InjectDataSource() private readonly ds: DataSource,
     private readonly links: AccessLinksService,
     private readonly audit: AuditService,
+    private readonly planning: ActivityPlanningService,
   ) {}
 
   private query() {
@@ -255,8 +257,9 @@ export class UsersService {
   /**
    * Logical delete (admin, never themselves): the user disappears from lists and cannot sign in,
    * but stays in the history (who did what). The e-mail becomes free for a new account. Deleting
-   * an executor's login deletes the executor too: it leaves the assignment lists, keeps its name on
-   * past tasks, and its open tasks wait for another executor.
+   * an executor's login deletes the executor too: it leaves the assignment lists and keeps its name
+   * on delivered work (history and payments), while its tasks not delivered yet become unassigned
+   * ("sem executor"), each with an ASSIGN event, waiting for another executor.
    */
   async remove(id: string, actor: ClsUser) {
     if (id === actor.id)
@@ -275,7 +278,21 @@ export class UsersService {
         `UPDATE user_tokens SET revoked_at = now() WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`,
         [id],
       );
+      let unassigned = 0;
       if (user.partnerId) {
+        const open: { id: string }[] = await manager.query(
+          `SELECT id FROM activities WHERE partner_id = $1 AND deleted_at IS NULL`,
+          [user.partnerId],
+        );
+        // Only tasks still in the executor's hands move (the planning service skips the others).
+        unassigned = (
+          await this.planning.assignPartner(
+            manager,
+            { activityIds: open.map((a) => a.id) },
+            null,
+            actor.id,
+          )
+        ).updated;
         await manager.getRepository(Partner).update(user.partnerId, { active: false });
         await manager.getRepository(Partner).softDelete(user.partnerId);
       }
@@ -283,7 +300,7 @@ export class UsersService {
         'user.delete',
         'user',
         id,
-        { email: user.email, role: user.role, partnerId: user.partnerId },
+        { email: user.email, role: user.role, partnerId: user.partnerId, unassigned },
         manager,
       );
     });
