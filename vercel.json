@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "builds": [
+    {
+      "src": "front/package.json",
+      "use": "@vercel/static-build",
+      "config": { "distDir": "dist" }
+    },
+    {
+      "src": "api/api/index.ts",
+      "use": "@vercel/node"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/(.*)",
+      "headers": {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Frame-Options": "DENY",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()"
+      },
+      "continue": true
+    },
+    { "src": "/api/(.*)", "dest": "/api/api/index.ts" },
+    { "src": "/assets/(.*)", "headers": { "Cache-Control": "public, max-age=31536000, immutable" }, "dest": "/front/assets/$1" },
+    { "src": "/fonts/(.*)", "headers": { "Cache-Control": "public, max-age=31536000, immutable" }, "dest": "/front/fonts/$1" },
+    { "src": "/icons/(.*)", "dest": "/front/icons/$1" },
+    { "src": "/brand/(.*)", "dest": "/front/brand/$1" },
+    { "src": "/favicon.png", "dest": "/front/favicon.png" },
+    { "src": "/manifest.webmanifest", "dest": "/front/manifest.webmanifest" },
+    { "src": "/sw.js", "headers": { "Cache-Control": "no-cache" }, "dest": "/front/sw.js" },
+    { "src": "/(.*)", "dest": "/front/index.html" }
+  ],
+  "crons": [{ "path": "/api/cron/daily", "schedule": "0 6 * * *" }]
+}

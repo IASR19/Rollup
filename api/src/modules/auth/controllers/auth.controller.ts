@@ -1,0 +1,90 @@
+import { Body, Controller, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import type { Request, Response } from 'express';
+
+import { Permission } from '../../../common/auth/permissions';
+import { ClsUser } from '../../../common/types/cls-user';
+import { AcceptAccessDto } from '../../users/dto/user.dto';
+import { REFRESH_COOKIE } from '../auth.constants';
+import { clearSessionCookies, setSessionCookies } from '../auth.cookies';
+import { CurrentUser, RequirePermissions } from '../decorators/permissions.decorator';
+import { Public } from '../decorators/public.decorator';
+import { LoginDto, SessionResponseDto } from '../dto/auth.dto';
+import { AuthService } from '../services/auth.service';
+
+@ApiTags('auth')
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly auth: AuthService) {}
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('login')
+  @HttpCode(200)
+  async login(
+    @Body() dto: LoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<SessionResponseDto> {
+    const session = await this.auth.login(dto.email, dto.password, dto.remember ?? false);
+    setSessionCookies(res, session.refreshToken, session.remember);
+    return { accessToken: session.accessToken, user: session.user };
+  }
+
+  /** Cookie-authenticated: protected by the CSRF double-submit check. */
+  @Public()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('refresh')
+  @HttpCode(200)
+  async refresh(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<SessionResponseDto> {
+    try {
+      const session = await this.auth.refresh(req.cookies?.[REFRESH_COOKIE]);
+      setSessionCookies(res, session.refreshToken, session.remember);
+      return { accessToken: session.accessToken, user: session.user };
+    } catch (error) {
+      clearSessionCookies(res);
+      throw error;
+    }
+  }
+
+  @Public()
+  @Post('logout')
+  @HttpCode(204)
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    // Revokes server-side: a copied refresh cookie stops working after logout.
+    await this.auth.revoke(req.cookies?.[REFRESH_COOKIE]);
+    clearSessionCookies(res);
+  }
+
+  /** Public: who an access link (invitation / new password) belongs to. */
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Get('access/:token')
+  describeAccess(@Param('token') token: string) {
+    return this.auth.describeAccessLink(token);
+  }
+
+  /** Public: defines the password through a single-use link and opens the session. */
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('access/accept')
+  @HttpCode(200)
+  async acceptAccess(
+    @Body() dto: AcceptAccessDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<SessionResponseDto> {
+    const session = await this.auth.acceptAccessLink(dto.token, dto.password);
+    setSessionCookies(res, session.refreshToken, session.remember);
+    return { accessToken: session.accessToken, user: session.user };
+  }
+
+  @ApiBearerAuth()
+  @RequirePermissions(Permission.SESSION)
+  @Get('me')
+  me(@CurrentUser() user: ClsUser) {
+    return this.auth.me(user.id);
+  }
+}

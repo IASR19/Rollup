@@ -1,0 +1,228 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
+
+import { CommonErrorCodes } from '../../common/constants/error-codes';
+import {
+  BusinessException,
+  ConflictException,
+  ResourceNotFoundException,
+} from '../../common/exceptions';
+import { ClsUser, UserRole } from '../../common/types/cls-user';
+import { isUniqueViolation, withTransaction } from '../../shared/helpers/transaction';
+import { AuditService } from '../audit/audit.service';
+import { Partner } from '../partners/entities/partner.entity';
+import { AccessLinksService } from './access-links.service';
+import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
+import { User } from './entities/user.entity';
+import { UserTokenPurpose } from './entities/user-token.entity';
+
+export const BCRYPT_ROUNDS = 12;
+
+export type UserStatus = 'PENDING' | 'ACTIVE' | 'LOCKED' | 'INACTIVE';
+
+interface UserRow {
+  user: User;
+  hasPassword: boolean;
+  locked: boolean;
+}
+
+function view({ user, hasPassword, locked }: UserRow) {
+  const status: UserStatus = !user.active
+    ? 'INACTIVE'
+    : !hasPassword
+      ? 'PENDING'
+      : locked
+        ? 'LOCKED'
+        : 'ACTIVE';
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    partner: user.partner ? { id: user.partner.id, name: user.partner.name } : null,
+    active: user.active,
+    status,
+    lastLoginAt: user.lastLoginAt,
+    createdAt: user.createdAt,
+  };
+}
+
+@Injectable()
+export class UsersService {
+  constructor(
+    @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectDataSource() private readonly ds: DataSource,
+    private readonly links: AccessLinksService,
+    private readonly audit: AuditService,
+  ) {}
+
+  private query() {
+    return this.users
+      .createQueryBuilder('u')
+      .leftJoinAndSelect('u.partner', 'p')
+      .addSelect('(u.password_hash IS NOT NULL)', 'has_password')
+      .addSelect('(u.locked_until IS NOT NULL AND u.locked_until > now())', 'is_locked');
+  }
+
+  private async rows(qb: ReturnType<UsersService['query']>): Promise<UserRow[]> {
+    const { entities, raw } = await qb.getRawAndEntities();
+    const flags = new Map<string, { has_password: boolean; is_locked: boolean }>(
+      raw.map((r: any) => [r.u_id, r]),
+    );
+    return entities.map((user) => ({
+      user,
+      hasPassword: Boolean(flags.get(user.id)?.has_password),
+      locked: Boolean(flags.get(user.id)?.is_locked),
+    }));
+  }
+
+  async list() {
+    const rows = await this.rows(
+      this.query().orderBy('u.active', 'DESC').addOrderBy('u.name', 'ASC'),
+    );
+    const active = rows.filter((r) => r.user.active);
+    return {
+      items: rows.map(view),
+      summary: {
+        admins: active.filter((r) => r.user.role === UserRole.ADMIN).length,
+        partners: active.filter((r) => r.user.role === UserRole.PARTNER).length,
+        pmo: active.filter((r) => r.user.role === UserRole.PMO).length,
+        pending: active.filter((r) => !r.hasPassword).length,
+      },
+    };
+  }
+
+  async get(id: string) {
+    const [row] = await this.rows(this.query().where('u.id = :id', { id }));
+    if (!row) throw new ResourceNotFoundException('Usuário');
+    return view(row);
+  }
+
+  /** Validates the role ⇄ partner pairing and that the partner exists and is active. */
+  private async resolvePartner(role: UserRole, partnerId: string | null | undefined) {
+    if (role !== UserRole.PARTNER) {
+      if (partnerId)
+        throw new BusinessException(
+          CommonErrorCodes.USER_PARTNER_NOT_ALLOWED,
+          'Somente usuários do perfil Parceiro são vinculados a uma empresa parceira.',
+        );
+      return null;
+    }
+    if (!partnerId)
+      throw new BusinessException(
+        CommonErrorCodes.USER_PARTNER_REQUIRED,
+        'Escolha a empresa parceira deste usuário.',
+      );
+    const partner = await this.ds.getRepository(Partner).findOneBy({ id: partnerId });
+    if (!partner || !partner.active)
+      throw new BusinessException(
+        CommonErrorCodes.USER_PARTNER_REQUIRED,
+        'Empresa parceira não encontrada ou inativa.',
+      );
+    return partner.id;
+  }
+
+  async create(dto: CreateUserDto) {
+    const partnerId = await this.resolvePartner(dto.role, dto.partnerId);
+    try {
+      const { user, link } = await withTransaction(this.ds, async (manager) => {
+        const repo = manager.getRepository(User);
+        const created = await repo.save(
+          repo.create({
+            name: dto.name,
+            email: dto.email,
+            role: dto.role,
+            partnerId,
+            active: true,
+            passwordHash: null,
+          }),
+        );
+        const issued = await this.links.issue(manager, created, UserTokenPurpose.INVITE);
+        await this.audit.record(
+          'user.create',
+          'user',
+          created.id,
+          { role: created.role, partnerId },
+          manager,
+        );
+        return { user: created, link: issued };
+      });
+      const delivery = await this.links.deliver(user, link);
+      return { user: await this.get(user.id), accessLink: delivery };
+    } catch (error) {
+      if (isUniqueViolation(error))
+        throw new ConflictException(
+          CommonErrorCodes.USER_EMAIL_TAKEN,
+          'Já existe um usuário com este e-mail.',
+        );
+      throw error;
+    }
+  }
+
+  async update(id: string, dto: UpdateUserDto, actor: ClsUser) {
+    const user = await this.users.findOneBy({ id });
+    if (!user) throw new ResourceNotFoundException('Usuário');
+
+    if (id === actor.id && ((dto.role && dto.role !== user.role) || dto.active === false)) {
+      throw new BusinessException(
+        CommonErrorCodes.USER_CANNOT_CHANGE_SELF,
+        'Você não pode alterar o próprio perfil nem inativar a própria conta.',
+      );
+    }
+
+    const role = dto.role ?? user.role;
+    const wantedPartner = dto.partnerId !== undefined ? dto.partnerId : user.partnerId;
+    const partnerId =
+      dto.role !== undefined || dto.partnerId !== undefined
+        ? await this.resolvePartner(role, role === UserRole.PARTNER ? wantedPartner : dto.partnerId)
+        : user.partnerId;
+
+    const patch: Partial<User> = {};
+    if (dto.name !== undefined) patch.name = dto.name;
+    if (role !== user.role) patch.role = role;
+    if (partnerId !== user.partnerId) patch.partnerId = partnerId;
+    if (dto.active !== undefined && dto.active !== user.active) patch.active = dto.active;
+    // Role, company or status changes revoke every session immediately.
+    const revoke = 'role' in patch || 'partnerId' in patch || 'active' in patch;
+
+    await withTransaction(this.ds, async (manager) => {
+      const repo = manager.getRepository(User);
+      if (Object.keys(patch).length > 0) await repo.update(id, patch);
+      if (revoke) await repo.increment({ id }, 'tokenVersion', 1);
+      await this.audit.record(
+        'user.update',
+        'user',
+        id,
+        { fields: Object.keys(patch), role: patch.role, active: patch.active },
+        manager,
+      );
+    });
+    return this.get(id);
+  }
+
+  /**
+   * New single-use access link (first access or forgotten password). Previous unused links stop
+   * working. Accepting the link also clears a temporary lockout.
+   */
+  async issueAccessLink(id: string) {
+    const user = await this.users
+      .createQueryBuilder('u')
+      .addSelect('u.passwordHash')
+      .where('u.id = :id', { id })
+      .getOne();
+    if (!user) throw new ResourceNotFoundException('Usuário');
+    if (!user.active)
+      throw new BusinessException(
+        CommonErrorCodes.AUTH_USER_INACTIVE,
+        'Reative o usuário antes de gerar um link de acesso.',
+      );
+    const purpose = user.passwordHash ? UserTokenPurpose.RESET : UserTokenPurpose.INVITE;
+    const link = await withTransaction(this.ds, async (manager) => {
+      const issued = await this.links.issue(manager, user, purpose);
+      await this.audit.record('user.access_link', 'user', id, { purpose }, manager);
+      return issued;
+    });
+    return this.links.deliver(user, link);
+  }
+}

@@ -1,0 +1,245 @@
+name: Deploy (Vercel — Front + API)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+jobs:
+  build-and-test-api:
+    name: Build API
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck (app + serverless entry)
+        run: npx tsc --noEmit -p tsconfig.json && npx tsc --noEmit -p api/tsconfig.json
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build application
+        run: npm run build
+
+  e2e-api:
+    name: API acceptance tests (Postgres)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app-ci
+          POSTGRES_DB: app-ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U app -d app-ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # Throwaway CI-only values; nothing here reaches any deployed environment.
+    env:
+      DATABASE_HOST: localhost
+      DATABASE_PORT: '5432'
+      DATABASE_USER: app
+      DATABASE_PASSWORD: app-ci
+      DATABASE_NAME: app-ci
+      DATABASE_SSL: 'false'
+      JWT_SECRET: ci-only-access-secret-0123456789abcdefghijklmnop
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-0123456789abcdefghijklm
+      API_PREFIX: api
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build application
+        run: npm run build
+
+      # Validates the committed migrations on an empty database, exactly as production runs them.
+      - name: Apply migrations on a fresh database
+        run: npm run migration:run:prod
+
+      # Fails when the entities declare something the committed migrations don't create
+      # (the e2e suite builds its schema with synchronize, so it would not notice).
+      - name: Check migrations match the entities
+        run: npx typeorm migration:generate -d dist/data-source.js --check src/migrations/Drift
+
+      - name: Acceptance tests (e2e)
+        run: npm run test:e2e
+
+  build-and-test-front:
+    name: Build Front
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: front
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: front/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build application
+        run: npm run build
+
+  migrate:
+    name: Run database migrations
+    needs: [build-and-test-api, e2e-api, build-and-test-front]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    defaults:
+      run:
+        working-directory: api
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DATABASE_SSL: ${{ secrets.DATABASE_SSL }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build application
+        run: npm run build
+
+      - name: Run database migrations
+        run: npm run migration:run:prod
+
+      # First ADMIN of production. Idempotent: does nothing when an ADMIN already exists, and is
+      # skipped entirely when the BOOTSTRAP_ADMIN_* secrets are not set (remove them after use).
+      # The development seed (demo data/known passwords) never runs here.
+      - name: Bootstrap first admin (optional)
+        env:
+          BOOTSTRAP_ADMIN_EMAIL: ${{ secrets.BOOTSTRAP_ADMIN_EMAIL }}
+          BOOTSTRAP_ADMIN_PASSWORD: ${{ secrets.BOOTSTRAP_ADMIN_PASSWORD }}
+          BOOTSTRAP_ADMIN_NAME: ${{ secrets.BOOTSTRAP_ADMIN_NAME }}
+        run: |
+          if [ -n "$BOOTSTRAP_ADMIN_EMAIL" ] && [ -n "$BOOTSTRAP_ADMIN_PASSWORD" ]; then
+            npm run seed:admin
+          else
+            echo "Bootstrap skipped: BOOTSTRAP_ADMIN_* secrets not set"
+          fi
+
+  deploy-preview:
+    name: Deploy Preview
+    needs: [build-and-test-api, e2e-api, build-and-test-front]
+    runs-on: ubuntu-latest
+    environment:
+      name: preview
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Vercel CLI
+        run: npm install -g vercel@latest
+
+      - name: Deploy to Vercel (Preview)
+        id: deploy
+        run: |
+          url=$(vercel deploy --yes --token=${{ secrets.VERCEL_TOKEN }})
+          echo "url=$url" >> $GITHUB_OUTPUT
+
+      - name: Comment PR with Preview URL
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: '🚀 **Preview deployed!**\n\n🌐 Front + API: ${{ steps.deploy.outputs.url }}\n\n⚠️ Migrations só rodam no merge para `main`.'
+            })
+
+  deploy-production:
+    name: Deploy Production
+    needs: [migrate]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Vercel CLI
+        run: npm install -g vercel@latest
+
+      - name: Deploy to Vercel (Production)
+        run: vercel deploy --yes --prod --token=${{ secrets.VERCEL_TOKEN }}

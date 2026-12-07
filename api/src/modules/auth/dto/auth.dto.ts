@@ -1,0 +1,31 @@
+import { Transform } from 'class-transformer';
+import { IsBoolean, IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+
+export class LoginDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
+  @IsEmail({}, { message: 'Informe um e-mail válido.' })
+  @MaxLength(180)
+  email: string;
+
+  @IsString()
+  @MinLength(1, { message: 'Informe a senha.' })
+  @MaxLength(200)
+  password: string;
+
+  @IsOptional()
+  @IsBoolean()
+  remember?: boolean;
+}
+
+export class SessionUserDto {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  partner: { id: string; name: string } | null;
+}
+
+export class SessionResponseDto {
+  accessToken: string;
+  user: SessionUserDto;
+}
