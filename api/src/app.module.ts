@@ -23,6 +23,7 @@ import { IssuesModule } from './modules/issues/issues.module';
 import { MailModule } from './modules/mail/mail.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PartnersModule } from './modules/partners/partners.module';
+import { PmoModule } from './modules/pmo/pmo.module';
 import { ProjectsModule } from './modules/projects/projects.module';
 import { ReviewsModule } from './modules/reviews/reviews.module';
 import { SitesModule } from './modules/sites/sites.module';
@@ -65,6 +66,7 @@ import { UsersModule } from './modules/users/users.module';
     ProjectsModule,
     SitesModule,
     FinanceModule,
+    PmoModule,
     ActivitiesModule,
     IssuesModule,
   ],

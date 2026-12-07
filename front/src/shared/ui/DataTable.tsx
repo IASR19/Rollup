@@ -64,6 +64,8 @@ export function DataTable<T>({
   selection?: {
     selected: ReadonlySet<string>;
     onChange: (next: Set<string>) => void;
+    /** Rows that cannot be selected show a disabled checkbox. */
+    canSelect?: (row: T) => boolean;
   };
 }) {
   const theme = useTheme();
@@ -71,8 +73,9 @@ export function DataTable<T>({
 
   if (!rows.length) return <>{empty ?? <EmptyState title="Nada por aqui ainda." />}</>;
 
-  const keys = rows.map(rowKey);
-  const allChecked = selection ? keys.every((k) => selection.selected.has(k)) : false;
+  const selectable = (row: T) => !selection?.canSelect || selection.canSelect(row);
+  const keys = rows.filter(selectable).map(rowKey);
+  const allChecked = selection ? keys.length > 0 && keys.every((k) => selection.selected.has(k)) : false;
   const someChecked = selection ? keys.some((k) => selection.selected.has(k)) : false;
   const toggle = (key: string) => {
     if (!selection) return;
@@ -95,6 +98,7 @@ export function DataTable<T>({
       <Checkbox
         size="small"
         checked={selection.selected.has(rowKey(row))}
+        disabled={!selectable(row)}
         onClick={(e) => e.stopPropagation()}
         onChange={() => toggle(rowKey(row))}
         inputProps={{ 'aria-label': 'Selecionar linha' }}
@@ -185,6 +189,7 @@ export function DataTable<T>({
                   checked={allChecked}
                   indeterminate={!allChecked && someChecked}
                   onChange={toggleAll}
+                  disabled={!keys.length}
                   inputProps={{
                     'aria-label': 'Selecionar todas as linhas da página',
                   }}

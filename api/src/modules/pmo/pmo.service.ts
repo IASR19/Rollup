@@ -1,0 +1,716 @@
+import { createHash } from 'node:crypto';
+
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { ClsService } from 'nestjs-cls';
+import { DataSource } from 'typeorm';
+
+import { paginate } from '../../common/dto/pagination.dto';
+import { AppClsStore } from '../../common/types/cls-user';
+import { withTransaction } from '../../shared/helpers/transaction';
+import { AuditService } from '../audit/audit.service';
+import { ProjectsService } from '../projects/projects.service';
+import { normalizeKey } from '../sites/site-import.parser';
+import { SiteImportService } from '../sites/site-import.service';
+import { escapeLike } from '../sites/sites.service';
+import { PmoFilterQuery, PmoImportDto, PmoPullDto, PmoRowDto, PmoStatus } from './dto/pmo.dto';
+import { PmoScope } from './entities/pmo.entities';
+import { existingTechnologies, PMO_FIELD_LABEL, scopeDetail } from './pmo.rules';
+
+/** Fields that make a "change" of a PMTS (and go into the pulled snapshot). */
+interface PmoData {
+  kind: string | null;
+  siteCode: string | null;
+  name: string | null;
+  uf: string | null;
+  city: string | null;
+  region: string | null;
+  towerOwner: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  metaMonth: string | null;
+  stage: string | null;
+  reference: string | null;
+  projectVendor: string | null;
+  poEquipment: string | null;
+  poSurvey: string | null;
+  poProject: string | null;
+  poInstaller: string | null;
+  poIntegrator: string | null;
+  scope: PmoScope;
+}
+
+interface PmoRow {
+  id: string;
+  pmts: string;
+  kind: string | null;
+  site_code: string | null;
+  name: string | null;
+  uf: string | null;
+  city: string | null;
+  region: string | null;
+  tower_owner: string | null;
+  latitude: string | null;
+  longitude: string | null;
+  meta_month: string | null;
+  stage: string | null;
+  light: string | null;
+  days_in_stage: number | null;
+  reference: string | null;
+  project_vendor: string | null;
+  po_equipment: string | null;
+  po_survey: string | null;
+  po_project: string | null;
+  po_installer: string | null;
+  po_integrator: string | null;
+  scope: PmoScope;
+  data_hash: string;
+  changed_at: Date;
+  in_sheet: boolean;
+  status: PmoStatus | null;
+  site_id: string | null;
+  snapshot: Partial<PmoData> | null;
+  projects: { id: string; name: string }[] | null;
+}
+
+const SCOPE_KEYS: (keyof PmoScope)[] = [
+  'intervention',
+  'workType',
+  'pmtsType',
+  'category',
+  'technology',
+  'frequencies',
+  'existingTechnologies',
+  'finalTechnologies',
+  'structure',
+  'cabinet',
+  'transport',
+  'objective',
+  'program',
+];
+
+const SORT_SQL: Record<string, string> = {
+  pmts: 'p.pmts',
+  meta: 'p.meta_month',
+  stage: 'p.stage',
+  days: 'p.days_in_stage',
+  changed: 'p.changed_at',
+};
+
+const PO_KEYS = [
+  ['equipment', 'po_equipment'],
+  ['survey', 'po_survey'],
+  ['project', 'po_project'],
+  ['installer', 'po_installer'],
+  ['integrator', 'po_integrator'],
+] as const;
+
+const n = (v: unknown) => (v === undefined || v === null ? null : v);
+
+function dataOf(row: PmoRowDto): PmoData {
+  const scope: PmoScope = {};
+  for (const key of SCOPE_KEYS) {
+    const value = key === 'existingTechnologies' ? undefined : row[key];
+    if (value) scope[key] = value;
+  }
+  const existing = existingTechnologies({ kind: row.kind, ...scope });
+  if (existing) scope.existingTechnologies = existing;
+  return {
+    kind: n(row.kind) as string | null,
+    siteCode: n(row.siteCode) as string | null,
+    name: n(row.name) as string | null,
+    uf: row.uf ? row.uf.toUpperCase() : null,
+    city: n(row.city) as string | null,
+    region: n(row.region) as string | null,
+    towerOwner: n(row.towerOwner) as string | null,
+    latitude: row.latitude === undefined ? null : Math.round(row.latitude * 1e6) / 1e6,
+    longitude: row.longitude === undefined ? null : Math.round(row.longitude * 1e6) / 1e6,
+    metaMonth: n(row.metaMonth) as string | null,
+    stage: n(row.stage) as string | null,
+    reference: n(row.reference) as string | null,
+    projectVendor: n(row.projectVendor) as string | null,
+    poEquipment: n(row.poEquipment) as string | null,
+    poSurvey: n(row.poSurvey) as string | null,
+    poProject: n(row.poProject) as string | null,
+    poInstaller: n(row.poInstaller) as string | null,
+    poIntegrator: n(row.poIntegrator) as string | null,
+    scope,
+  };
+}
+
+function dataOfRow(r: PmoRow): PmoData {
+  return {
+    kind: r.kind,
+    siteCode: r.site_code,
+    name: r.name,
+    uf: r.uf,
+    city: r.city,
+    region: r.region,
+    towerOwner: r.tower_owner,
+    latitude: r.latitude === null ? null : Number(r.latitude),
+    longitude: r.longitude === null ? null : Number(r.longitude),
+    metaMonth: r.meta_month,
+    stage: r.stage,
+    reference: r.reference,
+    projectVendor: r.project_vendor,
+    poEquipment: r.po_equipment,
+    poSurvey: r.po_survey,
+    poProject: r.po_project,
+    poInstaller: r.po_installer,
+    poIntegrator: r.po_integrator,
+    scope: r.scope ?? {},
+  };
+}
+
+/** Stable JSON (sorted keys) so the same data always gives the same hash. */
+function stable(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${stable(obj[k])}`)
+    .join(',')}}`;
+}
+
+export function hashOf(data: PmoData): string {
+  return createHash('md5').update(stable(data)).digest('hex');
+}
+
+/** Labels of what changed between the pulled snapshot and the sheet today. */
+function changesOf(snapshot: Partial<PmoData> | null, now: PmoData): string[] {
+  if (!snapshot) return [];
+  return (Object.keys(PMO_FIELD_LABEL) as (keyof PmoData)[])
+    .filter((k) => stable(snapshot[k] ?? null) !== stable(now[k] ?? null))
+    .map((k) => PMO_FIELD_LABEL[k]);
+}
+
+/**
+ * PMO spreadsheet panel (admin only): each import keeps the latest state of every PMTS, the panel
+ * shows the numbers, and the admin brings chosen PMTS into a project as sites (and later pulls only
+ * those whose data changed since).
+ */
+@Injectable()
+export class PmoService {
+  constructor(
+    @InjectDataSource() private readonly ds: DataSource,
+    private readonly cls: ClsService<AppClsStore>,
+    private readonly audit: AuditService,
+    private readonly projects: ProjectsService,
+    private readonly importer: SiteImportService,
+  ) {}
+
+  private actorId(): string | null {
+    return this.cls.isActive() ? (this.cls.get('user')?.id ?? null) : null;
+  }
+
+  async import(dto: PmoImportDto) {
+    const actorId = this.actorId();
+    // The last line wins when the sheet repeats a PMTS.
+    const byPmts = new Map<string, PmoRowDto>();
+    const repeated = new Set<string>();
+    for (const row of dto.rows) {
+      if (byPmts.has(row.pmts)) repeated.add(row.pmts);
+      byPmts.set(row.pmts, row);
+    }
+    const records = [...byPmts.values()].map((row) => {
+      const data = dataOf(row);
+      return { pmts: row.pmts, data, hash: hashOf(data), row };
+    });
+
+    return withTransaction(this.ds, async (manager) => {
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended('pmo:import', 0))`);
+      const current: { pmts: string; data_hash: string; in_sheet: boolean }[] = await manager.query(
+        `SELECT pmts, data_hash, in_sheet FROM pmo_sites WHERE deleted_at IS NULL AND pmts = ANY($1)`,
+        [[...byPmts.keys()]],
+      );
+      const known = new Map(current.map((c) => [c.pmts, c]));
+      let added = 0;
+      let changed = 0;
+      for (const r of records) {
+        const before = known.get(r.pmts);
+        if (!before) added++;
+        else if (before.data_hash !== r.hash || !before.in_sheet) changed++;
+      }
+      const unchanged = records.length - added - changed;
+
+      const [imp]: { id: string }[] = await manager.query(
+        `INSERT INTO pmo_imports (file_name, total, added, changed, unchanged, removed, created_by, updated_by)
+         VALUES ($1, $2, $3, $4, $5, 0, $6, $6) RETURNING id`,
+        [dto.fileName, records.length, added, changed, unchanged, actorId],
+      );
+
+      const payload = records.map(({ pmts, data, hash, row }) => ({
+        pmts,
+        kind: data.kind,
+        site_code: data.siteCode,
+        name: data.name,
+        uf: data.uf,
+        city: data.city,
+        region: data.region,
+        tower_owner: data.towerOwner,
+        latitude: data.latitude,
+        longitude: data.longitude,
+        meta_month: data.metaMonth,
+        stage: data.stage,
+        light: row.light ?? null,
+        days_in_stage: row.daysInStage ?? null,
+        reference: data.reference,
+        project_vendor: data.projectVendor,
+        po_equipment: data.poEquipment,
+        po_survey: data.poSurvey,
+        po_project: data.poProject,
+        po_installer: data.poInstaller,
+        po_integrator: data.poIntegrator,
+        scope: data.scope,
+        data_hash: hash,
+      }));
+      await manager.query(
+        `INSERT INTO pmo_sites (pmts, kind, site_code, name, uf, city, region, tower_owner, latitude, longitude,
+                                meta_month, stage, light, days_in_stage, reference, project_vendor, po_equipment,
+                                po_survey, po_project, po_installer, po_integrator, scope, data_hash, changed_at,
+                                in_sheet, last_import_id, created_by, updated_by)
+         SELECT r.pmts, r.kind, r.site_code, r.name, r.uf, r.city, r.region, r.tower_owner, r.latitude, r.longitude,
+                r.meta_month, r.stage, r.light, r.days_in_stage, r.reference, r.project_vendor, r.po_equipment,
+                r.po_survey, r.po_project, r.po_installer, r.po_integrator, r.scope, r.data_hash, now(),
+                true, $2, $3, $3
+           FROM jsonb_to_recordset($1::jsonb) AS r(pmts text, kind text, site_code text, name text, uf text,
+                city text, region text, tower_owner text, latitude numeric, longitude numeric, meta_month text,
+                stage text, light text, days_in_stage int, reference text, project_vendor text,
+                po_equipment text, po_survey text, po_project text, po_installer text, po_integrator text,
+                scope jsonb, data_hash text)
+         ON CONFLICT (pmts) WHERE deleted_at IS NULL DO UPDATE SET
+                kind = EXCLUDED.kind, site_code = EXCLUDED.site_code, name = EXCLUDED.name, uf = EXCLUDED.uf,
+                city = EXCLUDED.city, region = EXCLUDED.region, tower_owner = EXCLUDED.tower_owner,
+                latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, meta_month = EXCLUDED.meta_month,
+                stage = EXCLUDED.stage, light = EXCLUDED.light, days_in_stage = EXCLUDED.days_in_stage,
+                reference = EXCLUDED.reference, project_vendor = EXCLUDED.project_vendor,
+                po_equipment = EXCLUDED.po_equipment, po_survey = EXCLUDED.po_survey,
+                po_project = EXCLUDED.po_project, po_installer = EXCLUDED.po_installer,
+                po_integrator = EXCLUDED.po_integrator, scope = EXCLUDED.scope,
+                changed_at = CASE WHEN pmo_sites.data_hash <> EXCLUDED.data_hash OR NOT pmo_sites.in_sheet
+                                  THEN now() ELSE pmo_sites.changed_at END,
+                data_hash = EXCLUDED.data_hash, in_sheet = true, last_import_id = EXCLUDED.last_import_id,
+                updated_at = now(), updated_by = EXCLUDED.updated_by`,
+        [JSON.stringify(payload), imp.id, actorId],
+      );
+      // PMTS that left the sheet stay in the panel, marked, and their project sites are untouched.
+      // UPDATE … RETURNING comes back as [rows, count] from the driver.
+      const [gone]: [{ id: string }[], number] = await manager.query(
+        `UPDATE pmo_sites SET in_sheet = false, updated_at = now(), updated_by = $2
+          WHERE deleted_at IS NULL AND in_sheet AND last_import_id <> $1 RETURNING id`,
+        [imp.id, actorId],
+      );
+      await manager.query(`UPDATE pmo_imports SET removed = $2 WHERE id = $1`, [
+        imp.id,
+        gone.length,
+      ]);
+      const summary = {
+        total: records.length,
+        added,
+        changed,
+        unchanged,
+        removed: gone.length,
+        repeated: [...repeated].sort(),
+      };
+      await this.audit.record(
+        'pmo.import',
+        'pmo_import',
+        imp.id,
+        { fileName: dto.fileName, ...summary, repeated: repeated.size },
+        manager,
+      );
+      return { id: imp.id, ...summary };
+    });
+  }
+
+  async imports() {
+    const rows: {
+      id: string;
+      file_name: string;
+      total: number;
+      added: number;
+      changed: number;
+      unchanged: number;
+      removed: number;
+      created_at: Date;
+      user_name: string | null;
+    }[] = await this.ds.query(
+      `SELECT i.id, i.file_name, i.total, i.added, i.changed, i.unchanged, i.removed, i.created_at,
+              u.name AS user_name
+         FROM pmo_imports i LEFT JOIN users u ON u.id = i.created_by
+        WHERE i.deleted_at IS NULL ORDER BY i.created_at DESC LIMIT 20`,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      fileName: r.file_name,
+      total: r.total,
+      added: r.added,
+      changed: r.changed,
+      unchanged: r.unchanged,
+      removed: r.removed,
+      createdAt: r.created_at,
+      by: r.user_name,
+    }));
+  }
+
+  /**
+   * FROM + WHERE of the panel. With a project, each PMTS gets its status there: NEW (not a site
+   * of the project), UPDATED (the sheet changed since it was last pulled, or the site exists but
+   * was never pulled) or SYNCED.
+   */
+  private filter(q: PmoFilterQuery, skip: { meta?: boolean; status?: boolean } = {}) {
+    const params: unknown[] = [];
+    const p = (v: unknown) => {
+      params.push(v);
+      return `$${params.length}`;
+    };
+    let from = 'pmo_sites p';
+    let status = 'NULL::text';
+    if (q.projectId) {
+      const project = p(q.projectId);
+      from += ` LEFT JOIN sites s ON s.project_id = ${project} AND s.client_code = p.pmts AND s.deleted_at IS NULL
+                LEFT JOIN pmo_site_links l ON l.pmo_site_id = p.id AND l.project_id = ${project} AND l.deleted_at IS NULL`;
+      status = `CASE WHEN s.id IS NULL THEN 'NEW'
+                     WHEN l.id IS NOT NULL AND l.site_id = s.id AND l.synced_hash = p.data_hash THEN 'SYNCED'
+                     ELSE 'UPDATED' END`;
+    }
+    const where = ['p.deleted_at IS NULL'];
+    const inSheet = q.inSheet ?? 'yes';
+    if (inSheet === 'yes') where.push('p.in_sheet');
+    else if (inSheet === 'no') where.push('NOT p.in_sheet');
+    if (q.search?.trim()) {
+      const like = p(`%${escapeLike(q.search.trim())}%`);
+      where.push(
+        `(p.pmts ILIKE ${like} OR p.site_code ILIKE ${like} OR p.name ILIKE ${like} OR p.city ILIKE ${like})`,
+      );
+    }
+    const eq: [keyof PmoFilterQuery, string][] = [
+      ['kind', 'p.kind'],
+      ['uf', 'p.uf'],
+      ['region', 'p.region'],
+      ['stage', 'p.stage'],
+      ['reference', 'p.reference'],
+      ['light', 'p.light'],
+      ['projectVendor', 'p.project_vendor'],
+      ['pmtsType', `p.scope->>'pmtsType'`],
+    ];
+    for (const [key, column] of eq) {
+      const value = q[key];
+      if (typeof value === 'string' && value) where.push(`${column} = ${p(value)}`);
+    }
+    if (q.metaMonth && !skip.meta)
+      where.push(
+        q.metaMonth === 'none' ? 'p.meta_month IS NULL' : `p.meta_month = ${p(q.metaMonth)}`,
+      );
+    if (q.poProject)
+      where.push(
+        q.poProject === 'none' ? 'p.po_project IS NULL' : `p.po_project = ${p(q.poProject)}`,
+      );
+    if (q.recent)
+      where.push(
+        `p.changed_at >= (SELECT max(created_at) FROM pmo_imports WHERE deleted_at IS NULL)`,
+      );
+    if (q.status && q.projectId && !skip.status) where.push(`(${status}) = ${p(q.status)}`);
+    return { from, where: where.join(' AND '), params, status };
+  }
+
+  async summary(q: PmoFilterQuery) {
+    if (q.projectId) await this.projects.ensureExists(q.projectId);
+    const f = this.filter(q);
+    const months = this.filter(q, { meta: true });
+    const statuses = this.filter(q, { status: true });
+    const group = (column: string) =>
+      this.ds.query<{ key: string | null; total: number; sn: number; as: number }[]>(
+        `SELECT ${column} AS key, COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE p.kind = 'SN')::int AS sn, COUNT(*) FILTER (WHERE p.kind = 'AS')::int AS as
+           FROM ${f.from} WHERE ${f.where} GROUP BY 1 ORDER BY 1 NULLS LAST`,
+        f.params,
+      );
+    const poSql = PO_KEYS.map(
+      ([key, col]) =>
+        `COUNT(*) FILTER (WHERE p.${col} = 'OK')::int AS "${key}_ok",
+         COUNT(*) FILTER (WHERE p.${col} = 'NOK')::int AS "${key}_nok",
+         COUNT(*) FILTER (WHERE p.${col} IS NULL)::int AS "${key}_none"`,
+    ).join(', ');
+    const [
+      [totals],
+      stages,
+      ufs,
+      lights,
+      references,
+      pmtsTypes,
+      vendors,
+      regions,
+      monthRows,
+      statusRows,
+      [last],
+      [outOfSheet],
+    ] = await Promise.all([
+      this.ds.query<Record<string, number>[]>(
+        `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE p.kind = 'SN')::int AS sn,
+                COUNT(*) FILTER (WHERE p.kind = 'AS')::int AS as,
+                COUNT(*) FILTER (WHERE p.changed_at >= (SELECT max(created_at) FROM pmo_imports WHERE deleted_at IS NULL))::int AS recent,
+                ${poSql}
+           FROM ${f.from} WHERE ${f.where}`,
+        f.params,
+      ),
+      group('p.stage'),
+      group('p.uf'),
+      group('p.light'),
+      group('p.reference'),
+      group(`p.scope->>'pmtsType'`),
+      group('p.project_vendor'),
+      group('p.region'),
+      this.ds.query<{ key: string | null; total: number; sn: number; as: number }[]>(
+        `SELECT p.meta_month AS key, COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE p.kind = 'SN')::int AS sn, COUNT(*) FILTER (WHERE p.kind = 'AS')::int AS as
+           FROM ${months.from} WHERE ${months.where} GROUP BY 1 ORDER BY 1 NULLS LAST`,
+        months.params,
+      ),
+      q.projectId
+        ? this.ds.query<{ key: PmoStatus; total: number }[]>(
+            `SELECT ${statuses.status} AS key, COUNT(*)::int AS total
+               FROM ${statuses.from} WHERE ${statuses.where} GROUP BY 1`,
+            statuses.params,
+          )
+        : Promise.resolve([]),
+      this.imports().then((list) => [list[0] ?? null]),
+      this.ds.query<{ n: number }[]>(
+        `SELECT COUNT(*)::int AS n FROM pmo_sites WHERE deleted_at IS NULL AND NOT in_sheet`,
+      ),
+    ]);
+    const po = Object.fromEntries(
+      PO_KEYS.map(([key]) => [
+        key,
+        { ok: totals[`${key}_ok`], nok: totals[`${key}_nok`], none: totals[`${key}_none`] },
+      ]),
+    );
+    const byStatus = Object.fromEntries(statusRows.map((s) => [s.key, s.total]));
+    return {
+      lastImport: last,
+      totals: {
+        total: totals.total,
+        sn: totals.sn,
+        as: totals.as,
+        recent: totals.recent,
+        outOfSheet: outOfSheet.n,
+      },
+      status: q.projectId
+        ? { NEW: byStatus.NEW ?? 0, UPDATED: byStatus.UPDATED ?? 0, SYNCED: byStatus.SYNCED ?? 0 }
+        : null,
+      po,
+      months: monthRows,
+      stages,
+      ufs,
+      lights,
+      references,
+      pmtsTypes,
+      vendors,
+      regions,
+    };
+  }
+
+  private rowsQuery(f: ReturnType<PmoService['filter']>) {
+    const linked = f.status === 'NULL::text' ? 'NULL::uuid' : 's.id';
+    const snapshot = f.status === 'NULL::text' ? 'NULL::jsonb' : 'l.snapshot';
+    return `SELECT p.*, ${f.status} AS status, ${linked} AS site_id, ${snapshot} AS snapshot,
+                   (SELECT json_agg(json_build_object('id', pr.id, 'name', pr.name) ORDER BY pr.name)
+                      FROM sites s2 JOIN projects pr ON pr.id = s2.project_id AND pr.deleted_at IS NULL
+                     WHERE s2.client_code = p.pmts AND s2.deleted_at IS NULL) AS projects
+              FROM ${f.from} WHERE ${f.where}`;
+  }
+
+  async list(q: PmoFilterQuery) {
+    if (q.projectId) await this.projects.ensureExists(q.projectId);
+    const { page, pageSize, skip, take } = paginate(q);
+    const f = this.filter(q);
+    const order = `${SORT_SQL[q.sort ?? 'pmts']} ${q.dir === 'desc' ? 'DESC' : 'ASC'} NULLS LAST, p.pmts ASC`;
+    const [rows, count] = await Promise.all([
+      this.ds.query<PmoRow[]>(
+        `${this.rowsQuery(f)} ORDER BY ${order} LIMIT ${take} OFFSET ${skip}`,
+        f.params,
+      ),
+      this.ds.query<{ n: number }[]>(
+        `SELECT COUNT(*)::int AS n FROM ${f.from} WHERE ${f.where}`,
+        f.params,
+      ),
+    ]);
+    return { items: rows.map((r) => this.view(r)), total: count[0]?.n ?? 0, page, pageSize };
+  }
+
+  /** Every PMTS matching the filters that can be pulled into the project (new or changed). */
+  async selectableIds(q: PmoFilterQuery): Promise<string[]> {
+    if (!q.projectId) return [];
+    await this.projects.ensureExists(q.projectId);
+    const f = this.filter(q);
+    const rows: { id: string }[] = await this.ds.query(
+      `SELECT p.id FROM ${f.from} WHERE ${f.where} AND (${f.status}) <> 'SYNCED' ORDER BY p.pmts LIMIT 5000`,
+      f.params,
+    );
+    return rows.map((r) => r.id);
+  }
+
+  private view(r: PmoRow) {
+    const data = dataOfRow(r);
+    return {
+      id: r.id,
+      pmts: r.pmts,
+      ...data,
+      light: r.light,
+      daysInStage: r.days_in_stage,
+      inSheet: r.in_sheet,
+      changedAt: r.changed_at,
+      projects: r.projects ?? [],
+      status: r.status,
+      siteId: r.site_id,
+      changes:
+        r.status === 'UPDATED'
+          ? r.snapshot
+            ? changesOf(r.snapshot, data)
+            : ['Site já existe no projeto, ainda sem dados do PMO']
+          : [],
+    };
+  }
+
+  /**
+   * Brings the chosen PMTS into the project: new ones become sites, changed ones update their site
+   * (name, place, goal, scope; the acronym of an existing site is kept). Ones already up to date are
+   * skipped. Goes through the regular site import, so the same rules apply.
+   */
+  async pull(dto: PmoPullDto) {
+    const actorId = this.actorId();
+    await this.projects.ensureExists(dto.projectId);
+    const f = this.filter({ projectId: dto.projectId, inSheet: 'all' });
+    const rows = await this.ds.query<PmoRow[]>(
+      `${this.rowsQuery(f)} AND p.id = ANY($${f.params.length + 1})`,
+      [...f.params, dto.ids],
+    );
+    const toPull = rows.filter((r) => r.status !== 'SYNCED');
+    const base = {
+      selected: dto.ids.length,
+      alreadySynced: rows.length - toPull.length,
+      created: 0,
+      updated: 0,
+      linked: 0,
+      newTargets: [] as string[],
+      errors: [] as { pmts: string; messages: string[] }[],
+    };
+    if (!toPull.length) return base;
+
+    const scopes: { name: string }[] = await this.ds.query(
+      `SELECT name FROM scopes WHERE active AND deleted_at IS NULL`,
+    );
+    const scopeName = new Map(scopes.map((s) => [normalizeKey(s.name), s.name]));
+    const importRows = toPull.map((r, i) => {
+      const data = dataOfRow(r);
+      const scope = data.scope.pmtsType
+        ? scopeName.get(normalizeKey(data.scope.pmtsType))
+        : undefined;
+      const row: Record<string, unknown> = {
+        line: i + 1,
+        clientCode: r.pmts,
+        siteCode: r.site_id ? undefined : data.siteCode,
+        name: data.name,
+        uf: data.uf,
+        city: data.city,
+        region: data.region,
+        towerOwner: data.towerOwner,
+        latitude: data.latitude,
+        longitude: data.longitude,
+        target: data.metaMonth,
+        scope,
+        scopeDetail: scopeDetail({ kind: data.kind, ...data.scope }),
+      };
+      for (const key of Object.keys(row)) if (row[key] === null) delete row[key];
+      return row;
+    });
+    const result = await this.importer.commit(
+      { projectId: dto.projectId, rows: importRows, skipInvalid: true },
+      actorId,
+    );
+    const invalid = new Set(result.errors.map((e) => e.clientCode));
+    const pulled = toPull.filter((r) => !invalid.has(r.pmts));
+
+    const linked = await withTransaction(this.ds, async (manager) => {
+      const sites: { id: string; client_code: string }[] = await manager.query(
+        `SELECT id, client_code FROM sites WHERE project_id = $1 AND deleted_at IS NULL AND client_code = ANY($2)`,
+        [dto.projectId, pulled.map((r) => r.pmts)],
+      );
+      const siteOf = new Map(sites.map((s) => [s.client_code, s.id]));
+      const links = pulled
+        .filter((r) => siteOf.has(r.pmts))
+        .map((r) => ({
+          pmo_site_id: r.id,
+          site_id: siteOf.get(r.pmts),
+          synced_hash: r.data_hash,
+          snapshot: dataOfRow(r),
+        }));
+      if (links.length)
+        await manager.query(
+          `INSERT INTO pmo_site_links (pmo_site_id, project_id, site_id, synced_hash, synced_at, snapshot,
+                                       created_by, updated_by)
+           SELECT r.pmo_site_id, $2, r.site_id, r.synced_hash, now(), r.snapshot, $3, $3
+             FROM jsonb_to_recordset($1::jsonb) AS r(pmo_site_id uuid, site_id uuid, synced_hash text, snapshot jsonb)
+           ON CONFLICT (pmo_site_id, project_id) WHERE deleted_at IS NULL DO UPDATE SET
+                site_id = EXCLUDED.site_id, synced_hash = EXCLUDED.synced_hash, synced_at = now(),
+                snapshot = EXCLUDED.snapshot, updated_at = now(), updated_by = EXCLUDED.updated_by`,
+          [JSON.stringify(links), dto.projectId, actorId],
+        );
+      await this.audit.record(
+        'pmo.pull',
+        'project',
+        dto.projectId,
+        {
+          selected: dto.ids.length,
+          pulled: links.length,
+          created: result.summary.created,
+          updated: result.summary.updated,
+          skipped: result.errors.length,
+        },
+        manager,
+      );
+      return links.length;
+    });
+
+    return {
+      ...base,
+      created: result.summary.created,
+      updated: result.summary.updated,
+      linked,
+      newTargets: result.summary.newTargets,
+      errors: result.errors.map((e) => ({
+        pmts: e.clientCode ?? `linha ${e.line}`,
+        messages: e.errors.map((x) => x.message),
+      })),
+    };
+  }
+
+  /**
+   * PMO data of a project site (shown on the site page); `pmo` is null when it did not come from
+   * the sheet (wrapped: a bare null would be an empty response body).
+   */
+  async ofSite(siteId: string) {
+    const rows = await this.ds.query<(PmoRow & { synced_at: Date; synced_hash: string })[]>(
+      `SELECT p.*, l.synced_at, l.synced_hash, l.snapshot FROM pmo_site_links l
+         JOIN pmo_sites p ON p.id = l.pmo_site_id AND p.deleted_at IS NULL
+        WHERE l.site_id = $1 AND l.deleted_at IS NULL LIMIT 1`,
+      [siteId],
+    );
+    const r = rows[0];
+    if (!r) return { pmo: null };
+    const data = dataOfRow(r);
+    const pmo = {
+      pmts: r.pmts,
+      ...data,
+      light: r.light,
+      daysInStage: r.days_in_stage,
+      inSheet: r.in_sheet,
+      syncedAt: r.synced_at,
+      outdated: r.synced_hash !== r.data_hash,
+      changes: r.synced_hash !== r.data_hash ? changesOf(r.snapshot, data) : [],
+    };
+    return { pmo };
+  }
+}

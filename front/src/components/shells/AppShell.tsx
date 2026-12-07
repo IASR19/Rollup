@@ -1,5 +1,5 @@
 import { Box, Drawer, IconButton, useMediaQuery, useTheme } from '@mui/material';
-import { Building2, Columns3, FolderKanban, Gauge, KeyRound, LayoutGrid, ListChecks, LogOut, Menu, Moon, PieChart, SlidersHorizontal, Sun, Users, Wallet, X } from 'lucide-react';
+import { Building2, ChartColumnBig, Columns3, FolderKanban, Gauge, KeyRound, LayoutGrid, ListChecks, LogOut, Menu, Moon, PieChart, SlidersHorizontal, Sun, Users, Wallet, X } from 'lucide-react';
 import { type ReactNode, Suspense, useState } from 'react';
 import { NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
 
@@ -41,6 +41,11 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           to: '/admin/projetos',
           label: 'Projetos e sites',
           icon: <FolderKanban {...iconProps} />,
+        },
+        {
+          to: '/admin/pmo',
+          label: 'Painel PMO',
+          icon: <ChartColumnBig {...iconProps} />,
         },
       ],
     },

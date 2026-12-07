@@ -1,0 +1,276 @@
+import { Transform, Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
+
+import { PaginationDto } from '../../../common/dto/pagination.dto';
+
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** Trims; empty strings become undefined (the cell had nothing). */
+const clean = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value;
+  const t = value.replace(/\s+/g, ' ').trim();
+  return t === '' ? undefined : t;
+};
+
+const PO = ['OK', 'NOK'];
+
+/** One line of the BASE sheet, already reduced to the columns Rollup uses (in the browser). */
+export class PmoRowDto {
+  @Transform(clean)
+  @IsString()
+  @MaxLength(60)
+  pmts: string;
+
+  @IsOptional()
+  @IsIn(['SN', 'AS'])
+  kind?: string;
+
+  @IsOptional()
+  @Transform(clean)
+  @IsString()
+  @MaxLength(40)
+  siteCode?: string;
+
+  @IsOptional()
+  @Transform(clean)
+  @IsString()
+  @MaxLength(160)
+  name?: string;
+
+  @IsOptional()
+  @Transform(clean)
+  @IsString()
+  @MaxLength(2)
+  uf?: string;
+
+  @IsOptional()
+  @Transform(clean)
+  @IsString()
+  @MaxLength(120)
+  city?: string;
+
+  @IsOptional()
+  @Transform(clean)
+  @IsString()
+  @MaxLength(80)
+  region?: string;
+
+  @IsOptional()
+  @Transform(clean)
+  @IsString()
+  @MaxLength(120)
+  towerOwner?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
+
+  @IsOptional()
+  @Matches(MONTH)
+  metaMonth?: string;
+
+  @IsOptional()
+  @Transform(clean)
+  @IsString()
+  @MaxLength(60)
+  stage?: string;
+
+  @IsOptional()
+  @Transform(clean)
+  @IsString()
+  @MaxLength(20)
+  light?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  daysInStage?: number;
+
+  @IsOptional()
+  @Transform(clean)
+  @IsString()
+  @MaxLength(60)
+  reference?: string;
+
+  @IsOptional()
+  @Transform(clean)
+  @IsString()
+  @MaxLength(120)
+  projectVendor?: string;
+
+  @IsOptional()
+  @IsIn(PO)
+  poEquipment?: string;
+
+  @IsOptional()
+  @IsIn(PO)
+  poSurvey?: string;
+
+  @IsOptional()
+  @IsIn(PO)
+  poProject?: string;
+
+  @IsOptional()
+  @IsIn(PO)
+  poInstaller?: string;
+
+  @IsOptional()
+  @IsIn(PO)
+  poIntegrator?: string;
+
+  // Scope (what will be installed and done), free text of the sheet.
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(60) intervention?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(60) workType?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(60) pmtsType?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(60) category?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(60) technology?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(200) frequencies?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(300) finalTechnologies?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(80) structure?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(80) cabinet?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(80) transport?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(120) objective?: string;
+  @IsOptional() @Transform(clean) @IsString() @MaxLength(80) program?: string;
+}
+
+export class PmoImportDto {
+  @Transform(clean)
+  @IsString()
+  @MaxLength(200)
+  fileName: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'A planilha não tem linhas.' })
+  @ArrayMaxSize(5000, { message: 'A planilha passa de 5.000 linhas.' })
+  @ValidateNested({ each: true })
+  @Type(() => PmoRowDto)
+  rows: PmoRowDto[];
+}
+
+export const PMO_STATUS = ['NEW', 'UPDATED', 'SYNCED'] as const;
+export type PmoStatus = (typeof PMO_STATUS)[number];
+
+const bool = ({ value }: { value: unknown }) =>
+  value === true || value === 'true' ? true : value === false || value === 'false' ? false : value;
+
+/** Filters shared by the dashboard numbers and the list. */
+export class PmoFilterQuery extends PaginationDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  search?: string;
+
+  @IsOptional()
+  @IsIn(['SN', 'AS'])
+  kind?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2)
+  uf?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  region?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  stage?: string;
+
+  /** YYYY-MM or "none" (no goal in the sheet). */
+  @IsOptional()
+  @ValidateIf((o: PmoFilterQuery) => o.metaMonth !== 'none')
+  @Matches(MONTH)
+  metaMonth?: string;
+
+  @IsOptional()
+  @IsIn(['OK', 'NOK', 'none'])
+  poProject?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  reference?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  pmtsType?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  light?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  projectVendor?: string;
+
+  /** Only what the latest import added or changed. */
+  @IsOptional()
+  @Transform(bool)
+  @IsBoolean()
+  recent?: boolean;
+
+  /** Default: only PMTS still in the sheet. */
+  @IsOptional()
+  @IsIn(['yes', 'no', 'all'])
+  inSheet?: string;
+
+  /** Project to compare with (status NEW / UPDATED / SYNCED). */
+  @IsOptional()
+  @IsUUID()
+  projectId?: string;
+
+  @IsOptional()
+  @IsIn(PMO_STATUS)
+  status?: PmoStatus;
+
+  @IsOptional()
+  @IsIn(['pmts', 'meta', 'stage', 'days', 'changed'])
+  sort?: string;
+
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  dir?: string;
+}
+
+export class PmoPullDto {
+  @IsUUID()
+  projectId: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Selecione ao menos um PMTS.' })
+  @ArrayMaxSize(5000)
+  @IsUUID('4', { each: true })
+  ids: string[];
+}

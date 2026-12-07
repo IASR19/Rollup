@@ -23,6 +23,7 @@ const CatalogPage = lazy(() => import('@/pages/admin/CatalogPage'));
 const BoardPage = lazy(() => import('@/pages/admin/BoardPage'));
 const ActivityPage = lazy(() => import('@/pages/shared/ActivityPage'));
 const FinancePage = lazy(() => import('@/pages/admin/FinancePage'));
+const PmoPage = lazy(() => import('@/pages/admin/PmoPage'));
 const PartnerHomePage = lazy(() => import('@/pages/partner/PartnerHomePage'));
 const PartnerDashboardPage = lazy(() => import('@/pages/partner/PartnerDashboardPage'));
 const PmoHomePage = lazy(() => import('@/pages/pmo/PmoHomePage'));
@@ -48,6 +49,7 @@ export function App() {
             <Route path="parceiros" element={<PartnersPage />} />
             <Route path="cadastros" element={<CatalogPage />} />
             <Route path="financeiro" element={<FinancePage />} />
+            <Route path="pmo" element={<PmoPage />} />
             <Route path="projetos" element={<ProjectsPage />} />
             <Route path="projetos/:projectId" element={<ProjectLayout />}>
               <Route index element={<SitesTab />} />

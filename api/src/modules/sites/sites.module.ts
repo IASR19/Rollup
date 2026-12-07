@@ -11,6 +11,6 @@ import { SitesService } from './sites.service';
   imports: [TypeOrmModule.forFeature([Site]), ActivitiesModule],
   controllers: [SitesController],
   providers: [SitesService, SiteImportService],
-  exports: [SitesService],
+  exports: [SitesService, SiteImportService],
 })
 export class SitesModule {}

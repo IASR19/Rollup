@@ -19,6 +19,8 @@ const light = {
   navText: '#AFC0D3',
   navActiveBg: 'rgba(183,227,75,.12)',
   primary: '#295BFF', // cobalt: links, focus ring, selection
+  /** Second chart series (validated with the primary for color-blind separation). */
+  seriesAlt: '#C2621F',
   primaryDark: '#1E46D6',
   accent: '#B7E34B', // lime: main call-to-action background
   accentBorder: '#A3CF36',
@@ -54,6 +56,7 @@ type ColorKey = keyof typeof light;
 const dark: Record<ColorKey, string> = {
   ...light,
   primary: '#6B8CFF',
+  seriesAlt: '#E0823C',
   primaryDark: '#5576F0',
   danger: '#F0645A',
   ink: '#E6EDF5',

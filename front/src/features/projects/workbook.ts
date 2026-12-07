@@ -1,7 +1,7 @@
 import { type CellValue, cellToValue, FIELD_LABEL, IMPORT_FIELDS, parseCsv, SITUATIONS, TASK_KIND_LABEL, type TaskKind } from './sheet';
 
 /** exceljs is large: loaded only when a spreadsheet is actually read or written. */
-async function excel() {
+export async function excel() {
   const mod = await import('exceljs');
   return (mod as unknown as { default?: typeof mod }).default ?? mod;
 }
