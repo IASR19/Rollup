@@ -70,6 +70,24 @@ describe('Passwords: own change and admin reset (e2e)', () => {
     await login(ctx.app, me.email, 'NovaSenha2027');
   });
 
+  it('wrong current passwords lock the account like failed logins do', async () => {
+    const partner = await createPartner(ctx);
+    const me = await userSession(ctx, UserRole.PARTNER, partner.id);
+    for (let i = 0; i < 5; i++) {
+      const wrong = await http(ctx.app, me.session)
+        .post('/auth/password')
+        .send({ currentPassword: `errada-${i}-x9`, newPassword: 'NovaSenha2027' });
+      expect(wrong.body.errorCode).toBe('PASSWORD_INCORRECT');
+    }
+    // Locked: even the right current password is refused, and so is the login.
+    const locked = await http(ctx.app, me.session)
+      .post('/auth/password')
+      .send({ currentPassword: TEST_PASSWORD, newPassword: 'NovaSenha2027' });
+    expect(locked.status).toBe(403);
+    expect(locked.body.errorCode).toBe('AUTH_ACCOUNT_LOCKED');
+    await expect(login(ctx.app, me.email, TEST_PASSWORD)).rejects.toThrow();
+  });
+
   it('the admin sets a password for anyone else, signing them out; never for themselves', async () => {
     const pmo = await userSession(ctx, UserRole.PMO);
     const link = await http(ctx.app, ctx.admin).post(`/users/${pmo.id}/access-link`).expect(200);

@@ -94,9 +94,13 @@ export class AuthController {
     return this.partners.describeSignupLink(token);
   }
 
-  /** Public: an executor signs up through a shared link and is signed in. */
+  /**
+   * Public: an executor signs up through a shared link and is signed in. A group may sign up at
+   * once from the same network, so the per-IP limit is generous; the link's own limit and expiry
+   * are the real bound.
+   */
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('signup')
   @HttpCode(200)
   async signup(

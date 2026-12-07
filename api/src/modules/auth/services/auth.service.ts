@@ -51,6 +51,18 @@ export class AuthService {
     );
   }
 
+  /**
+   * 401 on the login; 403 for someone already signed in (a 401 would make the app renew the
+   * session and retry for nothing).
+   */
+  private locked(status: HttpStatus = HttpStatus.UNAUTHORIZED) {
+    return new AppException(
+      status,
+      CommonErrorCodes.AUTH_ACCOUNT_LOCKED,
+      `Acesso bloqueado por ${LOCK_MINUTES} minutos após várias tentativas incorretas. Tente mais tarde ou peça um novo link de acesso ao administrador.`,
+    );
+  }
+
   private inactive() {
     return new AppException(
       HttpStatus.UNAUTHORIZED,
@@ -70,13 +82,7 @@ export class AuthService {
     const user = entities[0];
     const locked = Boolean(raw[0]?.is_locked);
 
-    if (user && locked) {
-      throw new AppException(
-        HttpStatus.UNAUTHORIZED,
-        CommonErrorCodes.AUTH_ACCOUNT_LOCKED,
-        `Acesso bloqueado por ${LOCK_MINUTES} minutos após várias tentativas incorretas. Tente mais tarde ou peça um novo link de acesso ao administrador.`,
-      );
-    }
+    if (user && locked) throw this.locked();
 
     const valid = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
     if (!user || !user.passwordHash || !valid) {
@@ -229,21 +235,26 @@ export class AuthService {
     newPassword: string,
     refreshToken: string | undefined,
   ): Promise<IssuedSession> {
-    const user = await this.users
+    const { entities, raw } = await this.users
       .createQueryBuilder('u')
       .addSelect('u.passwordHash')
       .leftJoinAndSelect('u.partner', 'p')
+      .addSelect('(u.locked_until IS NOT NULL AND u.locked_until > now())', 'is_locked')
       .where('u.id = :id', { id: userId })
-      .getOne();
+      .getRawAndEntities();
+    const user = entities[0];
     if (!user || !user.active) throw this.inactive();
-    if (!user.passwordHash || !(await bcrypt.compare(currentPassword, user.passwordHash)))
-      // Same message whatever the reason; the attempt does not count toward the lockout because
-      // the person is already signed in.
+    // Wrong attempts count toward the same lockout as the login: a stolen session cannot guess
+    // the current password to take the account over.
+    if (raw[0]?.is_locked) throw this.locked(HttpStatus.FORBIDDEN);
+    if (!user.passwordHash || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+      await this.registerFailure(user.id);
       throw new AppException(
         HttpStatus.BAD_REQUEST,
         CommonErrorCodes.PASSWORD_INCORRECT,
         'A senha atual não confere.',
       );
+    }
     let remember = false;
     if (refreshToken)
       try {
