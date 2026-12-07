@@ -208,7 +208,7 @@ describe('Sites, import and bulk actions (e2e)', () => {
     const detail = await http(ctx.app, ctx.admin).get(`/sites/${ids[0]}`);
     expect(detail.status).toBe(200);
     expect(detail.body.history.map((h: any) => h.kind).sort()).toEqual(
-      ['ASSIGN', 'ASSIGN', 'DATES', 'STATE'].sort(),
+      ['ASSIGN', 'ASSIGN', 'DATES', 'RELEASE', 'STATE'].sort(),
     );
 
     const del = await http(ctx.app, ctx.admin)

@@ -5,7 +5,7 @@ import { DataSource, EntityManager } from 'typeorm';
 
 import { ClsUser } from '../../common/types/cls-user';
 import { todaySaoPaulo } from '../../shared/helpers/business-days';
-import { DONE_STATES_SQL, dueDateSql, overdueSql } from '../activities/activity.sql';
+import { CLOSED_STATES_SQL, dueDateSql, overdueSql } from '../activities/activity.sql';
 import { CatalogService } from '../catalog/catalog.service';
 import { MailMessage, MailService } from '../mail/mail.service';
 import { Notification } from './entities/notification.entity';
@@ -197,12 +197,12 @@ export class NotificationsService {
     }[] = await this.ds.query(
       `SELECT a.partner_id,
               COUNT(*) FILTER (WHERE ${overdueSql('$1')})::int AS overdue,
-              COUNT(*) FILTER (WHERE a.state IN ('TODO','IN_PROGRESS') AND ${dueDateSql()} BETWEEN $1::date AND $1::date + $2::int)::int AS due_soon,
+              COUNT(*) FILTER (WHERE a.state IN ('TODO','IN_PROGRESS') AND a.delivery_released_at IS NOT NULL AND ${dueDateSql()} BETWEEN $1::date AND $1::date + $2::int)::int AS due_soon,
               COUNT(*) FILTER (WHERE a.rework_source IS NOT NULL AND a.state IN ('TODO','IN_PROGRESS'))::int AS rework,
               (SELECT COUNT(*)::int FROM issues i JOIN activities ia ON ia.id = i.activity_id
                 WHERE ia.partner_id = a.partner_id AND i.status = 'OPEN' AND i.owner = 'PARTNER' AND i.deleted_at IS NULL) AS issues
          FROM activities a JOIN projects pr ON pr.id = a.project_id AND pr.active = true
-        WHERE a.deleted_at IS NULL AND a.partner_id IS NOT NULL AND a.state NOT IN ${DONE_STATES_SQL}
+        WHERE a.deleted_at IS NULL AND a.partner_id IS NOT NULL AND a.state NOT IN ${CLOSED_STATES_SQL}
         GROUP BY a.partner_id`,
       [today, warn],
     );

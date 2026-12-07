@@ -3,17 +3,20 @@
 export const STARTED_STATES_SQL = `('IN_PROGRESS','DELIVERED','IN_REVIEW','APPROVED','SENT_TO_CLIENT','CLIENT_APPROVED')`;
 /** Work done from our side (deadline met): internally approved or later. */
 export const DONE_STATES_SQL = `('APPROVED','SENT_TO_CLIENT','CLIENT_APPROVED')`;
+/** Nothing left to do: done, done before Rollup, or not part of this site's flow. */
+export const CLOSED_STATES_SQL = `('APPROVED','SENT_TO_CLIENT','CLIENT_APPROVED','PRE_COMPLETED','NOT_APPLICABLE')`;
 
 /** Effective due date of an activity: replanned → planned → SLA. */
 export const dueDateSql = (a = 'a') =>
   `COALESCE(${a}.replanned_date, ${a}.planned_date, ${a}.sla_due_date)`;
 
 /**
- * Overdue: workable (not blocked), not done and the due date is before `todayParam` (a $n placeholder
- * holding YYYY-MM-DD). A blocked activity is never late itself: the delay shows on the one blocking it.
+ * Overdue: delivery released (not waiting for the previous step), not closed and the due date is
+ * before `todayParam` (a $n placeholder holding YYYY-MM-DD). A step still waiting is never late
+ * itself — even if started early: the delay shows on the one it waits for.
  */
 export const overdueSql = (todayParam: string, a = 'a') =>
-  `(${a}.state NOT IN ${DONE_STATES_SQL} AND ${a}.state <> 'BLOCKED' AND ${dueDateSql(a)} < ${todayParam}::date)`;
+  `(${a}.state NOT IN ${CLOSED_STATES_SQL} AND ${a}.state <> 'BLOCKED' AND ${a}.delivery_released_at IS NOT NULL AND ${dueDateSql(a)} < ${todayParam}::date)`;
 
 /**
  * The date `n` business days after `start` (weekends and the holidays table skipped).

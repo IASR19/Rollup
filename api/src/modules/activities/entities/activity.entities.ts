@@ -8,7 +8,7 @@ import { Project, ProjectDeliverable } from '../../projects/entities/project.ent
 import { Site } from '../../sites/entities/site.entity';
 
 /**
- * Production of one deliverable of one site by one partner company — the Kanban card.
+ * Production of one deliverable (step) of one site by one executor — the Kanban card.
  * Dates are local calendar dates (YYYY-MM-DD); instants are timestamptz (UTC).
  */
 @Entity('activities')
@@ -98,7 +98,18 @@ export class Activity extends BaseEntity {
   @Column({ name: 'forecast_date', type: 'date', nullable: true })
   forecastDate: string | null;
 
-  /** SLA clock start: activity became workable (A fazer + input package ready). */
+  /**
+   * Delivery released: the executor may deliver (previous step approved — AUTO — or released by an
+   * admin — MANUAL). An AUTO release of a step not started is undone if the previous step goes
+   * back. Work may start before it (parallel work).
+   */
+  @Column({ name: 'delivery_released_at', type: 'timestamptz', nullable: true })
+  deliveryReleasedAt: Date | null;
+
+  @Column({ name: 'delivery_release_source', type: 'varchar', length: 10, nullable: true })
+  deliveryReleaseSource: 'AUTO' | 'MANUAL' | null;
+
+  /** SLA clock start: delivery released and input package ready. */
   @Column({ name: 'available_at', type: 'timestamptz', nullable: true })
   availableAt: Date | null;
 
@@ -127,6 +138,10 @@ export enum ActivityEventKind {
   ASSIGN = 'ASSIGN',
   DATES = 'DATES',
   FORECAST = 'FORECAST',
+  /** Delivery released (AUTO or MANUAL). */
+  RELEASE = 'RELEASE',
+  /** Step marked as already completed / not applicable / back in the flow. */
+  FLOW = 'FLOW',
 }
 
 /** Append-only history of an activity (who, when, what, why). */

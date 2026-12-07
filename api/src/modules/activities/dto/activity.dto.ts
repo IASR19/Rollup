@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsOptional,
   IsString,
   IsUUID,
@@ -149,3 +150,11 @@ export class UpdateActivityDto {
 
 /** Cards returned at once by the board (filters narrow bigger projects). */
 export const BOARD_LIMIT = 3000;
+
+export const FLOW_STATUSES = ['ACTIVE', 'PRE_COMPLETED', 'NOT_APPLICABLE'] as const;
+
+/** Site flow of one step: in the flow, already completed before Rollup, or not applicable. */
+export class FlowDto {
+  @IsIn(FLOW_STATUSES, { message: 'Situação da etapa inválida.' })
+  status: (typeof FLOW_STATUSES)[number];
+}

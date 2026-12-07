@@ -231,6 +231,8 @@ export class UpdateSiteDto {
 }
 
 export const BULK_ACTIONS = [
+  'SET_FLOW',
+  'RELEASE_DELIVERY',
   'SET_TARGET',
   'ASSIGN_PARTNER',
   'SET_DATES',
@@ -277,6 +279,11 @@ export class BulkSitesDto {
   @ValidateIf((_, v) => v !== null)
   @IsDateString({ strict: true })
   replannedDate?: string | null;
+
+  /** SET_FLOW: the step's situation in the flow of the selected sites. */
+  @IsOptional()
+  @IsIn(['ACTIVE', 'PRE_COMPLETED', 'NOT_APPLICABLE'])
+  flowStatus?: 'ACTIVE' | 'PRE_COMPLETED' | 'NOT_APPLICABLE';
 }
 
 export class ImportSitesDto {

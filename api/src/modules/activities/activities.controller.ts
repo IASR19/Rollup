@@ -22,14 +22,15 @@ import {
 import { ActivitiesService } from './activities.service';
 import {
   ActivityListQuery,
+  FlowDto,
   ForecastDto,
   TransitionDto,
   UpdateActivityDto,
 } from './dto/activity.dto';
 
 /**
- * Activities (Kanban cards). The service scopes every query: partners only reach activities of
- * their own company, whatever ids or filters they send.
+ * Activities (Kanban cards). The service scopes every query: executors only reach their own
+ * activities, whatever ids or filters they send.
  */
 @ApiTags('activities')
 @ApiBearerAuth()
@@ -93,5 +94,24 @@ export class ActivitiesController {
     @CurrentUser() user: ClsUser,
   ) {
     return this.activities.update(id, dto, user);
+  }
+
+  /** Releases the delivery before the previous step is approved (parallel work). */
+  @Post(':id/release')
+  @HttpCode(200)
+  @RequireAdmin()
+  release(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: ClsUser) {
+    return this.activities.release(id, user);
+  }
+
+  /** Site flow: step already completed before Rollup, not applicable, or back in the flow. */
+  @Put(':id/flow')
+  @RequireAdmin()
+  setFlow(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: FlowDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.activities.setFlow(id, dto.status, user);
   }
 }

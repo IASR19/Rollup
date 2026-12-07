@@ -20,7 +20,7 @@ import { AuditService } from '../audit/audit.service';
 import { FileKind } from '../files/entities/stored-file.entity';
 import { FilesService } from '../files/files.service';
 import { NotificationsService, Outbox } from '../notifications/notifications.service';
-import { ActivityState, STATE_LABEL } from '../pipeline/pipeline.rules';
+import { ActivityState, FLOW_EDITABLE_STATES, STATE_LABEL } from '../pipeline/pipeline.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { ProjectsService } from '../projects/projects.service';
 import {
@@ -227,7 +227,8 @@ export class SitesService {
               to_char(a.forecast_date, 'YYYY-MM-DD') AS forecast_date,
               to_char(a.actual_date, 'YYYY-MM-DD') AS actual_date,
               to_char(a.sla_due_date, 'YYYY-MM-DD') AS sla_due_date,
-              to_char(${dueDateSql()}, 'YYYY-MM-DD') AS due_date, a.rework_source
+              to_char(${dueDateSql()}, 'YYYY-MM-DD') AS due_date, a.rework_source,
+              a.delivery_released_at, a.delivery_release_source, a.first_delivered_at
          FROM activities a
          JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
          JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
@@ -430,9 +431,32 @@ export class SitesService {
           result = { updated: rows.length };
           break;
         }
+        case 'SET_FLOW': {
+          if (!dto.projectDeliverableId || !dto.flowStatus)
+            throw new BusinessException(
+              CommonErrorCodes.VALIDATION_FAILED,
+              'Escolha a etapa e a situação dela no fluxo.',
+            );
+          const ids = await this.planning.activityIds(manager, {
+            siteIds,
+            projectDeliverableId: dto.projectDeliverableId,
+          });
+          result = await this.planning.applyFlow(manager, ids, dto.flowStatus, actor!);
+          break;
+        }
+        case 'RELEASE_DELIVERY': {
+          if (!dto.projectDeliverableId)
+            throw new BusinessException(CommonErrorCodes.VALIDATION_FAILED, 'Escolha a etapa.');
+          const ids = await this.planning.activityIds(manager, {
+            siteIds,
+            projectDeliverableId: dto.projectDeliverableId,
+          });
+          result = await this.planning.release(manager, ids, actor!);
+          break;
+        }
         case 'ASSIGN_PARTNER': {
           if (dto.partnerId === undefined)
-            throw new BusinessException(CommonErrorCodes.VALIDATION_FAILED, 'Escolha o parceiro.');
+            throw new BusinessException(CommonErrorCodes.VALIDATION_FAILED, 'Escolha o executor.');
           result = await this.planning.assignPartner(
             manager,
             { siteIds, projectDeliverableId: dto.projectDeliverableId },
@@ -554,6 +578,9 @@ interface ActivityRow {
   sla_due_date: string | null;
   due_date: string | null;
   rework_source: string | null;
+  delivery_released_at: Date | null;
+  delivery_release_source: string | null;
+  first_delivered_at: Date | null;
 }
 
 interface EventRow {
@@ -588,5 +615,9 @@ function activityView(r: ActivityRow) {
     actualDate: r.actual_date,
     slaDueDate: r.sla_due_date,
     dueDate: r.due_date,
+    deliveryReleased: r.delivery_released_at !== null,
+    deliveryReleaseSource: r.delivery_release_source,
+    /** The flow of this step can still be edited (nothing delivered yet). */
+    flowEditable: r.first_delivered_at === null && FLOW_EDITABLE_STATES.includes(r.state),
   };
 }

@@ -26,35 +26,51 @@ function ctx(over: Partial<TransitionContext> = {}): TransitionContext {
     predecessor: { name: 'Pré-Solução', state: S.APPROVED },
     dependencyTrigger: 'INTERNAL_APPROVAL',
     hasSubmissionForRevision: false,
+    deliveryReleased: true,
     ...over,
   };
 }
 
 describe('pipeline rules', () => {
   describe('dependency between deliverables', () => {
-    it('PPI cannot start while the Pré-Solução is not internally approved', () => {
+    it('a blocked step can be started early (parallel work)', () => {
       for (const pred of [S.TODO, S.IN_PROGRESS, S.DELIVERED, S.IN_REVIEW]) {
         const res = evaluateTransition(
           A.START,
-          ctx({ predecessor: { name: 'Pré-Solução', state: pred } }),
-          admin,
+          ctx({
+            state: S.BLOCKED,
+            predecessor: { name: 'Pré-Solução', state: pred },
+            deliveryReleased: false,
+          }),
+          partner,
         );
-        expect(res).toMatchObject({ ok: false, code: 'ACTIVITY_BLOCKED' });
+        expect(res).toMatchObject({ ok: true, to: S.IN_PROGRESS });
       }
     });
 
-    it('a BLOCKED activity cannot be moved to Em execução, with an explanation', () => {
+    it('cannot be delivered before the delivery is released, with an explanation', () => {
       const res = evaluateTransition(
-        A.START,
-        ctx({ state: S.BLOCKED, predecessor: { name: 'Pré-Solução', state: S.IN_PROGRESS } }),
-        admin,
+        A.DELIVER,
+        ctx({
+          state: S.IN_PROGRESS,
+          hasSubmissionForRevision: true,
+          deliveryReleased: false,
+          predecessor: { name: 'Pré-Solução', state: S.IN_PROGRESS },
+        }),
+        partner,
       );
       expect(res.ok).toBe(false);
       if (!res.ok) {
-        expect(res.code).toBe('ACTIVITY_BLOCKED');
+        expect(res.code).toBe('DELIVERY_NOT_RELEASED');
         expect(res.message).toContain('Pré-Solução');
         expect(res.message).toContain('aprovado(a) internamente');
       }
+    });
+
+    it('a step done before Rollup satisfies the next one; skipped steps accept no action', () => {
+      expect(predecessorSatisfied(S.PRE_COMPLETED, 'CLIENT_APPROVAL')).toBe(true);
+      for (const state of [S.PRE_COMPLETED, S.NOT_APPLICABLE])
+        expect(availableActions(ctx({ state }), admin)).toEqual([]);
     });
 
     it('trigger is configurable: internal approval or client approval', () => {
@@ -212,7 +228,8 @@ describe('pipeline rules', () => {
       expect(actionForMove(S.IN_REVIEW, S.IN_PROGRESS)).toBe(A.REJECT);
       expect(actionForMove(S.SENT_TO_CLIENT, S.IN_PROGRESS)).toBe(A.CLIENT_RETURN);
       expect(actionForMove(S.TODO, S.APPROVED)).toBeNull();
-      expect(actionForMove(S.BLOCKED, S.IN_PROGRESS)).toBeNull();
+      expect(actionForMove(S.BLOCKED, S.IN_PROGRESS)).toBe(A.START);
+      expect(actionForMove(S.BLOCKED, S.DELIVERED)).toBeNull();
     });
 
     it('partners only get start / deliver', () => {

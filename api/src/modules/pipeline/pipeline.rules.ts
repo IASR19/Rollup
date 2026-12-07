@@ -2,11 +2,15 @@
  * Pipeline rules — the single source of truth for deliverable state transitions.
  * Pure functions (no database): services load the context, ask here, then persist.
  *
- *   Bloqueado → A fazer → Em execução → Entregue pelo parceiro → Em revisão interna
+ *   Aguardando liberação → A fazer → Em execução → Entregue pelo executor → Em revisão interna
  *     → Reprovado (volta para Em execução, revisão +1)
  *     → Aprovado internamente → Enviado ao cliente
  *     → Devolvido pelo cliente (volta para Em execução, revisão +1)
  *     → Aprovado pelo cliente
+ *
+ * Steps may run in parallel: a blocked step can be started early, but it can only be DELIVERED
+ * once its delivery is released — automatically when the previous step is approved, or by hand
+ * (admin). Per site, a step can be marked as already completed (before Rollup) or not applicable.
  */
 
 export enum ActivityState {
@@ -18,6 +22,10 @@ export enum ActivityState {
   APPROVED = 'APPROVED',
   SENT_TO_CLIENT = 'SENT_TO_CLIENT',
   CLIENT_APPROVED = 'CLIENT_APPROVED',
+  /** Done before the project entered Rollup: counts as done for the next step, no work, no pay. */
+  PRE_COMPLETED = 'PRE_COMPLETED',
+  /** Not part of this site's flow: ignored by the dependency chain and the site stage. */
+  NOT_APPLICABLE = 'NOT_APPLICABLE',
 }
 
 export const STATE_ORDER: ActivityState[] = [
@@ -29,18 +37,43 @@ export const STATE_ORDER: ActivityState[] = [
   ActivityState.APPROVED,
   ActivityState.SENT_TO_CLIENT,
   ActivityState.CLIENT_APPROVED,
+  ActivityState.PRE_COMPLETED,
+  ActivityState.NOT_APPLICABLE,
 ];
 
 export const STATE_LABEL: Record<ActivityState, string> = {
-  BLOCKED: 'Bloqueado',
+  BLOCKED: 'Aguardando liberação',
   TODO: 'A fazer',
   IN_PROGRESS: 'Em execução',
-  DELIVERED: 'Entregue pelo parceiro',
+  DELIVERED: 'Entregue pelo executor',
   IN_REVIEW: 'Em revisão interna',
   APPROVED: 'Aprovado internamente',
   SENT_TO_CLIENT: 'Enviado ao cliente',
   CLIENT_APPROVED: 'Aprovado pelo cliente',
+  PRE_COMPLETED: 'Já concluída',
+  NOT_APPLICABLE: 'Não se aplica',
 };
+
+/** Flow status an admin sets per site step (FLOW events). */
+export type FlowStatus = 'ACTIVE' | 'PRE_COMPLETED' | 'NOT_APPLICABLE';
+
+/** Steps with nothing left to do: never late, never in anybody's queue. */
+export const CLOSED_STATES: ActivityState[] = [
+  ActivityState.APPROVED,
+  ActivityState.SENT_TO_CLIENT,
+  ActivityState.CLIENT_APPROVED,
+  ActivityState.PRE_COMPLETED,
+  ActivityState.NOT_APPLICABLE,
+];
+
+/** A step can leave the flow (or be marked done before Rollup) only while nothing was delivered. */
+export const FLOW_EDITABLE_STATES: ActivityState[] = [
+  ActivityState.BLOCKED,
+  ActivityState.TODO,
+  ActivityState.IN_PROGRESS,
+  ActivityState.PRE_COMPLETED,
+  ActivityState.NOT_APPLICABLE,
+];
 
 /** Work is done from our side (deadline met) once internally approved. */
 export const DONE_STATES: ActivityState[] = [
@@ -90,14 +123,14 @@ export interface Actor {
   isAdmin: boolean;
   /** May approve / reject submissions (admin today; a future internal reviewer). */
   canReview: boolean;
-  /** Partner company of the actor (partner users), null otherwise. */
+  /** Executor of the actor (PARTNER users), null otherwise. */
   partnerId: string | null;
 }
 
 export interface TransitionContext {
   state: ActivityState;
   deliverableName: string;
-  /** Partner company assigned to the activity. */
+  /** Executor assigned to the activity. */
   partnerId: string | null;
   inputPackageReady: boolean;
   /** Previous deliverable of the same site (null for the first one). */
@@ -105,6 +138,8 @@ export interface TransitionContext {
   dependencyTrigger: DependencyTriggerValue;
   /** A submission (file) exists for the current revision. */
   hasSubmissionForRevision: boolean;
+  /** Delivery released (previous step approved, or released by hand). */
+  deliveryReleased: boolean;
 }
 
 export interface TransitionInput {
@@ -123,7 +158,8 @@ export type TransitionErrorCode =
   | 'INPUT_PACKAGE_NOT_READY'
   | 'PARTNER_NOT_ASSIGNED'
   | 'SUBMISSION_REQUIRED'
-  | 'REJECTION_REASON_REQUIRED';
+  | 'REJECTION_REASON_REQUIRED'
+  | 'DELIVERY_NOT_RELEASED';
 
 /** Whether the predecessor has reached the point that unblocks the next deliverable. */
 export function predecessorSatisfied(
@@ -131,12 +167,14 @@ export function predecessorSatisfied(
   trigger: DependencyTriggerValue,
 ): boolean {
   if (predecessorState === null) return true;
+  if (predecessorState === ActivityState.PRE_COMPLETED) return true;
   if (trigger === 'CLIENT_APPROVAL') return predecessorState === ActivityState.CLIENT_APPROVED;
   return DONE_STATES.includes(predecessorState);
 }
 
 const FROM: Record<TransitionAction, ActivityState[]> = {
-  START: [ActivityState.TODO],
+  // Early start (parallel work) is allowed while the step waits for the previous one.
+  START: [ActivityState.TODO, ActivityState.BLOCKED],
   DELIVER: [ActivityState.IN_PROGRESS],
   START_REVIEW: [ActivityState.DELIVERED],
   APPROVE: [ActivityState.DELIVERED, ActivityState.IN_REVIEW],
@@ -161,13 +199,13 @@ function fail(code: TransitionErrorCode, message: string): TransitionResult {
   return { ok: false, code, message };
 }
 
-function blockedMessage(ctx: TransitionContext): string {
-  const pred = ctx.predecessor?.name ?? 'o documento anterior';
+function notReleasedMessage(ctx: TransitionContext): string {
+  const pred = ctx.predecessor?.name ?? 'a etapa anterior';
   const when =
     ctx.dependencyTrigger === 'CLIENT_APPROVAL'
       ? 'aprovado(a) pelo cliente'
       : 'aprovado(a) internamente';
-  return `${ctx.deliverableName} está bloqueado(a): ${pred} deste site ainda não foi ${when}.`;
+  return `A entrega de ${ctx.deliverableName} ainda não foi liberada: ${pred} deste site precisa ser ${when} ou a equipe Rollup precisa liberar a entrega. Você pode continuar trabalhando e enviando arquivos.`;
 }
 
 /** Decides whether `actor` may apply `action` in `ctx`. */
@@ -203,8 +241,6 @@ export function evaluateTransition(
         );
   }
 
-  if (ctx.state === ActivityState.BLOCKED) return fail('ACTIVITY_BLOCKED', blockedMessage(ctx));
-
   if (!FROM[action].includes(ctx.state)) {
     return fail(
       'TRANSITION_NOT_ALLOWED',
@@ -215,16 +251,15 @@ export function evaluateTransition(
   switch (action) {
     case TransitionAction.START:
       if (!ctx.partnerId)
-        return fail('PARTNER_NOT_ASSIGNED', 'Atribua um parceiro antes de iniciar a atividade.');
+        return fail('PARTNER_NOT_ASSIGNED', 'Atribua um executor antes de iniciar a atividade.');
       if (!ctx.inputPackageReady)
         return fail(
           'INPUT_PACKAGE_NOT_READY',
           'O pacote de entrada deste site ainda não foi marcado como pronto.',
         );
-      if (ctx.predecessor && !predecessorSatisfied(ctx.predecessor.state, ctx.dependencyTrigger))
-        return fail('ACTIVITY_BLOCKED', blockedMessage(ctx));
       return { ok: true, to: TO[action], revisionIncrement: false };
     case TransitionAction.DELIVER:
+      if (!ctx.deliveryReleased) return fail('DELIVERY_NOT_RELEASED', notReleasedMessage(ctx));
       if (!ctx.hasSubmissionForRevision)
         return fail('SUBMISSION_REQUIRED', 'Para entregar, envie o arquivo da revisão atual.');
       return { ok: true, to: TO[action], revisionIncrement: false, reworkSource: null };

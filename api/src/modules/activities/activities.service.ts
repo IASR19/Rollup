@@ -24,6 +24,8 @@ import {
   availableActions,
   DependencyTriggerValue,
   evaluateTransition,
+  FLOW_EDITABLE_STATES,
+  FlowStatus,
   revisionLabel,
   STATE_LABEL,
   TransitionAction,
@@ -78,6 +80,9 @@ interface CardRow {
   prev_state: ActivityState | null;
   prev_name: string | null;
   has_submission: boolean;
+  delivery_released_at: Date | null;
+  delivery_release_source: 'AUTO' | 'MANUAL' | null;
+  first_delivered_at: Date | null;
 }
 
 interface EventRow {
@@ -106,7 +111,8 @@ const CARD_SELECT = (todayParam: string) => `
          to_char(${dueDateSql()}, 'YYYY-MM-DD') AS due_date,
          to_char(a.forecast_date, 'YYYY-MM-DD') AS forecast_date,
          to_char(a.actual_date, 'YYYY-MM-DD') AS actual_date,
-         a.available_at, a.started_at, a.last_delivered_at,
+         a.available_at, a.started_at, a.last_delivered_at, a.first_delivered_at,
+         a.delivery_released_at, a.delivery_release_source,
          COALESCE(${overdueSql(todayParam)}, false) AS overdue,
          s.input_package_ready_at IS NOT NULL AS package_ready,
          prev.state AS prev_state, prev.name AS prev_name,
@@ -123,6 +129,7 @@ const CARD_SELECT = (todayParam: string) => `
         JOIN project_deliverables pd2 ON pd2.id = a2.project_deliverable_id
         JOIN deliverable_types dt2 ON dt2.id = a2.deliverable_type_id
        WHERE a2.site_id = a.site_id AND a2.deleted_at IS NULL AND pd2.position < pd.position
+         AND a2.state <> 'NOT_APPLICABLE'
        ORDER BY pd2.position DESC LIMIT 1) prev ON true`;
 
 /** Who is acting, for the pipeline rules. */
@@ -145,6 +152,7 @@ function contextOf(r: CardRow): TransitionContext {
       : null,
     dependencyTrigger: r.dependency_trigger,
     hasSubmissionForRevision: r.has_submission,
+    deliveryReleased: r.delivery_released_at !== null,
   };
 }
 
@@ -199,7 +207,11 @@ export class ActivitiesService {
       overdue: r.overdue,
       packageReady: r.package_ready,
       hasSubmission: r.has_submission,
-      blockedBy: r.state === ActivityState.BLOCKED ? r.prev_name : null,
+      deliveryReleased: r.delivery_released_at !== null,
+      deliveryReleasedAt: r.delivery_released_at,
+      deliveryReleaseSource: r.delivery_release_source,
+      /** The step this one waits for while the delivery is not released. */
+      blockedBy: r.delivery_released_at === null ? r.prev_name : null,
       actions: availableActions(contextOf(r), actorOf(user)),
     };
   }
@@ -219,7 +231,8 @@ export class ActivitiesService {
     if (q.state) where.push(`a.state = ${p(q.state)}`);
     if (q.uf) where.push(`s.uf = ${p(q.uf.toUpperCase())}`);
     if (q.targetId) where.push(`s.target_id = ${p(q.targetId)}`);
-    if (q.open) where.push(`a.state IN ('TODO','IN_PROGRESS')`);
+    // Open work includes steps waiting for release: they can be started early.
+    if (q.open) where.push(`a.state IN ('BLOCKED','TODO','IN_PROGRESS')`);
     if (q.search) {
       const term = p(`%${escapeLike(q.search.trim())}%`);
       where.push(
@@ -530,7 +543,7 @@ export class ActivitiesService {
   async setForecast(id: string, dto: ForecastDto, user: ClsUser) {
     await withTransaction(this.ds, async (manager) => {
       const row = await this.loadCard(id, user, manager, true);
-      if (!['TODO', 'IN_PROGRESS'].includes(row.state))
+      if (!['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(row.state))
         throw new BusinessException(
           CommonErrorCodes.TRANSITION_NOT_ALLOWED,
           'A previsão só pode ser informada para atividades a fazer ou em execução.',
@@ -558,7 +571,40 @@ export class ActivitiesService {
     return this.get(id, user);
   }
 
-  /** Admin planning of a single activity (dates, completion date, company). */
+  /**
+   * Releases the delivery by hand before the previous step is approved (parallel work). The step
+   * becomes A fazer (if not started) and its SLA clock starts once the input package is ready.
+   */
+  async release(id: string, user: ClsUser) {
+    await withTransaction(this.ds, async (manager) => {
+      const row = await this.loadCard(id, user, manager, true);
+      if (row.delivery_released_at) return;
+      if (!['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(row.state))
+        throw new BusinessException(
+          CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+          `Não há entrega a liberar em "${STATE_LABEL[row.state]}".`,
+        );
+      await this.planning.release(manager, [id], user.id);
+      await this.audit.record('activity.release', 'activity', id, undefined, manager);
+    });
+    return this.get(id, user);
+  }
+
+  async setFlow(id: string, status: FlowStatus, user: ClsUser) {
+    await withTransaction(this.ds, async (manager) => {
+      const row = await this.loadCard(id, user, manager, true);
+      if (row.first_delivered_at || !FLOW_EDITABLE_STATES.includes(row.state))
+        throw new BusinessException(
+          CommonErrorCodes.FLOW_NOT_EDITABLE,
+          'Esta etapa já teve entrega: ela não pode mais sair do fluxo do site.',
+        );
+      await this.planning.applyFlow(manager, [id], status, user.id);
+      await this.audit.record('activity.flow', 'activity', id, { status }, manager);
+    });
+    return this.get(id, user);
+  }
+
+  /** Admin planning of a single activity (dates, completion date, executor). */
   async update(id: string, dto: UpdateActivityDto, user: ClsUser) {
     const outbox: Outbox = [];
     await withTransaction(this.ds, async (manager) => {
