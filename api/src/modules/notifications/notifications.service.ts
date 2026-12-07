@@ -5,7 +5,7 @@ import { DataSource, EntityManager } from 'typeorm';
 
 import { ClsUser } from '../../common/types/cls-user';
 import { todaySaoPaulo } from '../../shared/helpers/business-days';
-import { CLOSED_STATES_SQL, dueDateSql, overdueSql } from '../activities/activity.sql';
+import { dueDateSql, overdueSql } from '../activities/activity.sql';
 import { CatalogService } from '../catalog/catalog.service';
 import { MailMessage, MailService } from '../mail/mail.service';
 import { Notification } from './entities/notification.entity';
@@ -25,6 +25,23 @@ interface Recipient {
   id: string;
   email: string;
   name: string;
+}
+
+/** At most this many tasks per section of the digest; the rest is summed up in one line. */
+const DIGEST_MAX_TASKS = 15;
+
+/** "Title" + one bullet per task (site, document, project, deadline), cut at DIGEST_MAX_TASKS. */
+function taskLines<T extends { site_code: string; deliverable: string; project: string }>(
+  title: string,
+  list: T[],
+  when: (t: T) => string,
+): string[] {
+  if (!list.length) return [];
+  const shown = list
+    .slice(0, DIGEST_MAX_TASKS)
+    .map((t) => `• ${t.site_code} · ${t.deliverable} (${t.project}): ${when(t)}`);
+  const rest = list.length - shown.length;
+  return [title, ...shown, ...(rest > 0 ? [`• e mais ${rest}`] : []), ''];
 }
 
 /**
@@ -171,8 +188,9 @@ export class NotificationsService {
   // --- daily digest (cron) ---
 
   /**
-   * One e-mail per person with what needs attention today. Partners: late work, deadlines within
-   * the warning window, rework and open issues of their company. Admins: deliveries waiting for
+   * One e-mail per person with what needs attention today. Executors: each of their own late tasks
+   * and each task due within the warning window (site, document, project, date), plus rework and
+   * open issues. Admins: deliveries waiting for
    * review, late work and open issues. Nobody gets an empty digest.
    */
   async dailyDigest() {
@@ -188,37 +206,71 @@ export class NotificationsService {
     );
     if (already.length) return { sent: 0, skipped: 'already-sent' as const };
 
-    const partners: {
+    // What each executor has to act on (assigned, released, not delivered yet), one row per task.
+    const tasks: {
+      id: string;
       partner_id: string;
-      overdue: number;
-      due_soon: number;
-      rework: number;
-      issues: number;
+      site_code: string;
+      deliverable: string;
+      project: string;
+      due: string;
+      days: number;
     }[] = await this.ds.query(
-      `SELECT a.partner_id,
-              COUNT(*) FILTER (WHERE ${overdueSql('$1')})::int AS overdue,
-              COUNT(*) FILTER (WHERE a.state IN ('TODO','IN_PROGRESS') AND a.delivery_released_at IS NOT NULL AND ${dueDateSql()} BETWEEN $1::date AND $1::date + $2::int)::int AS due_soon,
-              COUNT(*) FILTER (WHERE a.rework_source IS NOT NULL AND a.state IN ('TODO','IN_PROGRESS'))::int AS rework,
-              (SELECT COUNT(*)::int FROM issues i JOIN activities ia ON ia.id = i.activity_id
-                WHERE ia.partner_id = a.partner_id AND i.status = 'OPEN' AND i.owner = 'PARTNER' AND i.deleted_at IS NULL) AS issues
-         FROM activities a JOIN projects pr ON pr.id = a.project_id AND pr.active = true
-        WHERE a.deleted_at IS NULL AND a.partner_id IS NOT NULL AND a.state NOT IN ${CLOSED_STATES_SQL}
-        GROUP BY a.partner_id`,
+      `SELECT a.id, a.partner_id, s.site_code, dt.name AS deliverable, pr.nickname AS project,
+              to_char(${dueDateSql()}, 'DD/MM') AS due, (${dueDateSql()} - $1::date)::int AS days
+         FROM activities a
+         JOIN projects pr ON pr.id = a.project_id AND pr.active = true
+         JOIN sites s ON s.id = a.site_id AND s.deleted_at IS NULL
+         JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+        WHERE a.deleted_at IS NULL AND a.partner_id IS NOT NULL
+          AND a.state IN ('TODO','IN_PROGRESS') AND a.delivery_released_at IS NOT NULL
+          AND ${dueDateSql()} <= $1::date + $2::int
+        ORDER BY ${dueDateSql()}, s.site_code, dt.name`,
       [today, warn],
     );
+    const others: { partner_id: string; rework: number; issues: number }[] = await this.ds.query(
+      `SELECT p.id AS partner_id,
+              (SELECT COUNT(*)::int FROM activities a JOIN projects pr ON pr.id = a.project_id AND pr.active = true
+                WHERE a.partner_id = p.id AND a.deleted_at IS NULL AND a.rework_source IS NOT NULL
+                  AND a.state IN ('TODO','IN_PROGRESS')) AS rework,
+              (SELECT COUNT(*)::int FROM issues i JOIN activities ia ON ia.id = i.activity_id
+                WHERE ia.partner_id = p.id AND i.status = 'OPEN' AND i.owner = 'PARTNER' AND i.deleted_at IS NULL) AS issues
+         FROM partners p WHERE p.active = true AND p.deleted_at IS NULL`,
+    );
+    const partnerIds = new Set([
+      ...tasks.map((t) => t.partner_id),
+      ...others.filter((o) => o.rework || o.issues).map((o) => o.partner_id),
+    ]);
     await this.ds.transaction(async (manager) => {
-      for (const p of partners) {
-        if (!p.overdue && !p.due_soon && !p.rework && !p.issues) continue;
-        const lines = [
-          p.overdue && `• ${p.overdue} atividade(s) atrasada(s)`,
-          p.due_soon && `• ${p.due_soon} com prazo nos próximos ${warn} dia(s)`,
-          p.rework && `• ${p.rework} documento(s) devolvido(s) para correção`,
-          p.issues && `• ${p.issues} pendência(s) aguardando você`,
+      for (const partnerId of partnerIds) {
+        const mine = tasks.filter((t) => t.partner_id === partnerId);
+        const extra = others.find((o) => o.partner_id === partnerId);
+        const late = mine.filter((t) => t.days < 0);
+        const soon = mine.filter((t) => t.days >= 0);
+        const counts = [
+          extra?.rework ? `• ${extra.rework} documento(s) devolvido(s) para correção` : '',
+          extra?.issues ? `• ${extra.issues} pendência(s) aguardando você` : '',
         ].filter(Boolean);
+        const lines = [
+          ...taskLines(`Atrasadas (${late.length})`, late, (t) => `venceu em ${t.due}`),
+          ...taskLines(`Vencendo nos próximos ${warn} dia(s) (${soon.length})`, soon, (t) =>
+            t.days === 0
+              ? 'vence hoje'
+              : t.days === 1
+                ? `vence amanhã, ${t.due}`
+                : `vence em ${t.due}`,
+          ),
+          ...counts,
+        ];
         await this.notify(
           manager,
-          await this.partnerUsers(manager, p.partner_id),
-          { kind: 'DIGEST', title: 'Resumo do dia', body: lines.join('\n'), link: '/parceiro' },
+          await this.partnerUsers(manager, partnerId),
+          {
+            kind: 'DIGEST',
+            title: 'Resumo do dia',
+            body: lines.join('\n').trim(),
+            link: mine.length === 1 ? `/parceiro/atividades/${mine[0].id}` : '/parceiro',
+          },
           outbox,
         );
       }

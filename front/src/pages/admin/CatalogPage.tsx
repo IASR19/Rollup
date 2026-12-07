@@ -218,11 +218,17 @@ function SettingsForm({ initial, onSaved }: { initial: Settings; onSaved: (s: Se
           value={warning}
           onValueChange={setWarning}
           inputProps={{ min: 0, max: 30 }}
+          help="0 avisa só no dia do prazo."
           error={fieldError(fe, 'deadlineWarningDays')}
         />
         <CheckLine checked={digest} onChange={setDigest}>
           Enviar o resumo diário por e-mail
         </CheckLine>
+        <Note tone="info">
+          Toda manhã, cada executor recebe a lista das tarefas dele que estão atrasadas ou vencendo nesse prazo (site, documento, projeto e data), além
+          das devoluções e pendências. Os administradores recebem o total de entregas aguardando revisão, atrasos e pendências. Ninguém recebe
+          resumo vazio.
+        </Note>
         {save.isError && !fe && <Note tone="red">{errorMessage(save.error)}</Note>}
         <ActionBar sx={{ pt: 0 }}>
           <Button variant="cta" onClick={() => save.mutate()} disabled={save.isPending}>

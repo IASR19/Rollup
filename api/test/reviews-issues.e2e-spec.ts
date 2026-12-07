@@ -248,7 +248,11 @@ describe('Reviews, issues and notifications (e2e)', () => {
     expect((await admin.post(`/issues/${forPartner.body.id}/reopen`)).body.status).toBe('OPEN');
   });
 
-  it('daily digest is sent once a day', async () => {
+  it('daily digest is sent once a day and lists each late task to its executor', async () => {
+    await ctx.ds.query(
+      `UPDATE activities SET replanned_date = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 1 WHERE id = $1`,
+      [otherActivityId],
+    );
     const cron = () =>
       http(ctx.app).get('/cron/daily').set('Authorization', `Bearer ${CRON_SECRET}`);
     const first = await cron();
@@ -256,8 +260,13 @@ describe('Reviews, issues and notifications (e2e)', () => {
     expect(first.body.digest.sent).toBeGreaterThan(0);
     expect((await cron()).body.digest).toMatchObject({ sent: 0, skipped: 'already-sent' });
     const bell = await http(ctx.app, b).get('/notifications');
-    expect(bell.body.items.some((n: any) => n.kind === 'DIGEST' && /pendência/.test(n.body))).toBe(
-      true,
-    );
+    const digest = bell.body.items.find((n: any) => n.kind === 'DIGEST');
+    expect(digest.body).toMatch(/pendência/);
+    expect(digest.body).toMatch(/^Atrasadas \(1\)\n• RV002 · .+ \(.+\): venceu em \d{2}\/\d{2}/);
+    expect(digest.link).toBe(`/parceiro/atividades/${otherActivityId}`);
+    // The other executor's digest never mentions this task.
+    const otherBell = await http(ctx.app, a).get('/notifications');
+    const otherDigest = otherBell.body.items.find((n: any) => n.kind === 'DIGEST');
+    expect(otherDigest?.body ?? '').not.toMatch(/RV002/);
   });
 });
