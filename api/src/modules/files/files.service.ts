@@ -287,7 +287,7 @@ export class FilesService {
           await manager.query(
             `SELECT a.state, a.revision, s.site_code, dt.code FROM activities a
              JOIN sites s ON s.id = a.site_id JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
-            WHERE a.id = $1 FOR UPDATE OF a`,
+            WHERE a.id = $1 AND a.deleted_at IS NULL FOR UPDATE OF a`,
             [file.activityId],
           );
         const a = rows[0];

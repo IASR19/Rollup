@@ -41,6 +41,7 @@ import {
   ActivityListQuery,
   AssignActivitiesDto,
   BOARD_LIMIT,
+  DeleteActivitiesDto,
   ForecastDto,
   TransitionDto,
   UpdateActivityDto,
@@ -302,6 +303,93 @@ export class ActivitiesService {
         'project',
         dto.projectId,
         { partnerId: dto.partnerId, ...res },
+        manager,
+      );
+      return res;
+    });
+    await this.notifications.flush(outbox);
+    return result;
+  }
+
+  /**
+   * Deletes (logically) tasks selected on the board. A task already in a payment to the executor
+   * (an active payout item) is kept and counted as skipped. The row stays as a tombstone: the
+   * pipeline sync never creates it again, and its files and history are kept.
+   */
+  async remove(dto: DeleteActivitiesDto, user: ClsUser) {
+    const outbox: Outbox = [];
+    const ids = [...new Set(dto.activityIds)].sort();
+    const result = await withTransaction(this.ds, async (manager) => {
+      // The month closing does not lock the tasks it pays: its lock keeps a task from being
+      // deleted while it goes into a payment.
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended('finance:closing', 0))`);
+      // Same lock order as the other flows (by id); also checks the tasks belong to the project.
+      const owned: { id: string }[] = await manager.query(
+        `SELECT id FROM activities WHERE id = ANY($1) AND project_id = $2 AND deleted_at IS NULL
+          ORDER BY id FOR UPDATE`,
+        [ids, dto.projectId],
+      );
+      if (owned.length !== ids.length)
+        throw new BusinessException(
+          CommonErrorCodes.VALIDATION_FAILED,
+          'Algumas tarefas selecionadas não existem mais ou são de outro projeto. Atualize o quadro.',
+        );
+      const rows: {
+        id: string;
+        site_id: string;
+        partner_id: string | null;
+        site_code: string;
+        name: string;
+      }[] = await manager.query(
+        `WITH del AS (
+             UPDATE activities a
+                SET deleted_at = now(), updated_at = now(), updated_by = $2
+              WHERE a.id = ANY($1) AND a.deleted_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM payout_items pi
+                                 WHERE pi.activity_id = a.id AND pi.deleted_at IS NULL)
+             RETURNING a.id, a.site_id, a.partner_id, a.deliverable_type_id
+           )
+           SELECT del.id, del.site_id, del.partner_id, s.site_code, dt.name
+             FROM del JOIN sites s ON s.id = del.site_id
+             JOIN deliverable_types dt ON dt.id = del.deliverable_type_id`,
+        [ids, user.id],
+      );
+      const deletedIds = rows.map((r) => r.id);
+      if (deletedIds.length) {
+        // Open issues of a deleted task have nothing left to act on.
+        await manager.query(
+          `UPDATE issues SET status = 'RESOLVED', resolution = 'Tarefa excluída pelo admin.',
+                  resolved_at = now(), resolved_by = $2, updated_at = now(), updated_by = $2
+            WHERE activity_id = ANY($1) AND status = 'OPEN' AND deleted_at IS NULL`,
+          [deletedIds, user.id],
+        );
+        const byPartner = new Map<string, typeof rows>();
+        for (const r of rows)
+          if (r.partner_id)
+            byPartner.set(r.partner_id, [...(byPartner.get(r.partner_id) ?? []), r]);
+        for (const [partnerId, list] of byPartner)
+          await this.notifications.notifyPartner(
+            manager,
+            partnerId,
+            {
+              kind: 'REMOVED',
+              title: list.length === 1 ? 'Tarefa excluída' : `${list.length} tarefas excluídas`,
+              body:
+                list.length === 1
+                  ? `${list[0].site_code} · ${list[0].name} foi excluída pela equipe Rollup e saiu da sua lista.`
+                  : 'A equipe Rollup excluiu estas tarefas; elas saíram da sua lista.',
+              link: '/parceiro',
+            },
+            outbox,
+          );
+        await this.sync.syncSites(manager, [...new Set(rows.map((r) => r.site_id))], user.id);
+      }
+      const res = { deleted: deletedIds.length, skipped: ids.length - deletedIds.length };
+      await this.audit.record(
+        'activities.delete',
+        'project',
+        dto.projectId,
+        { activityIds: deletedIds, skipped: res.skipped },
         manager,
       );
       return res;

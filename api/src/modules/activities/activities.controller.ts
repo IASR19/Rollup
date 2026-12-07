@@ -23,6 +23,7 @@ import { ActivitiesService } from './activities.service';
 import {
   ActivityListQuery,
   AssignActivitiesDto,
+  DeleteActivitiesDto,
   FlowDto,
   ForecastDto,
   TransitionDto,
@@ -52,6 +53,17 @@ export class ActivitiesController {
   @RequireAdmin()
   assign(@Body() dto: AssignActivitiesDto, @CurrentUser() user: ClsUser) {
     return this.activities.assign(dto, user);
+  }
+
+  /**
+   * Deletes (logically) the tasks selected on the board. A task already in a payment to the
+   * executor is kept; a deleted task is never created again by the pipeline.
+   */
+  @Post('delete')
+  @HttpCode(200)
+  @RequireAdmin()
+  remove(@Body() dto: DeleteActivitiesDto, @CurrentUser() user: ClsUser) {
+    return this.activities.remove(dto, user);
   }
 
   /** "Minhas atividades": the executor's own activities. */

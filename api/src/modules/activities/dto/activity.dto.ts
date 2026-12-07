@@ -170,6 +170,20 @@ export class AssignActivitiesDto {
   partnerId: string | null;
 }
 
+/** Board selection: delete (logically) tasks of one project. */
+export class DeleteActivitiesDto {
+  @IsUUID()
+  projectId: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Selecione ao menos uma tarefa.' })
+  @ArrayMaxSize(BOARD_SELECTION_MAX, {
+    message: `Selecione no máximo ${BOARD_SELECTION_MAX} tarefas.`,
+  })
+  @IsUUID('all', { each: true })
+  activityIds: string[];
+}
+
 /** Cards returned at once by the board (filters narrow bigger projects). */
 export const BOARD_LIMIT = 3000;
 

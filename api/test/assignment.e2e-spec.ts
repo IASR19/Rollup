@@ -1,4 +1,5 @@
 import { UserRole } from '../src/common/types/cls-user';
+import { PipelineSyncService } from '../src/modules/projects/pipeline-sync.service';
 import {
   createPartner,
   createProject,
@@ -157,5 +158,90 @@ describe('Tasks first, executors later (e2e)', () => {
     expect(rows.filter((r: any) => r.partner_id === partner.id)).toHaveLength(
       project.pipeline.length,
     );
+  });
+  it('the admin deletes tasks on the board: they never come back, paid ones stay', async () => {
+    const project = await createProject(ctx);
+    const admin = http(ctx.app, ctx.admin);
+    await admin.post('/sites/import/commit').send({
+      projectId: project.id,
+      rows: [{ line: 2, clientCode: 'DL-1', siteCode: 'DL001', uf: 'SP' }],
+    });
+    const cards = (await admin.get(`/activities?projectId=${project.id}`)).body.items as {
+      id: string;
+      site: { id: string };
+    }[];
+    const [gone, paid] = cards.map((c) => c.id);
+    const siteId = cards[0].site.id;
+    const partner = await createPartner(ctx);
+    const p = await userSession(ctx, UserRole.PARTNER, partner.id);
+    await admin
+      .post('/activities/assign')
+      .send({ projectId: project.id, activityIds: [gone, paid], partnerId: partner.id })
+      .expect(200);
+    const issue = await admin
+      .post('/issues')
+      .send({ activityId: gone, title: 'Enviar ART', owner: 'PARTNER' })
+      .expect(201);
+    const [payout] = await ctx.ds.query(
+      `INSERT INTO payouts (partner_id, month, paid_on, total_cents, items_count)
+       VALUES ($1, '2026-11', '2026-11-30', 100, 1) RETURNING id`,
+      [partner.id],
+    );
+    await ctx.ds.query(
+      `INSERT INTO payout_items (payout_id, activity_id, amount_cents) VALUES ($1, $2, 100)`,
+      [payout.id, paid],
+    );
+
+    // Admin only.
+    const pmo = await userSession(ctx, UserRole.PMO);
+    for (const s of [p.session, pmo.session])
+      await http(ctx.app, s)
+        .post('/activities/delete')
+        .send({ projectId: project.id, activityIds: [gone] })
+        .expect(403);
+
+    const res = await admin
+      .post('/activities/delete')
+      .send({ projectId: project.id, activityIds: [gone, paid] })
+      .expect(200);
+    expect(res.body).toEqual({ deleted: 1, skipped: 1 });
+
+    // Gone from the board, the task page and the executor's list; the paid one stays.
+    const board = (await admin.get(`/activities?projectId=${project.id}`)).body.items as {
+      id: string;
+    }[];
+    expect(board.map((c) => c.id)).not.toContain(gone);
+    expect(board.map((c) => c.id)).toContain(paid);
+    expect((await admin.get(`/activities/${gone}`)).status).toBe(404);
+    const mine = (await http(ctx.app, p.session).get('/activities/mine')).body.items as {
+      id: string;
+    }[];
+    expect(mine.map((c) => c.id)).toEqual([paid]);
+    expect(JSON.stringify((await http(ctx.app, p.session).get('/notifications')).body)).toContain(
+      'Tarefa excluída',
+    );
+    const [resolved] = await ctx.ds.query(`SELECT status, resolution FROM issues WHERE id = $1`, [
+      issue.body.id,
+    ]);
+    expect(resolved).toEqual({ status: 'RESOLVED', resolution: 'Tarefa excluída pelo admin.' });
+
+    // The pipeline sync does not create it again, and the row is kept (logical delete).
+    await ctx.ds.transaction((m) => ctx.app.get(PipelineSyncService).syncSites(m, [siteId]));
+    const rows = await ctx.ds.query(
+      `SELECT deleted_at FROM activities
+        WHERE site_id = $1 AND project_deliverable_id = (SELECT project_deliverable_id FROM activities WHERE id = $2)`,
+      [siteId, gone],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].deleted_at).not.toBeNull();
+    expect((await admin.get(`/activities?projectId=${project.id}`)).body.items).toHaveLength(
+      cards.length - 1,
+    );
+
+    // Already deleted, or of another project: refused as a whole.
+    const again = await admin
+      .post('/activities/delete')
+      .send({ projectId: project.id, activityIds: [gone] });
+    expect(again.status).toBe(400);
   });
 });

@@ -12,7 +12,7 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import { Box, Button, InputAdornment, OutlinedInput } from '@mui/material';
-import { Check, Search, UserPlus, X } from 'lucide-react';
+import { Check, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -26,6 +26,7 @@ import { type ActivityState, revisionLabel, STATE_LABEL, STATE_ORDER, STATE_TONE
 import { formatDay, formatInt } from '@/lib/format';
 import { api, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { CheckLine, SelectInput } from '@/shared/ui/Fields';
 import { PageHeading, Panel } from '@/shared/ui/Layout';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
@@ -128,7 +129,21 @@ function SelectableCard({ card, selected, onToggle }: { card: ActivityCard; sele
       }}
     >
       {selected && (
-        <Box sx={{ position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: '50%', background: tokens.primary, color: '#FFFFFF', display: 'grid', placeItems: 'center', zIndex: 1 }}>
+        <Box
+          sx={{
+            position: 'absolute',
+            top: -6,
+            right: -6,
+            width: 18,
+            height: 18,
+            borderRadius: '50%',
+            background: tokens.primary,
+            color: '#FFFFFF',
+            display: 'grid',
+            placeItems: 'center',
+            zIndex: 1,
+          }}
+        >
           <Check size={12} strokeWidth={3} />
         </Box>
       )}
@@ -217,14 +232,28 @@ export default function BoardPage() {
   const [assignTo, setAssignTo] = useState('');
   const qc = useQueryClient();
   const assign = useMutation({
-    mutationFn: (partnerId: string | null) =>
-      api.post<{ updated: number; skipped: number }>('/activities/assign', { projectId, activityIds: [...(selection ?? [])], partnerId }),
+    mutationFn: (partnerId: string | null) => api.post<{ updated: number; skipped: number }>('/activities/assign', { projectId, activityIds: [...(selection ?? [])], partnerId }),
     onSuccess: (res, partnerId) => {
       const name = lookups.data?.partners?.find((p) => p.id === partnerId)?.name;
       const n = res.updated === 1 ? '1 tarefa' : `${formatInt(res.updated)} tarefas`;
       toast(partnerId ? `${n} atribuída(s) a ${name ?? 'executor'}.` : `Executor removido de ${n}.`);
       setSelection(null);
       setAssignTo('');
+      void qc.invalidateQueries({ queryKey: activityKeys.all });
+      void qc.invalidateQueries({ queryKey: ['sites'] });
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  // Logical delete of the selected tasks (admin): they leave the board and are not created again.
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => api.post<{ deleted: number; skipped: number }>('/activities/delete', { projectId, activityIds: [...(selection ?? [])] }),
+    onSuccess: (res) => {
+      const n = res.deleted === 1 ? '1 tarefa excluída' : `${formatInt(res.deleted)} tarefas excluídas`;
+      const kept = res.skipped ? ` ${res.skipped === 1 ? '1 ficou' : `${formatInt(res.skipped)} ficaram`}: já está em pagamento ao executor.` : '';
+      toast(`${n}.${kept}`, res.skipped ? 'warning' : 'success');
+      setConfirmDelete(false);
+      setSelection(null);
       void qc.invalidateQueries({ queryKey: activityKeys.all });
       void qc.invalidateQueries({ queryKey: ['sites'] });
     },
@@ -414,11 +443,14 @@ export default function BoardPage() {
                     options={(lookups.data?.partners ?? []).filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }))}
                   />
                 </Box>
-                <Button variant="cta" disabled={!selection.size || !assignTo || assign.isPending} onClick={() => assign.mutate(assignTo)}>
+                <Button variant="cta" disabled={!selection.size || !assignTo || assign.isPending || remove.isPending} onClick={() => assign.mutate(assignTo)}>
                   Atribuir
                 </Button>
-                <Button variant="outline" disabled={!selection.size || assign.isPending} onClick={() => assign.mutate(null)}>
+                <Button variant="outline" disabled={!selection.size || assign.isPending || remove.isPending} onClick={() => assign.mutate(null)}>
                   Remover executor
+                </Button>
+                <Button variant="danger" startIcon={<Trash2 size={15} />} disabled={!selection.size || assign.isPending || remove.isPending} onClick={() => setConfirmDelete(true)}>
+                  Excluir
                 </Button>
                 <Button variant="link" onClick={() => setSelection(null)}>
                   Cancelar
@@ -427,7 +459,7 @@ export default function BoardPage() {
             ) : (
               <>
                 <Button size="small" variant="outline" startIcon={<UserPlus size={15} />} onClick={() => setSelection(new Set())}>
-                  Selecionar para atribuir
+                  Selecionar tarefas
                 </Button>
                 {(board.data.unassigned ?? 0) > 0 && params.get('partnerId') !== 'none' && (
                   <Button size="small" variant="link" onClick={() => setParam('partnerId', 'none')}>
@@ -461,6 +493,20 @@ export default function BoardPage() {
           </DndContext>
         </>
       )}
+
+      <ConfirmDialog
+        open={confirmDelete && !!selection?.size}
+        danger
+        title={selection?.size === 1 ? 'Excluir 1 tarefa?' : `Excluir ${formatInt(selection?.size ?? 0)} tarefas?`}
+        confirmLabel="Excluir"
+        confirmIcon={<Trash2 size={15} />}
+        busy={remove.isPending}
+        onConfirm={() => remove.mutate()}
+        onClose={() => setConfirmDelete(false)}
+      >
+        A tarefa sai do quadro, do site e dos relatórios, e não é criada de novo. Arquivos e histórico ficam guardados. O executor é avisado, e o que ele já entregou nela deixa de
+        contar para pagamento. Tarefas que já entraram num pagamento ao executor não são excluídas.
+      </ConfirmDialog>
 
       {pending && (
         <TransitionDialog

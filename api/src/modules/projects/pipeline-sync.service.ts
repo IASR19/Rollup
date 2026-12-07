@@ -30,6 +30,7 @@ export class PipelineSyncService {
 
     // 1. Missing activities (new sites or a deliverable added to the pipeline). Tasks are created
     //    without an executor and assigned later (each step may go to a different person).
+    //    A task deleted by the admin counts as existing (tombstone), so it never comes back.
     await manager.query(
       `INSERT INTO activities (project_id, site_id, project_deliverable_id, deliverable_type_id, state, created_by)
        SELECT s.project_id, s.id, pd.id, pd.deliverable_type_id, 'BLOCKED', $2
@@ -37,7 +38,7 @@ export class PipelineSyncService {
          JOIN project_deliverables pd ON pd.project_id = s.project_id
         WHERE s.id = ANY($1) AND s.deleted_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM activities a
-                           WHERE a.site_id = s.id AND a.project_deliverable_id = pd.id AND a.deleted_at IS NULL)`,
+                           WHERE a.site_id = s.id AND a.project_deliverable_id = pd.id)`,
       [siteIds, actorId],
     );
 
