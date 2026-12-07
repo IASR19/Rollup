@@ -17,6 +17,9 @@ const HEADER = [
   'FLG_RRU_REMOTA',
   'PROJETO_ENGENHARIA_DEF',
   'MASTEROBRA_OBS',
+  'VALID_WR_ENV',
+  'VALID_WR_APROV',
+  'VALID_PPI',
 ];
 
 describe('PMO sheet', () => {
@@ -30,10 +33,10 @@ describe('PMO sheet', () => {
   it('maps the BASE rows by header name', () => {
     const { rows, skipped } = parsePmoBase([
       HEADER,
-      ['SN', 'AL504099', 'alyop', 'al', 46539, '13.AQS+PO+OBRA', 'ok', -9.604361, -35.731801, 31, '1.SN', '[S]', 'Falta TX', 'AAU   32T32R'],
-      [null, 'CE1', 'CEX', 'CE', null, '23.ENTREGA', 'Talvez', 0, 0, null, '3.AS', '[N]', '0', null],
-      [null, 'BA1', 'BAX', 'BA', null, '10.WR PENDENTE', null, null, null, null, '2.SN(AS)', null, null, null],
-    [null, null, 'SOBRA', null, null, null, null, null, null, null, null, null, null, null],
+      ['SN', 'AL504099', 'alyop', 'al', 46539, '13.AQS+PO+OBRA', 'ok', -9.604361, -35.731801, 31, '1.SN', '[S]', 'Falta TX', 'AAU   32T32R', '[S]', '[S]', '[N]'],
+      [null, 'CE1', 'CEX', 'CE', null, '23.ENTREGA', 'Talvez', 0, 0, null, '3.AS', '[N]', '0', null, null, null, null],
+      [null, 'BA1', 'BAX', 'BA', null, '10.WR PENDENTE', null, null, null, null, '2.SN(AS)', null, null, null, null, null, null],
+      [null, null, 'SOBRA', null, null, null, null, null, null, null, null, null, null, null, null, null, null],
     ]);
     expect(skipped).toBe(1);
     expect(rows[0]).toEqual({
@@ -51,6 +54,9 @@ describe('PMO sheet', () => {
       remoteRru: 'Sim',
       engPending: 'Falta TX',
       equipmentNotes: 'AAU 32T32R',
+      wrSent: true,
+      wrApproved: true,
+      ppiDone: false,
     });
     // Unknown PO status, placeholder coordinates, a "no" flag and a "0" pending item are dropped; the kind falls back to the intervention.
     expect(rows[2].kind).toBe('AS');

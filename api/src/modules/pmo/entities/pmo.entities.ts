@@ -115,6 +115,10 @@ export class PmoSite extends BaseEntity {
   @Column({ name: 'po_integrator', type: 'varchar', length: 3, nullable: true })
   poIntegrator: string | null;
 
+  /** What is left for us (NEXT_STEPS), from the sheet's validations and stage. */
+  @Column({ name: 'next_step', type: 'varchar', length: 20, nullable: true })
+  nextStep: string | null;
+
   /** What will be done on the site, as the sheet says (see SCOPE_GROUPS). */
   @Column({ type: 'jsonb' })
   scope: PmoScope;

@@ -105,14 +105,28 @@ export function MonthBar({
 }
 
 /** Rollout funnel: PMTS in each stage of the PMO pipeline, SN and AS. Click a stage to filter. */
-export function StageFunnel({ stages, value, onChange }: { stages: Bucket[]; value: string; onChange: (stage: string) => void }) {
+export function StageFunnel({
+  stages,
+  value,
+  onChange,
+  labelOf = (key) => key,
+  emptyLabel = 'Sem etapa',
+}: {
+  stages: Bucket[];
+  value: string;
+  onChange: (stage: string) => void;
+  /** Text of a bucket key (default: the key itself). */
+  labelOf?: (key: string) => string;
+  /** Text of the bucket without a key. */
+  emptyLabel?: string;
+}) {
   const max = Math.max(0, ...stages.map((s) => s.total));
   if (!stages.length) return <Box sx={{ color: tokens.muted, fontSize: 13 }}>Nenhum PMTS com estes filtros.</Box>;
   return (
     <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
       {stages.map((s) => {
         const key = s.key ?? '';
-        const label = s.key ?? 'Sem etapa';
+        const label = s.key ? labelOf(s.key) : emptyLabel;
         const active = value === key && key !== '';
         return (
           <li key={label}>

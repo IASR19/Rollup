@@ -16,12 +16,20 @@ import { escapeLike } from '../sites/sites.service';
 import { PmoFilterQuery, PmoImportDto, PmoPullDto, PmoRowDto, PmoStatus } from './dto/pmo.dto';
 import {
   existingTechnologies,
+  NextStep,
+  nextStepOf,
   PMO_FIELD_LABEL,
   PmoScope,
   SCOPE_KEYS,
   SCOPE_LABEL,
   scopeDetail,
+  solutionPast,
 } from './pmo.rules';
+
+/** Catalog code of the Pré-Solução document (the WR of the sheet). */
+const PRE_SOLUTION_CODE = 'PRE-SOLUCAO';
+/** Catalog code of the PPI document. */
+const PPI_CODE = 'PPI';
 
 /** Fields that make a "change" of a PMTS (and go into the pulled snapshot). */
 interface PmoData {
@@ -36,6 +44,7 @@ interface PmoData {
   longitude: number | null;
   metaMonth: string | null;
   stage: string | null;
+  nextStep: NextStep | null;
   reference: string | null;
   projectVendor: string | null;
   poEquipment: string | null;
@@ -60,6 +69,7 @@ interface PmoRow {
   longitude: string | null;
   meta_month: string | null;
   stage: string | null;
+  next_step: NextStep | null;
   light: string | null;
   days_in_stage: number | null;
   reference: string | null;
@@ -117,6 +127,7 @@ function dataOf(row: PmoRowDto): PmoData {
     longitude: row.longitude === undefined ? null : Math.round(row.longitude * 1e6) / 1e6,
     metaMonth: n(row.metaMonth) as string | null,
     stage: n(row.stage) as string | null,
+    nextStep: nextStepOf(row),
     reference: n(row.reference) as string | null,
     projectVendor: n(row.projectVendor) as string | null,
     poEquipment: n(row.poEquipment) as string | null,
@@ -141,6 +152,7 @@ function dataOfRow(r: PmoRow): PmoData {
     longitude: r.longitude === null ? null : Number(r.longitude),
     metaMonth: r.meta_month,
     stage: r.stage,
+    nextStep: r.next_step,
     reference: r.reference,
     projectVendor: r.project_vendor,
     poEquipment: r.po_equipment,
@@ -251,6 +263,7 @@ export class PmoService {
         longitude: data.longitude,
         meta_month: data.metaMonth,
         stage: data.stage,
+        next_step: data.nextStep,
         light: row.light ?? null,
         days_in_stage: row.daysInStage ?? null,
         reference: data.reference,
@@ -265,23 +278,23 @@ export class PmoService {
       }));
       await manager.query(
         `INSERT INTO pmo_sites (pmts, kind, site_code, name, uf, city, region, tower_owner, latitude, longitude,
-                                meta_month, stage, light, days_in_stage, reference, project_vendor, po_equipment,
+                                meta_month, stage, next_step, light, days_in_stage, reference, project_vendor, po_equipment,
                                 po_survey, po_project, po_installer, po_integrator, scope, data_hash, changed_at,
                                 in_sheet, last_import_id, created_by, updated_by)
          SELECT r.pmts, r.kind, r.site_code, r.name, r.uf, r.city, r.region, r.tower_owner, r.latitude, r.longitude,
-                r.meta_month, r.stage, r.light, r.days_in_stage, r.reference, r.project_vendor, r.po_equipment,
+                r.meta_month, r.stage, r.next_step, r.light, r.days_in_stage, r.reference, r.project_vendor, r.po_equipment,
                 r.po_survey, r.po_project, r.po_installer, r.po_integrator, r.scope, r.data_hash, now(),
                 true, $2, $3, $3
            FROM jsonb_to_recordset($1::jsonb) AS r(pmts text, kind text, site_code text, name text, uf text,
                 city text, region text, tower_owner text, latitude numeric, longitude numeric, meta_month text,
-                stage text, light text, days_in_stage int, reference text, project_vendor text,
+                stage text, next_step text, light text, days_in_stage int, reference text, project_vendor text,
                 po_equipment text, po_survey text, po_project text, po_installer text, po_integrator text,
                 scope jsonb, data_hash text)
          ON CONFLICT (pmts) WHERE deleted_at IS NULL DO UPDATE SET
                 kind = EXCLUDED.kind, site_code = EXCLUDED.site_code, name = EXCLUDED.name, uf = EXCLUDED.uf,
                 city = EXCLUDED.city, region = EXCLUDED.region, tower_owner = EXCLUDED.tower_owner,
                 latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, meta_month = EXCLUDED.meta_month,
-                stage = EXCLUDED.stage, light = EXCLUDED.light, days_in_stage = EXCLUDED.days_in_stage,
+                stage = EXCLUDED.stage, next_step = EXCLUDED.next_step, light = EXCLUDED.light, days_in_stage = EXCLUDED.days_in_stage,
                 reference = EXCLUDED.reference, project_vendor = EXCLUDED.project_vendor,
                 po_equipment = EXCLUDED.po_equipment, po_survey = EXCLUDED.po_survey,
                 po_project = EXCLUDED.po_project, po_installer = EXCLUDED.po_installer,
@@ -401,6 +414,8 @@ export class PmoService {
       where.push(
         q.metaMonth === 'none' ? 'p.meta_month IS NULL' : `p.meta_month = ${p(q.metaMonth)}`,
       );
+    if (q.nextStep)
+      where.push(q.nextStep === 'none' ? 'p.next_step IS NULL' : `p.next_step = ${p(q.nextStep)}`);
     if (q.poProject)
       where.push(
         q.poProject === 'none' ? 'p.po_project IS NULL' : `p.po_project = ${p(q.poProject)}`,
@@ -434,6 +449,7 @@ export class PmoService {
     const [
       [totals],
       stages,
+      nextSteps,
       ufs,
       lights,
       references,
@@ -454,6 +470,7 @@ export class PmoService {
         f.params,
       ),
       group('p.stage'),
+      group('p.next_step'),
       group('p.uf'),
       group('p.light'),
       group('p.reference'),
@@ -500,6 +517,7 @@ export class PmoService {
       po,
       months: monthRows,
       stages,
+      nextSteps,
       ufs,
       lights,
       references,
@@ -591,6 +609,8 @@ export class PmoService {
       created: 0,
       updated: 0,
       linked: 0,
+      solutionDone: 0,
+      ppiDone: 0,
       newTargets: [] as string[],
       errors: [] as { pmts: string; messages: string[] }[],
     };
@@ -600,6 +620,25 @@ export class PmoService {
       `SELECT name FROM scopes WHERE active AND deleted_at IS NULL`,
     );
     const scopeName = new Map(scopes.map((s) => [normalizeKey(s.name), s.name]));
+    // A new site whose documents the sheet says are already made gets them as done (made outside
+    // Rollup): the Pré-Solução once the WR is past, the PPI once it is validated.
+    const steps: { id: string; code: string }[] = await this.ds.query(
+      `SELECT DISTINCT ON (dt.code) pd.id, dt.code FROM project_deliverables pd
+         JOIN deliverable_types dt ON dt.id = pd.deliverable_type_id
+        WHERE pd.project_id = $1 AND pd.deleted_at IS NULL AND dt.code = ANY($2)
+        ORDER BY dt.code, pd.position`,
+      [dto.projectId, [PRE_SOLUTION_CODE, PPI_CODE]],
+    );
+    const stepOf = new Map(steps.map((x) => [x.code, x.id]));
+    const doneSteps = (r: PmoRow): string[] => {
+      if (r.site_id) return [];
+      const done: string[] = [];
+      const solution = stepOf.get(PRE_SOLUTION_CODE);
+      const ppi = stepOf.get(PPI_CODE);
+      if (solution && solutionPast(r.next_step, r.stage)) done.push(solution);
+      if (ppi && r.next_step === 'DONE') done.push(ppi);
+      return done;
+    };
     const importRows = toPull.map((r, i) => {
       const data = dataOfRow(r);
       const scope = data.scope.pmtsType
@@ -619,8 +658,10 @@ export class PmoService {
         target: data.metaMonth,
         scope,
         scopeDetail: scopeDetail(data.scope),
+        tasks: doneSteps(r).map((step) => ({ step, situation: 'Já concluída' })),
       };
-      for (const key of Object.keys(row)) if (row[key] === null) delete row[key];
+      for (const key of Object.keys(row))
+        if (row[key] === null || row[key] === undefined) delete row[key];
       return row;
     });
     const result = await this.importer.commit(
@@ -676,6 +717,9 @@ export class PmoService {
       created: result.summary.created,
       updated: result.summary.updated,
       linked,
+      solutionDone: pulled.filter((r) => doneSteps(r).includes(stepOf.get(PRE_SOLUTION_CODE) ?? ''))
+        .length,
+      ppiDone: pulled.filter((r) => doneSteps(r).includes(stepOf.get(PPI_CODE) ?? '')).length,
       newTargets: result.summary.newTargets,
       errors: result.errors.map((e) => ({
         pmts: e.clientCode ?? `linha ${e.line}`,

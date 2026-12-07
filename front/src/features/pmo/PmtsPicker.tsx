@@ -13,7 +13,7 @@ import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { tokens } from '@/theme/tokens';
 
 import { PmtsDialog, PoChip } from './PmtsDialog';
-import { type Bucket, lightTone, type PmoPullResult, type PmoSite, type PmoStatus, STATUS_LABEL } from './types';
+import { type Bucket, lightTone, NEXT_STEP_LABEL, NEXT_STEP_TONE, NEXT_STEPS, type PmoPullResult, type PmoSite, type PmoStatus, STATUS_LABEL } from './types';
 import { PMTS_PAGE_SIZE, type PmtsPickerState } from './usePmtsPicker';
 
 const STATUS_TONE: Record<PmoStatus, 'neutral' | 'yellow' | 'green'> = { NEW: 'neutral', UPDATED: 'yellow', SYNCED: 'green' };
@@ -76,6 +76,11 @@ export function PmtsPicker({
         </Box>
       ),
     },
+    {
+      key: 'next',
+      header: 'O que falta',
+      render: (r) => (r.nextStep ? <StatusChip label={NEXT_STEP_LABEL[r.nextStep]} tone={NEXT_STEP_TONE[r.nextStep]} /> : muted('—')),
+    },
     { key: 'po', header: 'PO projeto', render: (r) => <PoChip value={r.poProject} /> },
     {
       key: 'scope',
@@ -133,6 +138,20 @@ export function PmtsPicker({
           {projectSelect}
           <TextInput label="Buscar" placeholder="PMTS, sigla, nome ou cidade" value={picker.search} onValueChange={picker.setSearch} />
           <SelectInput label="Etapa" value={filters.stage} placeholder="Todas" options={[{ value: '', label: 'Todas' }, ...options(opts?.stages)]} onValueChange={(v) => set('stage', v)} />
+          <SelectInput
+            label="O que falta para nós"
+            value={filters.nextStep}
+            placeholder="Tudo"
+            options={[
+              { value: '', label: 'Tudo' },
+              ...NEXT_STEPS.map((k) => {
+                const n = opts?.nextSteps.find((b) => b.key === k)?.total ?? 0;
+                return { value: k, label: `${NEXT_STEP_LABEL[k]} (${formatInt(n)})` };
+              }),
+              { value: 'none', label: 'Não dá para saber' },
+            ]}
+            onValueChange={(v) => set('nextStep', v)}
+          />
           <SelectInput
             label="Meta"
             value={filters.metaMonth}
@@ -302,6 +321,9 @@ function PullResultDialog({ result, projectName, onClose }: { result: PmoPullRes
   const lines = [
     result.created && plural(result.created, 'site novo criado', 'sites novos criados'),
     result.updated && plural(result.updated, 'site atualizado', 'sites atualizados'),
+    result.solutionDone &&
+      `${plural(result.solutionDone, 'site já passou do WR na planilha', 'sites já passaram do WR na planilha')}: Pré-Solução registrada como já concluída`,
+    result.ppiDone && `${plural(result.ppiDone, 'site já tem a PPI validada', 'sites já têm a PPI validada')}: PPI registrada como já concluída`,
     result.alreadySynced && `${plural(result.alreadySynced, 'já estava em dia', 'já estavam em dia')} (ignorados)`,
     result.newTargets.length && `Metas criadas no projeto: ${result.newTargets.map((m) => formatMonth(m)).join(', ')}`,
   ].filter(Boolean);

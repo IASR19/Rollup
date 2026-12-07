@@ -1,5 +1,13 @@
 import { UserRole } from '../src/common/types/cls-user';
-import { createProject, http, setupApp, teardown, TestContext, userSession } from './helpers';
+import {
+  createPartner,
+  createProject,
+  http,
+  setupApp,
+  teardown,
+  TestContext,
+  userSession,
+} from './helpers';
 
 describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', () => {
   let ctx: TestContext;
@@ -57,7 +65,12 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
         rows: [
           row('E2E1', { kind: 'SN', metaMonth: '2026-12', poProject: 'NOK' }),
           row('E2E2'),
-          row('E2E3'),
+          row('E2E3', {
+            stage: '08.LICENCIAMENTO',
+            wrSent: true,
+            wrApproved: true,
+            ppiDone: true,
+          }),
           row('E2E4', { uf: undefined, siteCode: undefined }),
         ],
       })
@@ -86,7 +99,32 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
       .body;
     expect(ids).toHaveLength(4);
     const pulled = await admin.post('/pmo/pull').send({ projectId: project.id, ids }).expect(200);
-    expect(pulled.body).toMatchObject({ created: 3, linked: 3, alreadySynced: 0 });
+    expect(pulled.body).toMatchObject({
+      created: 3,
+      linked: 3,
+      alreadySynced: 0,
+      solutionDone: 1,
+      ppiDone: 1,
+    });
+    // The sheet validated WR and PPI (even before the stage number says so): both come as done.
+    const solution = await ctx.ds.query(
+      `SELECT s.client_code, dt.code, a.state FROM activities a
+         JOIN sites s ON s.id = a.site_id
+         JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+        WHERE s.project_id = $1 AND s.client_code IN ('E2E2', 'E2E3')
+        ORDER BY s.client_code, dt.code`,
+      [project.id],
+    );
+    expect(solution).toEqual([
+      { client_code: 'E2E2', code: 'PPI', state: expect.not.stringMatching(/PRE_COMPLETED/) },
+      {
+        client_code: 'E2E2',
+        code: 'PRE-SOLUCAO',
+        state: expect.not.stringMatching(/PRE_COMPLETED/),
+      },
+      { client_code: 'E2E3', code: 'PPI', state: 'PRE_COMPLETED' },
+      { client_code: 'E2E3', code: 'PRE-SOLUCAO', state: 'PRE_COMPLETED' },
+    ]);
     // The PMTS without UF and acronym cannot become a site: reported, not linked.
     expect(pulled.body.errors).toEqual([expect.objectContaining({ pmts: 'E2E4' })]);
     expect(pulled.body.newTargets).toEqual(['2026-12', '2027-01']);
@@ -100,6 +138,13 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     expect(site).toMatchObject({ site_code: 'SE2E2', name: 'Site E2E2', month: '2027-01' });
     expect(site.scope_detail).toContain('Tecnologias existentes: 3G 2100 · 4G 700');
     expect(site.scope_detail).toContain('Tecnologia a instalar: 5G; Frequências a instalar: 3500');
+
+    const solutionToDo = await byPmts(`nextStep=SOLUTION`);
+    expect([...solutionToDo.keys()].sort()).toEqual(['E2E1', 'E2E2', 'E2E4']);
+    const nextSteps = (await admin.get('/pmo/summary').expect(200)).body.nextSteps;
+    expect(nextSteps).toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'DONE', total: 1 })]),
+    );
 
     const synced = await byPmts(`projectId=${project.id}`);
     expect(synced.get('E2E2').status).toBe('SYNCED');
@@ -128,7 +173,7 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     expect(after.get('E2E1').status).toBe('SYNCED');
     expect(after.get('E2E2')).toMatchObject({
       status: 'UPDATED',
-      changes: ['Nome', 'Etapa', 'Escopo: equipamento (observação da obra)'],
+      changes: ['Nome', 'Etapa', 'O que falta', 'Escopo: equipamento (observação da obra)'],
     });
     expect(after.get('E2E3').inSheet).toBe(false);
     const recent = await byPmts(`projectId=${project.id}&recent=true`);
@@ -184,5 +229,61 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
 
     const history = await admin.get('/pmo/imports').expect(200);
     expect(history.body.map((i: any) => i.fileName)).toEqual(['painel-2.xlsm', 'painel.xlsm']);
+  });
+
+  it('an executor of a confidential project does not see the client inside the scope', async () => {
+    const admin = http(ctx.app, ctx.admin);
+    const secret = await createProject(ctx, {
+      confidential: true,
+      nickname: 'Projeto Sigilo',
+      clientName: 'Operadora Fictícia',
+    });
+    await admin
+      .post('/pmo/imports')
+      .send({
+        fileName: 'painel-3.xlsm',
+        rows: [
+          row('E2E9', {
+            cabinetOwner: 'OPERADORA FICTICIA',
+            cityBandwidth: '4G_700;10;4G_1800;15',
+            siteNotes: 'Chave com a operadora fictícia; portão 2',
+          }),
+        ],
+      })
+      .expect(200);
+    const [pmo] = await ctx.ds.query(`SELECT id FROM pmo_sites WHERE pmts = 'E2E9'`);
+    await admin
+      .post('/pmo/pull')
+      .send({ projectId: secret.id, ids: [pmo.id] })
+      .expect(200);
+    const [site] = await ctx.ds.query(
+      `SELECT id FROM sites WHERE project_id = $1 AND client_code = 'E2E9'`,
+      [secret.id],
+    );
+    const partner = await createPartner(ctx);
+    await admin
+      .post('/sites/bulk')
+      .send({
+        projectId: secret.id,
+        siteIds: [site.id],
+        action: 'ASSIGN_PARTNER',
+        partnerId: partner.id,
+      })
+      .expect(200);
+    const [task] = await ctx.ds.query(
+      `SELECT id FROM activities WHERE site_id = $1 AND deleted_at IS NULL LIMIT 1`,
+      [site.id],
+    );
+
+    const full = (await admin.get(`/activities/${task.id}`).expect(200)).body.site.scopeDetail;
+    expect(full).toContain('Detentora do gabinete: OPERADORA FICTICIA');
+    expect(full).toContain('Banda por frequência (município): 4G 700 (10 MHz) · 4G 1800 (15 MHz)');
+
+    const executor = await userSession(ctx, UserRole.PARTNER, partner.id);
+    const seen = (await http(ctx.app, executor.session).get(`/activities/${task.id}`).expect(200))
+      .body.site.scopeDetail as string;
+    expect(seen).not.toMatch(/fict[ií]cia/i);
+    expect(seen).not.toContain('Detentora do gabinete');
+    expect(seen).toContain('Observação do site: Chave com a [cliente]; portão 2');
   });
 });

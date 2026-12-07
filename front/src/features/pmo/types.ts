@@ -83,6 +83,29 @@ export const SCOPE_GROUPS = [
 export type ScopeKey = (typeof SCOPE_GROUPS)[number]['fields'][number][0];
 export type PmoScope = Partial<Record<ScopeKey, string>>;
 
+/** What is left for us (documentation) on a PMTS, in the order of the work. */
+export type NextStep = 'ACQUISITION' | 'SURVEY' | 'SOLUTION' | 'SOLUTION_CLIENT' | 'PPI' | 'DONE';
+
+export const NEXT_STEPS: NextStep[] = ['ACQUISITION', 'SURVEY', 'SOLUTION', 'SOLUTION_CLIENT', 'PPI', 'DONE'];
+
+export const NEXT_STEP_LABEL: Record<NextStep, string> = {
+  ACQUISITION: 'Aguardando aquisição',
+  SURVEY: 'Aguardando vistoria',
+  SOLUTION: 'Fazer Pré-Solução',
+  SOLUTION_CLIENT: 'Pré-Solução com o cliente',
+  PPI: 'Fazer PPI',
+  DONE: 'Documentação concluída',
+};
+
+export const NEXT_STEP_TONE: Record<NextStep, 'neutral' | 'blue' | 'yellow' | 'green'> = {
+  ACQUISITION: 'neutral',
+  SURVEY: 'neutral',
+  SOLUTION: 'blue',
+  SOLUTION_CLIENT: 'yellow',
+  PPI: 'blue',
+  DONE: 'green',
+};
+
 export type PoKey = 'equipment' | 'survey' | 'project' | 'installer' | 'integrator';
 
 export const PO_LABEL: Record<PoKey, string> = {
@@ -107,6 +130,7 @@ export interface PmoSite {
   longitude: number | null;
   metaMonth: string | null;
   stage: string | null;
+  nextStep: NextStep | null;
   reference: string | null;
   projectVendor: string | null;
   poEquipment: string | null;
@@ -151,6 +175,7 @@ export interface PmoSummary {
   po: Record<PoKey, { ok: number; nok: number; none: number }>;
   months: Bucket[];
   stages: Bucket[];
+  nextSteps: Bucket[];
   ufs: Bucket[];
   lights: Bucket[];
   references: Bucket[];
@@ -175,6 +200,10 @@ export interface PmoPullResult {
   created: number;
   updated: number;
   linked: number;
+  /** New sites whose WR (Pré-Solução) the sheet says is already past: brought with it done. */
+  solutionDone: number;
+  /** New sites whose PPI the sheet says is validated: brought with it done. */
+  ppiDone: number;
   newTargets: string[];
   errors: { pmts: string; messages: string[] }[];
 }
@@ -187,6 +216,7 @@ export interface PmoFilters {
   stage: string;
   metaMonth: string;
   poProject: string;
+  nextStep: string;
   reference: string;
   pmtsType: string;
   light: string;
@@ -203,6 +233,7 @@ export const EMPTY_FILTERS: PmoFilters = {
   stage: '',
   metaMonth: '',
   poProject: '',
+  nextStep: '',
   reference: '',
   pmtsType: '',
   light: '',
@@ -220,6 +251,18 @@ export function lightTone(light: string | null): 'red' | 'yellow' | 'green' | 'n
   return 'neutral';
 }
 
+/** "4G_700;10;4G_1800;15" → "4G 700 (10 MHz) · 4G 1800 (15 MHz)"; anything else as it is. */
+export function formatBandwidth(value: string): string {
+  const parts = value.split(';').map((p) => p.trim());
+  if (parts.length < 2 || parts.length % 2) return value;
+  const pairs: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    if (!/^[0-9]+([.,][0-9]+)?$/.test(parts[i + 1])) return value;
+    pairs.push(`${parts[i].replace(/_/g, ' ')} (${parts[i + 1]} MHz)`);
+  }
+  return pairs.join(' · ');
+}
+
 /** The filled scope fields of a PMTS, by group (empty groups left out). */
 export function scopeGroups(scope: PmoScope): { title: string; items: [string, string][] }[] {
   return SCOPE_GROUPS.map((g) => ({
@@ -227,6 +270,7 @@ export function scopeGroups(scope: PmoScope): { title: string; items: [string, s
     items: g.fields
       .map(([key, label]): [string, string] => {
         const value = scope[key] ?? '';
+        if (key === 'cityBandwidth') return [label, formatBandwidth(value)];
         // "3G:2100|4G:700/2600" → "3G 2100 · 4G 700/2600"
         return [label, key === 'finalTechnologies' ? value.replace(/\|/g, ' · ').replace(/:/g, ' ') : value];
       })

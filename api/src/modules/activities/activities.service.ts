@@ -31,6 +31,7 @@ import {
   TransitionAction,
   TransitionContext,
 } from '../pipeline/pipeline.rules';
+import { confidentialText } from '../pmo/pmo.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { ReviewsService } from '../reviews/reviews.service';
 import { escapeLike } from '../sites/sites.service';
@@ -385,22 +386,31 @@ export class ActivitiesService {
       ),
       // What will be done on the site (scope and its detail, e.g. everything the PMO sheet says).
       this.ds.query<
-        { scope: string | null; scope_detail: string | null; tower_owner: string | null }[]
+        {
+          scope: string | null;
+          scope_detail: string | null;
+          tower_owner: string | null;
+          client_name: string;
+        }[]
       >(
-        `SELECT sc.name AS scope, s.scope_detail, s.tower_owner FROM sites s
+        `SELECT sc.name AS scope, s.scope_detail, s.tower_owner, pr.client_name FROM sites s
+           JOIN projects pr ON pr.id = s.project_id
            LEFT JOIN scopes sc ON sc.id = s.scope_id
           WHERE s.id = $1`,
         [row.site_id],
       ),
     ]);
     const card = this.card(row, user);
+    // Confidential project: the executor never sees the client, not even inside the scope text.
+    const hide = (text: string | null) =>
+      partnerView && row.confidential && work ? confidentialText(text, work.client_name) : text;
     return {
       ...card,
       site: {
         ...card.site,
         scope: work?.scope ?? null,
-        scopeDetail: work?.scope_detail ?? null,
-        towerOwner: work?.tower_owner ?? null,
+        scopeDetail: hide(work?.scope_detail ?? null),
+        towerOwner: hide(work?.tower_owner ?? null),
       },
       // The rest of the site pipeline (state only) so the partner knows what comes before/after.
       pipeline: pipeline.map((p) => ({

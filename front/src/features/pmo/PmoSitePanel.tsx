@@ -9,7 +9,7 @@ import { Panel, PanelBody, PanelHead } from '@/shared/ui/Layout';
 import { tokens } from '@/theme/tokens';
 
 import { Facts, PoChip, ScopeFacts } from './PmtsDialog';
-import { lightTone, PO_LABEL, type PmoSite, type PoKey } from './types';
+import { lightTone, NEXT_STEP_LABEL, PO_LABEL, type PmoSite, type PoKey } from './types';
 
 type PmoOfSite = Omit<PmoSite, 'id' | 'projects' | 'status' | 'siteId' | 'changedAt'> & { syncedAt: string; outdated: boolean };
 
@@ -47,6 +47,7 @@ export function PmoSitePanel({ siteId }: { siteId: string }) {
           items={[
             ['Meta do PMO', p.metaMonth ? formatMonth(p.metaMonth, true) : 'Sem meta'],
             ['Etapa', p.stage],
+            ['O que falta para nós', p.nextStep ? NEXT_STEP_LABEL[p.nextStep] : null],
             ['Dias na etapa', p.daysInStage === null ? null : formatInt(p.daysInStage)],
             ['Onda', p.reference],
           ]}

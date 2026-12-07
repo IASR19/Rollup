@@ -7,7 +7,7 @@ import { MonthBar, PoBars, SeriesLegend, StageFunnel, UfBars } from '@/features/
 import { DialogTitleBar, PmtsPicker } from '@/features/pmo/PmtsPicker';
 import { readPmoWorkbook } from '@/features/pmo/read';
 import { PmoSheetError } from '@/features/pmo/sheet';
-import type { PmoImportResult, PmoImportRow } from '@/features/pmo/types';
+import { NEXT_STEP_LABEL, NEXT_STEPS, type NextStep, type PmoImportResult, type PmoImportRow } from '@/features/pmo/types';
 import { usePmtsPicker } from '@/features/pmo/usePmtsPicker';
 import { useProjects } from '@/features/projects/queries';
 import { formatDateShort, formatInt, formatMonth, plural, todayLocal } from '@/lib/format';
@@ -18,6 +18,9 @@ import { SelectInput } from '@/shared/ui/Fields';
 import { PageHeading, Panel, PanelBody, PanelHead } from '@/shared/ui/Layout';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
+
+/** Position of a next-step bucket (work order; the unknown one last). */
+const order = (key: string | null) => (key ? NEXT_STEPS.indexOf(key as NextStep) : NEXT_STEPS.length);
 
 /**
  * Painel PMO (admin): the daily PMO spreadsheet in numbers — goal per month, rollout funnel,
@@ -139,6 +142,18 @@ export default function PmoPage() {
               </PanelBody>
             </Panel>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <Panel>
+                <PanelHead title="O que falta para nós" subtitle="Pelas validações da planilha (WR enviado, WR aprovado, PPI). Clique para filtrar." actions={<SeriesLegend />} />
+                <PanelBody>
+                  <StageFunnel
+                    stages={[...s.nextSteps].sort((a, b) => order(a.key) - order(b.key))}
+                    value={filters.nextStep}
+                    onChange={(v) => set('nextStep', v)}
+                    labelOf={(k) => NEXT_STEP_LABEL[k as NextStep] ?? k}
+                    emptyLabel="Não dá para saber"
+                  />
+                </PanelBody>
+              </Panel>
               <Panel>
                 <PanelHead title="Pedidos de compra" subtitle="Clique em OK ou Sem PO do projeto para filtrar." />
                 <PanelBody>

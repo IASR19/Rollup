@@ -1,4 +1,14 @@
-import { existingTechnologies, parseInstalled, parseTechBands, scopeDetail } from './pmo.rules';
+import {
+  confidentialText,
+  existingTechnologies,
+  formatBandwidth,
+  nextStepOf,
+  parseInstalled,
+  parseTechBands,
+  scopeDetail,
+  solutionPast,
+  stageNumber,
+} from './pmo.rules';
 
 describe('pmo rules', () => {
   it('reads the final technologies, dropping empty ones', () => {
@@ -105,5 +115,52 @@ describe('pmo rules', () => {
     );
     expect(scopeDetail({})).toBeUndefined();
     expect(scopeDetail({ siteNotes: 'x'.repeat(2100) })!.length).toBe(2000);
+  });
+
+  it('tells what is left for us, from the validations first', () => {
+    expect(stageNumber('11.WR APROVAÇÃO')).toBe(11);
+    expect(stageNumber('sem etapa')).toBeNull();
+    const flags = { wrSent: false, wrApproved: false, ppiDone: false };
+    expect(nextStepOf({ stage: '04.BUSCA', ...flags })).toBe('ACQUISITION');
+    expect(nextStepOf({ stage: '09.VISTORIA', ...flags })).toBe('SURVEY');
+    expect(nextStepOf({ stage: '10.WR PENDENTE', ...flags })).toBe('SOLUTION');
+    expect(nextStepOf({ stage: '11.WR APROVAÇÃO', ...flags, wrSent: true })).toBe(
+      'SOLUTION_CLIENT',
+    );
+    expect(
+      nextStepOf({ stage: '16.PO+OBRA', wrSent: true, wrApproved: true, ppiDone: false }),
+    ).toBe('PPI');
+    // Licensing after the solution: the validations win over the stage number.
+    expect(
+      nextStepOf({ stage: '08.LICENCIAMENTO', wrSent: true, wrApproved: true, ppiDone: true }),
+    ).toBe('DONE');
+    // Without the validations only the stage is known.
+    expect(nextStepOf({ stage: '11.WR APROVAÇÃO' })).toBe('SOLUTION_CLIENT');
+    expect(nextStepOf({ stage: '16.PO+OBRA' })).toBeNull();
+    expect(nextStepOf({})).toBeNull();
+  });
+
+  it('tells when the WR (Pré-Solução) is already made', () => {
+    expect(solutionPast('SOLUTION', '10.WR PENDENTE')).toBe(false);
+    expect(solutionPast('SOLUTION_CLIENT', '11.WR APROVAÇÃO')).toBe(true);
+    expect(solutionPast('DONE', '08.LICENCIAMENTO')).toBe(true);
+    expect(solutionPast(null, '16.PO+OBRA')).toBe(true);
+    expect(solutionPast(null, null)).toBe(false);
+  });
+
+  it('formats the bandwidth per frequency, leaving anything else as it is', () => {
+    expect(formatBandwidth('4G_700;10;4G_2600X;20')).toBe('4G 700 (10 MHz) · 4G 2600X (20 MHz)');
+    expect(formatBandwidth('BBU;RRU')).toBe('BBU;RRU');
+    expect(formatBandwidth('20')).toBe('20');
+  });
+
+  it('hides the client and company topics from an executor of a confidential project', () => {
+    const text =
+      'Tipo de PMTS: SITE NOVO; Detentora do gabinete: AURORA; filial sul; Fabricante do gabinete: X; ' +
+      'Observação do site: Falar com a Aurorá; Auroranet não é o cliente';
+    expect(confidentialText(text, 'Aurora')).toBe(
+      'Tipo de PMTS: SITE NOVO; Observação do site: Falar com a [cliente]; Auroranet não é o cliente',
+    );
+    expect(confidentialText(null, 'Aurora')).toBeNull();
   });
 });

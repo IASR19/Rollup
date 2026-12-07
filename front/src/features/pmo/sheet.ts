@@ -64,6 +64,9 @@ const COLUMNS = {
   poIntegrator: 'INTEGRADOR_STATUS_PO',
   light: 'FAROL_ETAPA',
   daysInStage: 'DIAS_ETAPA_ATUAL',
+  wrSent: 'VALID_WR_ENV',
+  wrApproved: 'VALID_WR_APROV',
+  ppiDone: 'VALID_PPI',
 } as const;
 
 type Field = keyof typeof COLUMNS;
@@ -123,7 +126,10 @@ const MAX: Partial<Record<Field, number>> = {
 
 const PO_FIELDS: Field[] = ['poEquipment', 'poSurvey', 'poProject', 'poInstaller', 'poIntegrator'];
 
-export type PmoRow = Partial<Record<Field, string | number>> & { pmts: string; kind?: 'SN' | 'AS' };
+export type PmoRow = Partial<Record<Field, string | number | boolean>> & { pmts: string; kind?: 'SN' | 'AS' };
+
+/** Validation flags of the sheet: "[S]" / "[N]". */
+const FLAG_FIELDS = ['wrSent', 'wrApproved', 'ppiDone'] as const;
 
 export interface PmoParseResult {
   rows: PmoRow[];
@@ -202,6 +208,10 @@ export function parsePmoBase(matrix: CellValue[][]): PmoParseResult {
       const value = text(cell(field))?.toUpperCase();
       if (value === 'OK' || value === 'NOK') row[field] = value;
       else delete row[field];
+    }
+    for (const field of FLAG_FIELDS) {
+      const flag = /^\[?([SN])\]?$/i.exec(text(cell(field)) ?? '');
+      if (flag) row[field] = flag[1].toUpperCase() === 'S';
     }
     // Flag cells: "[S]" / "[N]". Only a yes is worth showing.
     if (/^\[?S\]?$/i.test(text(cell('remoteRru')) ?? '')) row.remoteRru = 'Sim';

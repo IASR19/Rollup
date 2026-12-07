@@ -175,6 +175,18 @@ export const SCOPE_LABEL = Object.fromEntries(
   SCOPE_GROUPS.flatMap((g) => g.fields.map(([key, label]) => [key, label])),
 ) as Record<ScopeKey, string>;
 
+/** "4G_700;10;4G_1800;15" → "4G 700 (10 MHz) · 4G 1800 (15 MHz)"; anything else as it is. */
+export function formatBandwidth(value: string): string {
+  const parts = value.split(';').map((p) => p.trim());
+  if (parts.length < 2 || parts.length % 2) return value;
+  const pairs: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    if (!/^[0-9]+([.,][0-9]+)?$/.test(parts[i + 1])) return value;
+    pairs.push(`${parts[i].replace(/_/g, ' ')} (${parts[i + 1]} MHz)`);
+  }
+  return pairs.join(' · ');
+}
+
 /**
  * Scope detail written into the project's site: every filled field of the sheet ("label: value",
  * split by "; "), final technologies in readable form. Cut at the site's 2,000 characters.
@@ -188,11 +200,114 @@ export function scopeDetail(s: PmoScope): string | undefined {
       const final = parseTechBands(value);
       if (final.size) value = formatTechBands(final);
     }
+    if (key === 'cityBandwidth') value = formatBandwidth(value);
     parts.push(`${SCOPE_LABEL[key]}: ${value}`);
   }
   const text = parts.join('; ');
   if (!text) return undefined;
   return text.length > 2000 ? `${text.slice(0, 1999)}…` : text;
+}
+
+/**
+ * The WR ("war room") of the sheet is the solution step, Rollup's Pré-Solução: "10.WR PENDENTE"
+ * means it is still to be made. The stages are numbered in order, so a higher number means the
+ * solution was already made (outside Rollup).
+ */
+export const WR_PENDING_STAGE = 10;
+
+/** "11.WR APROVAÇÃO" → 11; null when the stage has no number. */
+export function stageNumber(stage: string | null | undefined): number | null {
+  const m = /^\s*(\d{1,3})\s*\./.exec(stage ?? '');
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * What is left for us (documentation) on a PMTS, in the order of the work. The sheet's validations
+ * (WR sent, WR approved, PPI validated) decide; without them, the stage number does.
+ */
+export const NEXT_STEPS = [
+  'ACQUISITION',
+  'SURVEY',
+  'SOLUTION',
+  'SOLUTION_CLIENT',
+  'PPI',
+  'DONE',
+] as const;
+export type NextStep = (typeof NEXT_STEPS)[number];
+
+export function nextStepOf(input: {
+  stage?: string | null;
+  wrSent?: boolean;
+  wrApproved?: boolean;
+  ppiDone?: boolean;
+}): NextStep | null {
+  if (input.ppiDone) return 'DONE';
+  if (input.wrApproved) return 'PPI';
+  if (input.wrSent) return 'SOLUTION_CLIENT';
+  const n = stageNumber(input.stage);
+  if (n === null) return null;
+  if (n < WR_PENDING_STAGE - 1) return 'ACQUISITION';
+  if (n === WR_PENDING_STAGE - 1) return 'SURVEY';
+  if (n === WR_PENDING_STAGE) return 'SOLUTION';
+  // Past the WR: the validations say the WR was not sent; without them only "11" is known.
+  if ([input.wrSent, input.wrApproved, input.ppiDone].some((f) => f !== undefined))
+    return 'SOLUTION';
+  return n === WR_PENDING_STAGE + 1 ? 'SOLUTION_CLIENT' : null;
+}
+
+/** Whether the solution (WR = Pré-Solução) is already made, by the validations or the stage. */
+export function solutionPast(step: NextStep | null, stage: string | null | undefined): boolean {
+  if (step) return step === 'SOLUTION_CLIENT' || step === 'PPI' || step === 'DONE';
+  const n = stageNumber(stage);
+  return n !== null && n > WR_PENDING_STAGE;
+}
+
+/** Scope fields that name companies: left out of what executors see in a confidential project. */
+const COMPANY_FIELDS: ScopeKey[] = ['cabinetOwner', 'cabinetMaker', 'infraSupplier'];
+
+const fold = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** Accents dropped one character at a time, so the folded text keeps the same positions. */
+const foldKeepingPositions = (v: string) =>
+  v
+    .split('')
+    .map((ch) => {
+      const f = fold(ch);
+      return f.length === 1 ? f : ch;
+    })
+    .join('');
+
+/**
+ * Scope detail as an executor of a confidential project sees it: the topics that name companies are
+ * left out and the client's name is masked wherever it appears (case and accents ignored).
+ */
+export function confidentialText(text: string | null, clientName: string): string | null {
+  if (!text) return text;
+  const hidden = COMPANY_FIELDS.map((k) => `${SCOPE_LABEL[k]}: `);
+  // A topic runs until the next known label, so a "; " inside a hidden value is dropped with it.
+  const known = Object.values(SCOPE_LABEL).map((label) => `${label}: `);
+  let skipping = false;
+  let out = text
+    .split('; ')
+    .filter((part) => {
+      if (known.some((k) => part.startsWith(k))) skipping = hidden.some((h) => part.startsWith(h));
+      return !skipping;
+    })
+    .join('; ');
+  const name = fold(clientName.trim()).replace(/ +/g, ' ').toLowerCase();
+  if (name.length >= 2) {
+    const folded = foldKeepingPositions(out).toLowerCase();
+    // Whole words only: "Aurora" is masked, "Auroranet" is not.
+    const wordChar = (ch: string | undefined) => ch !== undefined && /[\p{L}\p{N}]/u.test(ch);
+    let result = '';
+    let last = 0;
+    for (let at = folded.indexOf(name); at >= 0; at = folded.indexOf(name, at + 1)) {
+      if (at < last || wordChar(folded[at - 1]) || wordChar(folded[at + name.length])) continue;
+      result += out.slice(last, at) + '[cliente]';
+      last = at + name.length;
+    }
+    out = result + out.slice(last);
+  }
+  return out || null;
 }
 
 /** Labels of the fields compared between the pulled snapshot and the current sheet. */
@@ -208,6 +323,7 @@ export const PMO_FIELD_LABEL: Record<string, string> = {
   longitude: 'Longitude',
   metaMonth: 'Meta',
   stage: 'Etapa',
+  nextStep: 'O que falta',
   reference: 'Onda',
   projectVendor: 'Empresa do projeto',
   poEquipment: 'PO equipamento',

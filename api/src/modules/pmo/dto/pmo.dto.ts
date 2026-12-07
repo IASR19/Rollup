@@ -19,6 +19,7 @@ import {
 } from 'class-validator';
 
 import { PaginationDto } from '../../../common/dto/pagination.dto';
+import { NEXT_STEPS } from '../pmo.rules';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -144,6 +145,11 @@ export class PmoRowDto {
   @IsIn(PO)
   poIntegrator?: string;
 
+  /** Validations of the sheet: WR (Pré-Solução) sent and approved, PPI validated. */
+  @IsOptional() @IsBoolean() wrSent?: boolean;
+  @IsOptional() @IsBoolean() wrApproved?: boolean;
+  @IsOptional() @IsBoolean() ppiDone?: boolean;
+
   // Scope (what will be done on the site): free text of the sheet. Keys: SCOPE_GROUPS.
   @IsOptional() @Transform(clean) @IsString() @MaxLength(60) intervention?: string;
   @IsOptional() @Transform(clean) @IsString() @MaxLength(60) workType?: string;
@@ -238,6 +244,11 @@ export class PmoFilterQuery extends PaginationDto {
   @IsOptional()
   @IsIn(['OK', 'NOK', 'none'])
   poProject?: string;
+
+  /** What is left for us, or "none" (cannot be told). */
+  @IsOptional()
+  @IsIn([...NEXT_STEPS, 'none'])
+  nextStep?: string;
 
   @IsOptional()
   @IsString()
