@@ -5,7 +5,8 @@ import { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 
 import { projectKeys, useDeliverableTypes } from '@/features/projects/queries';
-import type { ProjectDetail } from '@/features/projects/types';
+import type { DeliverableTypeItem, ProjectDetail } from '@/features/projects/types';
+import { suggestDocumentCode } from '@/lib/document-code';
 import { formatInt, formatMonth } from '@/lib/format';
 import { api, ApiError, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
@@ -63,7 +64,10 @@ function DataPanel({ project }: { project: ProjectDetail }) {
   );
 }
 
+const OTHER = '__other__';
+
 function PipelinePanel({ project }: { project: ProjectDetail }) {
+  const qc = useQueryClient();
   const toast = useToast();
   const apply = useSaveProject(project.id);
   const types = useDeliverableTypes();
@@ -74,6 +78,20 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
     })),
   );
   const [adding, setAdding] = useState('');
+  const [custom, setCustom] = useState({ name: '', code: '', codeTouched: false });
+  const include = (id: string) => setItems((list) => [...list, { deliverableTypeId: id, sla: '5' }]);
+  const createType = useMutation({
+    mutationFn: () => api.post<DeliverableTypeItem>('/catalog/deliverable-types', { name: custom.name.trim(), code: custom.code }),
+    onSuccess: async (t) => {
+      await qc.invalidateQueries({ queryKey: ['catalog', 'types'] });
+      include(t.id);
+      setAdding('');
+      setCustom({ name: '', code: '', codeTouched: false });
+      toast(`${t.name} cadastrado no catálogo e incluído no pipeline.`);
+    },
+  });
+  const customReady = custom.name.trim().length >= 2 && /^[A-Z0-9-]{2,20}$/.test(custom.code);
+  const customFe = createType.error instanceof ApiError ? createType.error.fieldErrors : undefined;
   const typeName = (id: string) => types.data?.items.find((t) => t.id === id)?.name ?? project.pipeline.find((p) => p.deliverableTypeId === id)?.name ?? '—';
   const available = (types.data?.items ?? []).filter((t) => t.active && !items.some((i) => i.deliverableTypeId === t.id));
   const invalid = items.some((i) => !/^\d+$/.test(i.sla) || Number(i.sla) < 1 || Number(i.sla) > 365);
@@ -153,34 +171,79 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
             </Box>
           </Box>
         ))}
-        {available.length > 0 && (
-          <Box sx={{ display: 'flex', gap: 1.25, alignItems: 'flex-end' }}>
-            <Box sx={{ flex: 1 }}>
-              <SelectInput
-                label="Incluir documento"
-                value={adding}
-                placeholder="Escolha o documento"
-                options={available.map((t) => ({
+        <Box sx={{ display: 'flex', gap: 1.25, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <Box sx={{ flex: '1 1 240px' }}>
+            <SelectInput
+              label="Incluir documento"
+              value={adding}
+              placeholder="Escolha o documento"
+              options={[
+                ...available.map((t) => ({
                   value: t.id,
                   label: `${t.name} (${t.code})`,
-                }))}
-                onValueChange={setAdding}
-              />
-            </Box>
+                })),
+                { value: OTHER, label: 'Outro documento (digitar o nome)' },
+              ]}
+              onValueChange={(v) => {
+                setAdding(v);
+                createType.reset();
+              }}
+            />
+          </Box>
+          {adding !== OTHER && (
             <Button
               variant="outline"
               startIcon={<Plus />}
               disabled={!adding}
               onClick={() => {
-                setItems((list) => [...list, { deliverableTypeId: adding, sla: '5' }]);
+                include(adding);
                 setAdding('');
               }}
             >
               Incluir
             </Button>
+          )}
+        </Box>
+        {adding === OTHER && (
+          <Box
+            component="form"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (customReady && !createType.isPending) createType.mutate();
+            }}
+            sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, p: 2, border: `1px dashed ${tokens.line}`, borderRadius: 1 }}
+          >
+            {createType.isError && !customFe && <Note tone="red">{errorMessage(createType.error)}</Note>}
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 160px' }, gap: 1.5 }}>
+              <TextInput
+                label="Nome do documento"
+                value={custom.name}
+                autoFocus
+                onValueChange={(v) => setCustom((c) => ({ ...c, name: v, code: c.codeTouched ? c.code : suggestDocumentCode(v) }))}
+                error={customFe?.name?.[0] ?? null}
+                inputProps={{ maxLength: 80 }}
+              />
+              <TextInput
+                label="Código"
+                value={custom.code}
+                onValueChange={(v) => setCustom((c) => ({ ...c, code: v.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20), codeTouched: true }))}
+                error={customFe?.code?.[0] ?? null}
+                help="Vai no nome do arquivo"
+                inputProps={{ maxLength: 20 }}
+              />
+            </Box>
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1.25 }}>
+              <Button variant="outline" onClick={() => setAdding('')} disabled={createType.isPending}>
+                Cancelar
+              </Button>
+              <Button type="submit" variant="outline" startIcon={<Plus />} disabled={!customReady || createType.isPending}>
+                {createType.isPending ? 'Incluindo' : 'Cadastrar e incluir'}
+              </Button>
+            </Box>
           </Box>
         )}
-        <Note tone="yellow">Ao incluir um documento, ele é criado em todos os sites. Só sai do pipeline um documento que nenhum site começou a produzir.</Note>
+        <Note tone="yellow">Ao salvar, cada documento incluído é criado em todos os sites. Um documento digitado também entra no catálogo, para ser usado em outros projetos. Só sai do pipeline um documento que nenhum site começou a produzir.</Note>
         {save.isError && <Note tone="red">{errorMessage(save.error)}</Note>}
         <ActionBar sx={{ pt: 0 }}>
           <Button variant="cta" onClick={() => save.mutate()} disabled={save.isPending || invalid || !items.length}>
