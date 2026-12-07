@@ -1,15 +1,28 @@
 import { Box, Button } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, PackageCheck, PackageX, Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeft, PackageCheck, PackageX, Pencil, Trash2, Unlock } from 'lucide-react';
 import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 
 import { FileList, UploadBox } from '@/features/activities/FileList';
-import { type ActivityState, revisionLabel, type SiteDetail, type SiteHistoryItem, STATE_LABEL, STATE_TONE, STRUCTURE_LABEL } from '@/features/projects/types';
+import {
+  type ActivityState,
+  FLOW_LABEL,
+  type FlowStatus,
+  flowStatusOf,
+  revisionLabel,
+  type SiteActivity,
+  type SiteDetail,
+  type SiteHistoryItem,
+  STATE_LABEL,
+  STATE_TONE,
+  STRUCTURE_LABEL,
+} from '@/features/projects/types';
 import { formatDateTime, formatDay, formatMonth } from '@/lib/format';
-import { api } from '@/shared/api/client';
+import { api, errorMessage } from '@/shared/api/client';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { StatusChip } from '@/shared/ui/Feedback';
+import { SelectInput } from '@/shared/ui/Fields';
 import { Between, PageHeading, Panel, PanelBody, PanelHead, TwoCol } from '@/shared/ui/Layout';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
@@ -21,7 +34,7 @@ function describeEvent(e: SiteHistoryItem, deliverable: string | undefined): str
   const doc = deliverable ? `${deliverable}: ` : '';
   switch (e.kind) {
     case 'STATE':
-      if (e.action === 'AUTO') return `${doc}${e.toState === 'TODO' ? 'liberado (documento anterior concluído)' : 'voltou a aguardar o documento anterior'}`;
+      if (e.action === 'AUTO') return `${doc}${e.toState === 'TODO' ? 'pronto para entrega' : 'voltou a aguardar a etapa anterior'}`;
       return `${doc}${e.fromState ? STATE_LABEL[e.fromState] : '—'} → ${e.toState ? STATE_LABEL[e.toState] : '—'}`;
     case 'ASSIGN':
       return `${doc}${e.data?.to ? 'executor atribuído' : 'executor removido'}`;
@@ -33,11 +46,53 @@ function describeEvent(e: SiteHistoryItem, deliverable: string | undefined): str
       if (replanned[0] !== replanned[1]) parts.push(`replanejado ${formatDay(replanned[1])}`);
       return `${doc}${parts.join(' · ') || 'datas alteradas'}`;
     }
+    case 'RELEASE':
+      return `${doc}${e.action === 'MANUAL' ? 'entrega liberada pela equipe Rollup' : 'entrega liberada (etapa anterior concluída)'}`;
+    case 'FLOW':
+      return `${doc}${e.action === 'ACTIVE' ? 'voltou para o fluxo do site' : e.action === 'PRE_COMPLETED' ? 'marcado como já concluído' : 'marcado como não se aplica'}`;
     case 'FORECAST':
       return `${doc}${e.data?.to ? `previsão do executor ${formatDay(e.data.to as string)}` : 'previsão do executor removida'}`;
     default:
       return doc;
   }
+}
+
+/** Admin controls of one step: situation in the site's flow and early delivery release. */
+function StepFlow({ siteId, a }: { siteId: string; a: SiteActivity }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const refresh = () => qc.invalidateQueries({ queryKey: ['site', siteId] });
+  const flow = useMutation({
+    mutationFn: (status: FlowStatus) => api.put(`/activities/${a.id}/flow`, { status }),
+    onSuccess: refresh,
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const release = useMutation({
+    mutationFn: () => api.post(`/activities/${a.id}/release`),
+    onSuccess: async () => {
+      await refresh();
+      toast(`Entrega de ${a.deliverableName} liberada.`);
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  return (
+    <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-end', flexWrap: 'wrap', gridColumn: { sm: '2 / -1' } }}>
+      <Box sx={{ minWidth: 220, flex: '0 1 260px' }}>
+        <SelectInput
+          label="Situação no fluxo"
+          value={flowStatusOf(a.state)}
+          disabled={!a.flowEditable || flow.isPending}
+          onValueChange={(v) => flow.mutate(v as FlowStatus)}
+          options={(Object.keys(FLOW_LABEL) as FlowStatus[]).map((k) => ({ value: k, label: FLOW_LABEL[k] }))}
+        />
+      </Box>
+      {!a.deliveryReleased && ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(a.state) && (
+        <Button size="small" variant="outline" startIcon={<Unlock size={14} />} disabled={release.isPending} onClick={() => release.mutate()} sx={{ mb: 0.25 }}>
+          Liberar entrega
+        </Button>
+      )}
+    </Box>
+  );
 }
 
 export function HistoryList({ items, names }: { items: SiteHistoryItem[]; names: Map<string, string> }) {
@@ -236,6 +291,7 @@ export default function SitePage() {
                     <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
                       <StatusChip label={STATE_LABEL[a.state as ActivityState]} tone={STATE_TONE[a.state as ActivityState]} />
                       {a.reworkSource && <StatusChip label={a.reworkSource === 'CLIENT' ? 'Devolvido pelo cliente' : 'Reprovado'} tone="red" />}
+                      {a.state === 'IN_PROGRESS' && !a.deliveryReleased && <StatusChip label="Em paralelo · entrega não liberada" tone="neutral" />}
                     </Box>
                     <Box
                       sx={{
@@ -248,6 +304,7 @@ export default function SitePage() {
                       {a.forecastDate && <div>Previsão do executor: {formatDay(a.forecastDate)}</div>}
                       {a.actualDate && <div>Concluído: {formatDay(a.actualDate)}</div>}
                     </Box>
+                    <StepFlow siteId={s.id} a={a} />
                   </Box>
                 );
               })}

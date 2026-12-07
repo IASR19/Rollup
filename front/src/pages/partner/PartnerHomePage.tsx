@@ -41,6 +41,7 @@ const columns: Column<ActivityCard>[] = [
         <StatusChip label={STATE_LABEL[a.state]} tone={STATE_TONE[a.state]} />
         {a.reworkSource && ['TODO', 'IN_PROGRESS'].includes(a.state) && <StatusChip label={a.reworkSource === 'CLIENT' ? 'Devolvido pelo cliente' : 'Reprovado'} tone="red" />}
         {a.state === 'TODO' && !a.packageReady && <StatusChip label="Aguardando pacote" tone="yellow" />}
+        {a.state === 'IN_PROGRESS' && !a.deliveryReleased && <StatusChip label="Entrega ainda não liberada" tone="neutral" />}
       </Box>
     ),
   },
@@ -90,7 +91,7 @@ export default function PartnerHomePage() {
   const list = useMyActivities(query);
 
   const s = summary.data;
-  const count = (k: 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW') => s?.byState[k] ?? 0;
+  const count = (k: 'BLOCKED' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW') => s?.byState[k] ?? 0;
 
   return (
     <>
@@ -101,6 +102,7 @@ export default function PartnerHomePage() {
           items={[
             { label: 'A fazer', value: formatInt(count('TODO')) },
             { label: 'Em andamento', value: formatInt(count('IN_PROGRESS')) },
+            { label: 'Aguardando liberação', value: formatInt(count('BLOCKED')) },
             { label: 'Atrasadas', value: formatInt(s.overdue), color: s.overdue ? tokens.danger : undefined },
             { label: 'Em revisão Rollup', value: formatInt(count('DELIVERED') + count('IN_REVIEW')) },
           ]}

@@ -8,12 +8,26 @@ export const TRIGGER_LABEL: Record<DependencyTrigger, string> = {
   CLIENT_APPROVAL: 'Aprovação do cliente do documento anterior',
 };
 
-export type ActivityState = 'BLOCKED' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW' | 'APPROVED' | 'SENT_TO_CLIENT' | 'CLIENT_APPROVED';
+export type ActivityState = 'BLOCKED' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW' | 'APPROVED' | 'SENT_TO_CLIENT' | 'CLIENT_APPROVED' | 'PRE_COMPLETED' | 'NOT_APPLICABLE';
 
+/** Situation of a step in a site's flow (admin). */
+export type FlowStatus = 'ACTIVE' | 'PRE_COMPLETED' | 'NOT_APPLICABLE';
+
+export const FLOW_LABEL: Record<FlowStatus, string> = {
+  ACTIVE: 'No fluxo deste site',
+  PRE_COMPLETED: 'Já concluída (antes do Rollup)',
+  NOT_APPLICABLE: 'Não se aplica a este site',
+};
+
+export function flowStatusOf(state: ActivityState): FlowStatus {
+  return state === 'PRE_COMPLETED' || state === 'NOT_APPLICABLE' ? state : 'ACTIVE';
+}
+
+/** Kanban columns (steps outside the flow are not on the board). */
 export const STATE_ORDER: ActivityState[] = ['BLOCKED', 'TODO', 'IN_PROGRESS', 'DELIVERED', 'IN_REVIEW', 'APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'];
 
 export const STATE_LABEL: Record<ActivityState, string> = {
-  BLOCKED: 'Bloqueado',
+  BLOCKED: 'Aguardando liberação',
   TODO: 'A fazer',
   IN_PROGRESS: 'Em andamento',
   DELIVERED: 'Entregue',
@@ -21,6 +35,8 @@ export const STATE_LABEL: Record<ActivityState, string> = {
   APPROVED: 'Aprovado',
   SENT_TO_CLIENT: 'Enviado ao cliente',
   CLIENT_APPROVED: 'Aprovado pelo cliente',
+  PRE_COMPLETED: 'Já concluída',
+  NOT_APPLICABLE: 'Não se aplica',
 };
 
 export const STATE_TONE: Record<ActivityState, Tone> = {
@@ -32,6 +48,8 @@ export const STATE_TONE: Record<ActivityState, Tone> = {
   APPROVED: 'green',
   SENT_TO_CLIENT: 'lime',
   CLIENT_APPROVED: 'green',
+  PRE_COMPLETED: 'neutral',
+  NOT_APPLICABLE: 'neutral',
 };
 
 export const DONE_STATES: ActivityState[] = ['APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'];
@@ -95,6 +113,10 @@ export interface SiteActivity {
   slaDueDate: string | null;
   /** Effective deadline: replanned → planned → SLA. */
   dueDate: string | null;
+  deliveryReleased: boolean;
+  deliveryReleaseSource: 'AUTO' | 'MANUAL' | null;
+  /** The step can still leave the flow / come back (nothing delivered yet). */
+  flowEditable: boolean;
 }
 
 export interface SiteRow {
@@ -132,7 +154,7 @@ export interface SitesPage {
 export interface SiteHistoryItem {
   id: string;
   activityId: string;
-  kind: 'STATE' | 'ASSIGN' | 'DATES' | 'FORECAST';
+  kind: 'STATE' | 'ASSIGN' | 'DATES' | 'FORECAST' | 'RELEASE' | 'FLOW';
   fromState: ActivityState | null;
   toState: ActivityState | null;
   revision: number;

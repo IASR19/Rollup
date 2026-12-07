@@ -15,7 +15,8 @@ export const ACTION_LABEL: Record<TransitionAction, string> = {
 
 /** Same table as the API (pipeline.rules.ts): the state each action leaves from / goes to. */
 const FROM: Record<TransitionAction, ActivityState[]> = {
-  START: ['TODO'],
+  // A step waiting for release can be started early (parallel work).
+  START: ['TODO', 'BLOCKED'],
   DELIVER: ['IN_PROGRESS'],
   START_REVIEW: ['DELIVERED'],
   APPROVE: ['DELIVERED', 'IN_REVIEW'],
@@ -86,13 +87,17 @@ export interface ActivityCard {
   overdue: boolean;
   packageReady: boolean;
   hasSubmission: boolean;
+  /** Step this one waits for while the delivery is not released. */
   blockedBy: string | null;
+  deliveryReleased: boolean;
+  deliveryReleasedAt: string | null;
+  deliveryReleaseSource: 'AUTO' | 'MANUAL' | null;
   actions: TransitionAction[];
 }
 
 export interface ActivityHistoryItem {
   id: string;
-  kind: 'STATE' | 'ASSIGN' | 'DATES' | 'FORECAST';
+  kind: 'STATE' | 'ASSIGN' | 'DATES' | 'FORECAST' | 'RELEASE' | 'FLOW';
   fromState: ActivityState | null;
   toState: ActivityState | null;
   revision: number;

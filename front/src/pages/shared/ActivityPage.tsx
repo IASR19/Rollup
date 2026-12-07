@@ -1,6 +1,6 @@
 import { Box, Button, Tooltip } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarClock, Pencil } from 'lucide-react';
+import { ArrowLeft, CalendarClock, Pencil, Unlock } from 'lucide-react';
 import { useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
 
@@ -10,9 +10,9 @@ import { activityKeys, useActivity } from '@/features/activities/queries';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { ACTION_LABEL, type ActivityDetail, type ActivityHistoryItem, type FileItem, type TransitionAction } from '@/features/activities/types';
 import { useLookups } from '@/features/projects/queries';
-import { revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
+import { FLOW_LABEL, type FlowStatus, flowStatusOf, revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
 import { formatDateTime, formatDay } from '@/lib/format';
-import { api } from '@/shared/api/client';
+import { api, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { SelectInput, TextInput } from '@/shared/ui/Fields';
 import { FormDialog } from '@/shared/ui/FormDialog';
@@ -24,7 +24,7 @@ import { tokens } from '@/theme/tokens';
 function describe(e: ActivityHistoryItem): string {
   switch (e.kind) {
     case 'STATE':
-      if (e.action === 'AUTO') return e.toState === 'TODO' ? 'Liberado: o documento anterior foi concluído' : 'Voltou a aguardar o documento anterior';
+      if (e.action === 'AUTO') return e.toState === 'TODO' ? 'Pronta para entrega' : 'Voltou a aguardar a etapa anterior';
       if (e.action === 'REJECT') return `Reprovado na revisão interna (${revisionLabel(e.revision)})`;
       if (e.action === 'CLIENT_RETURN') return `Devolvido pelo cliente (${revisionLabel(e.revision)})`;
       return `${e.fromState ? STATE_LABEL[e.fromState] : '—'} → ${e.toState ? STATE_LABEL[e.toState] : '—'}`;
@@ -42,6 +42,10 @@ function describe(e: ActivityHistoryItem): string {
       if (replanned[0] !== replanned[1]) parts.push(`replanejado ${formatDay(replanned[1])}`);
       return `Datas: ${parts.join(' · ') || 'alteradas'}`;
     }
+    case 'RELEASE':
+      return e.action === 'MANUAL' ? 'Entrega liberada pela equipe Rollup' : 'Entrega liberada: etapa anterior concluída';
+    case 'FLOW':
+      return e.action === 'ACTIVE' ? 'Voltou para o fluxo do site' : e.action === 'PRE_COMPLETED' ? 'Marcada como já concluída (antes do Rollup)' : 'Marcada como não se aplica';
     case 'FORECAST':
       return e.data?.to ? `Previsão de entrega: ${formatDay(e.data.to as string)}` : 'Previsão de entrega removida';
     default:
@@ -176,6 +180,57 @@ function PlanningDialog({ activity, onClose }: { activity: ActivityDetail; onClo
   );
 }
 
+/** Admin: release the delivery early and set the step's situation in the site's flow. */
+function FlowPanel({ activity }: { activity: ActivityDetail }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const done = (res: ActivityDetail, message: string) => {
+    qc.setQueryData(activityKeys.detail(activity.id), res);
+    void qc.invalidateQueries({ queryKey: activityKeys.all });
+    void qc.invalidateQueries({ queryKey: ['sites'] });
+    toast(message);
+  };
+  const release = useMutation({
+    mutationFn: () => api.post<ActivityDetail>(`/activities/${activity.id}/release`),
+    onSuccess: (res) => done(res, 'Entrega liberada. O executor foi avisado.'),
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const flow = useMutation({
+    mutationFn: (status: FlowStatus) => api.put<ActivityDetail>(`/activities/${activity.id}/flow`, { status }),
+    onSuccess: (res) => done(res, 'Fluxo do site atualizado.'),
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const editable = !activity.lastDeliveredAt && ['BLOCKED', 'TODO', 'IN_PROGRESS', 'PRE_COMPLETED', 'NOT_APPLICABLE'].includes(activity.state);
+  const releasable = !activity.deliveryReleased && ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(activity.state);
+  return (
+    <Panel>
+      <PanelHead title="Fluxo" subtitle="Liberação da entrega e situação desta etapa no site." />
+      <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        {['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(activity.state) && (
+          <Between
+            label="Entrega"
+            value={activity.deliveryReleased ? (activity.deliveryReleaseSource === 'MANUAL' ? 'Liberada à mão' : 'Liberada') : 'Aguardando liberação'}
+            strong={false}
+          />
+        )}
+        {releasable && (
+          <Button variant="outline" startIcon={<Unlock size={15} />} disabled={release.isPending} onClick={() => release.mutate()}>
+            Liberar entrega agora
+          </Button>
+        )}
+        <SelectInput
+          label="Situação no fluxo"
+          value={flowStatusOf(activity.state)}
+          onValueChange={(v) => flow.mutate(v as FlowStatus)}
+          disabled={!editable || flow.isPending}
+          help={editable ? undefined : 'Depois de uma entrega a etapa não sai mais do fluxo.'}
+          options={(Object.keys(FLOW_LABEL) as FlowStatus[]).map((k) => ({ value: k, label: FLOW_LABEL[k] }))}
+        />
+      </PanelBody>
+    </Panel>
+  );
+}
+
 function groupByRevision(files: FileItem[]) {
   const map = new Map<number, FileItem[]>();
   for (const f of files) map.set(f.revision ?? 0, [...(map.get(f.revision ?? 0) ?? []), f]);
@@ -250,7 +305,16 @@ export default function ActivityPage() {
 
       <TwoCol ratio="1.5fr .8fr">
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
-          {a.state === 'BLOCKED' && <Note tone="yellow">Aguardando {a.blockedBy ?? 'o documento anterior'} deste site ser concluído.</Note>}
+          {!a.deliveryReleased && ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(a.state) && (
+            <Note tone="yellow">
+              Entrega ainda não liberada: aguarda {a.blockedBy ?? 'a etapa anterior'} deste site ser aprovado(a) ou a liberação pela equipe Rollup.{' '}
+              {a.state === 'IN_PROGRESS' ? 'Você pode continuar trabalhando e enviando arquivos.' : 'Você já pode iniciar e trabalhar em paralelo.'} O prazo só começa a contar na
+              liberação.
+            </Note>
+          )}
+          {(a.state === 'PRE_COMPLETED' || a.state === 'NOT_APPLICABLE') && (
+            <Note>{a.state === 'PRE_COMPLETED' ? 'Esta etapa foi concluída antes do Rollup.' : 'Esta etapa não faz parte do fluxo deste site.'}</Note>
+          )}
           {a.state === 'TODO' && !a.packageReady && (
             <Note tone="yellow">O pacote de entrada deste site ainda não foi liberado. O prazo começa a contar quando ele ficar pronto.</Note>
           )}
@@ -267,7 +331,7 @@ export default function ActivityPage() {
             />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
               {canUpload && <UploadBox target={{ purpose: 'SUBMISSION', activityId: a.id }} allowed={a.allowedExtensions} onUploaded={() => void refresh()} />}
-              {!canUpload && a.state === 'TODO' && <Box sx={{ fontSize: 13, color: tokens.muted }}>Inicie a atividade para enviar arquivos.</Box>}
+              {!canUpload && ['TODO', 'BLOCKED'].includes(a.state) && <Box sx={{ fontSize: 13, color: tokens.muted }}>Inicie a atividade para enviar arquivos.</Box>}
               <FileList
                 files={current}
                 zipName={`${a.site.siteCode}_${a.deliverable.code}_${revisionLabel(a.revision)}.zip`}
@@ -305,7 +369,7 @@ export default function ActivityPage() {
                   <Button size="small" variant="outline" startIcon={<Pencil size={15} />} onClick={() => setEditing('planning')}>
                     Editar
                   </Button>
-                ) : ['TODO', 'IN_PROGRESS'].includes(a.state) ? (
+                ) : ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(a.state) ? (
                   <Button size="small" variant="outline" startIcon={<CalendarClock size={15} />} onClick={() => setEditing('forecast')}>
                     Informar previsão
                   </Button>
@@ -326,11 +390,12 @@ export default function ActivityPage() {
               {a.replannedDate && <Between label="Replanejado" value={formatDay(a.replannedDate)} strong={false} />}
               <Between label="Previsão do executor" value={formatDay(a.forecastDate)} strong={false} />
               {a.actualDate && <Between label="Concluído (data real)" value={formatDay(a.actualDate)} />}
-              <Between label="Disponível desde" value={a.availableAt ? formatDateTime(a.availableAt) : '—'} strong={false} />
+              <Between label="Prazo contando desde" value={a.availableAt ? formatDateTime(a.availableAt) : '—'} strong={false} />
               {a.startedAt && <Between label="Iniciado em" value={formatDateTime(a.startedAt)} strong={false} />}
               {a.lastDeliveredAt && <Between label="Última entrega" value={formatDateTime(a.lastDeliveredAt)} strong={false} />}
             </PanelBody>
           </Panel>
+          {isAdmin && <FlowPanel activity={a} />}
           <Panel>
             <PanelHead title="Documentos do site" />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>

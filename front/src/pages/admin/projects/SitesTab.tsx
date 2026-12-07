@@ -1,11 +1,23 @@
 import { Box, Button, InputAdornment, OutlinedInput } from '@mui/material';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, CheckCheck, PackageCheck, PackageX, Plus, Search, Target, Trash2, UserRound, X } from 'lucide-react';
+import { CalendarDays, CheckCheck, ListChecks, PackageCheck, PackageX, Plus, Search, Target, Trash2, Unlock, UserRound, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 
 import { useLookups, useScopes } from '@/features/projects/queries';
-import { DONE_STATES, type PipelineItem, type SiteActivity, type SiteRow, type SitesPage, STATE_LABEL, STATE_ORDER, STATE_TONE, stageOptions } from '@/features/projects/types';
+import {
+  DONE_STATES,
+  FLOW_LABEL,
+  type FlowStatus,
+  type PipelineItem,
+  type SiteActivity,
+  type SiteRow,
+  type SitesPage,
+  STATE_LABEL,
+  STATE_ORDER,
+  STATE_TONE,
+  stageOptions,
+} from '@/features/projects/types';
 import { formatDay, formatInt, formatMonth, plural, todayLocal } from '@/lib/format';
 import { api } from '@/shared/api/client';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
@@ -78,7 +90,7 @@ export function ActivityCell({ activity }: { activity?: SiteActivity }) {
   );
 }
 
-type BulkKind = 'SET_TARGET' | 'ASSIGN_PARTNER' | 'SET_DATES' | 'PACKAGE_READY' | 'PACKAGE_NOT_READY' | 'DELETE';
+type BulkKind = 'SET_TARGET' | 'ASSIGN_PARTNER' | 'SET_DATES' | 'SET_FLOW' | 'RELEASE_DELIVERY' | 'PACKAGE_READY' | 'PACKAGE_NOT_READY' | 'DELETE';
 
 function BulkDialog({
   kind,
@@ -106,6 +118,7 @@ function BulkDialog({
   const [replannedDate, setReplannedDate] = useState('');
   const [setPlanned, setSetPlanned] = useState(true);
   const [setReplanned, setSetReplanned] = useState(false);
+  const [flowStatus, setFlowStatus] = useState<FlowStatus>('PRE_COMPLETED');
 
   const run = useMutation({
     mutationFn: () => {
@@ -119,6 +132,11 @@ function BulkDialog({
         body.partnerId = partnerId === 'none' ? null : partnerId;
         body.projectDeliverableId = deliverable || null;
       }
+      if (kind === 'SET_FLOW') {
+        body.projectDeliverableId = deliverable;
+        body.flowStatus = flowStatus;
+      }
+      if (kind === 'RELEASE_DELIVERY') body.projectDeliverableId = deliverable;
       if (kind === 'SET_DATES') {
         body.projectDeliverableId = deliverable || null;
         if (setPlanned) body.plannedDate = plannedDate || null;
@@ -127,7 +145,8 @@ function BulkDialog({
       return api.post<{ updated: number; skipped?: number }>('/sites/bulk', body);
     },
     onSuccess: (res) => {
-      const skipped = res.skipped ? ` ${plural(res.skipped, 'item ficou de fora', 'itens ficaram de fora')} (já em produção ou entregues).` : '';
+      const why = kind === 'SET_FLOW' ? 'já tiveram entrega ou já estavam assim' : kind === 'RELEASE_DELIVERY' ? 'já liberados ou já entregues' : 'já em produção ou entregues';
+      const skipped = res.skipped ? ` ${plural(res.skipped, 'item ficou de fora', 'itens ficaram de fora')} (${why}).` : '';
       toast(`${plural(res.updated, 'registro atualizado', 'registros atualizados')}.${skipped}`);
       onDone();
     },
@@ -135,6 +154,7 @@ function BulkDialog({
 
   const count = plural(siteIds.length, 'site selecionado', 'sites selecionados');
   const deliverableOptions = [{ value: '', label: 'Todos os documentos do site' }, ...pipeline.map((p) => ({ value: p.id, label: p.name }))];
+  const stepOptions = pipeline.map((p) => ({ value: p.id, label: p.name }));
 
   if (kind === 'DELETE' || kind === 'PACKAGE_READY' || kind === 'PACKAGE_NOT_READY') {
     const copy = {
@@ -180,6 +200,8 @@ function BulkDialog({
           SET_TARGET: 'Definir meta',
           ASSIGN_PARTNER: 'Atribuir executor',
           SET_DATES: 'Datas planejadas',
+          SET_FLOW: 'Fluxo dos sites',
+          RELEASE_DELIVERY: 'Liberar entrega',
         }[kind]
       }
       subtitle={count}
@@ -188,7 +210,12 @@ function BulkDialog({
       busy={run.isPending}
       error={run.isError ? run.error : null}
       submitLabel="Aplicar"
-      submitDisabled={(kind === 'SET_TARGET' && !targetId) || (kind === 'ASSIGN_PARTNER' && !partnerId) || (kind === 'SET_DATES' && !setPlanned && !setReplanned)}
+      submitDisabled={
+        (kind === 'SET_TARGET' && !targetId) ||
+        (kind === 'ASSIGN_PARTNER' && !partnerId) ||
+        (kind === 'SET_DATES' && !setPlanned && !setReplanned) ||
+        ((kind === 'SET_FLOW' || kind === 'RELEASE_DELIVERY') && !deliverable)
+      }
     >
       {kind === 'SET_TARGET' && (
         <SelectInput
@@ -217,6 +244,24 @@ function BulkDialog({
           />
           <SelectInput label="Documento" value={deliverable} options={deliverableOptions} onValueChange={setDeliverable} />
           <Note>Documentos já entregues ou em revisão mantêm o executor atual.</Note>
+        </>
+      )}
+      {kind === 'SET_FLOW' && (
+        <>
+          <SelectInput label="Etapa" value={deliverable} placeholder="Escolha a etapa" options={stepOptions} onValueChange={setDeliverable} />
+          <SelectInput
+            label="Situação"
+            value={flowStatus}
+            options={(Object.keys(FLOW_LABEL) as FlowStatus[]).map((k) => ({ value: k, label: FLOW_LABEL[k] }))}
+            onValueChange={(v) => setFlowStatus(v as FlowStatus)}
+          />
+          <Note>Etapa já concluída libera a próxima; etapa que não se aplica sai do fluxo do site. Etapas que já tiveram entrega não mudam.</Note>
+        </>
+      )}
+      {kind === 'RELEASE_DELIVERY' && (
+        <>
+          <SelectInput label="Etapa" value={deliverable} placeholder="Escolha a etapa" options={stepOptions} onValueChange={setDeliverable} />
+          <Note>O executor pode entregar essa etapa mesmo antes da aprovação da anterior. O prazo de SLA começa a contar agora (com o pacote de entrada pronto).</Note>
         </>
       )}
       {kind === 'SET_DATES' && (
@@ -523,6 +568,12 @@ export default function SitesTab() {
             </Button>
             <Button size="small" variant="outline" startIcon={<CalendarDays size={15} />} onClick={() => setBulk('SET_DATES')}>
               Datas
+            </Button>
+            <Button size="small" variant="outline" startIcon={<ListChecks size={15} />} onClick={() => setBulk('SET_FLOW')}>
+              Fluxo
+            </Button>
+            <Button size="small" variant="outline" startIcon={<Unlock size={15} />} onClick={() => setBulk('RELEASE_DELIVERY')}>
+              Liberar entrega
             </Button>
             <Button size="small" variant="outline" startIcon={<PackageCheck size={15} />} onClick={() => setBulk('PACKAGE_READY')}>
               Pacote pronto

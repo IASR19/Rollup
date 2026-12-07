@@ -69,6 +69,7 @@ const CardBody = memo(function CardBody({ card, dragging = false }: { card: Acti
           <StatusChip label={card.reworkSource === 'CLIENT' ? 'Devolvido' : 'Reprovado'} tone="red" sx={{ fontSize: 10.5, py: '1px', px: '5px' }} />
         )}
         {card.state === 'TODO' && !card.packageReady && <StatusChip label="Sem pacote" tone="yellow" sx={{ fontSize: 10.5, py: '1px', px: '5px' }} />}
+        {card.state === 'IN_PROGRESS' && !card.deliveryReleased && <StatusChip label="Em paralelo" tone="neutral" sx={{ fontSize: 10.5, py: '1px', px: '5px' }} />}
       </Box>
     </Box>
   );
@@ -193,7 +194,8 @@ export default function BoardPage() {
 
   const columns = useMemo(() => {
     const map = new Map<ActivityState, ActivityCard[]>(STATE_ORDER.map((s) => [s, []]));
-    for (const c of board.data?.items ?? []) map.get(c.state)!.push(c);
+    // Steps outside the site's flow (already done / not applicable) are not on the board.
+    for (const c of board.data?.items ?? []) map.get(c.state)?.push(c);
     return map;
   }, [board.data]);
 
