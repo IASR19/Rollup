@@ -1,4 +1,4 @@
-import { type CellValue, cellToValue, FIELD_LABEL, IMPORT_FIELDS, parseCsv } from './sheet';
+import { type CellValue, cellToValue, FIELD_LABEL, IMPORT_FIELDS, parseCsv, SITUATIONS, TASK_KIND_LABEL, type TaskKind } from './sheet';
 
 /** exceljs is large: loaded only when a spreadsheet is actually read or written. */
 async function excel() {
@@ -60,18 +60,41 @@ function styleHeader(row: { font?: unknown; fill?: unknown; eachCell: (cb: (cell
   });
 }
 
-/** Rollup's own demand template (no client sample exists — decision D7). */
-export async function downloadTemplate() {
+const columnLetter = (n: number) => {
+  let s = '';
+  for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
+  return s;
+};
+
+const slug = (v: string) =>
+  v
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+
+/** Rows of the template that get the drop-down lists. */
+const TEMPLATE_ROWS = 5000;
+
+/**
+ * Template of a project (decision D7: Rollup's own layout). Besides the site fields it has, for
+ * each step of the pipeline, the task columns: executor, situation in the flow and planned date,
+ * with drop-down lists of the active executors and of the situations.
+ */
+export async function downloadTemplate(project?: { name: string; pipeline: { id: string; name: string }[]; executors: string[] }) {
   const ExcelJS = await excel();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Demanda');
-  ws.columns = IMPORT_FIELDS.map((f) => ({
-    header: f.label,
-    key: f.key,
-    width: Math.max(14, f.label.length + 4),
-  }));
+  const steps = project?.pipeline ?? [];
+  const kinds: TaskKind[] = ['executor', 'situation', 'plannedDate'];
+  const taskColumns = steps.flatMap((st) => kinds.map((k) => ({ step: st, kind: k, header: `${st.name} · ${TASK_KIND_LABEL[k]}` })));
+  ws.columns = [
+    ...IMPORT_FIELDS.map((f) => ({ header: f.label, key: f.key, width: Math.max(14, f.label.length + 4) })),
+    ...taskColumns.map((t, i) => ({ header: t.header, key: `t${i}`, width: Math.max(16, t.header.length + 2) })),
+  ];
   styleHeader(ws.getRow(1) as never);
-  ws.addRow({
+  const example: Record<string, string> = {
     clientCode: 'DEM-0001',
     siteCode: 'SPXYZ01',
     name: 'Centro Norte',
@@ -87,9 +110,48 @@ export async function downloadTemplate() {
     target: '03/2027',
     demandReceivedAt: '05/01/2027',
     notes: 'Linha de exemplo: apague antes de importar',
+  };
+  taskColumns.forEach((t, i) => {
+    const first = t.step.id === steps[0]?.id;
+    if (t.kind === 'situation') example[`t${i}`] = first ? 'Já concluída' : 'Ativa';
+    if (t.kind === 'executor' && !first) example[`t${i}`] = project?.executors[0] ?? '';
+    if (t.kind === 'plannedDate' && !first) example[`t${i}`] = '20/03/2027';
   });
+  ws.addRow(example);
+  ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 1 }];
+
+  if (taskColumns.length) {
+    // Lists live in a hidden sheet: a long list does not fit in the validation formula itself.
+    const lists = wb.addWorksheet('Listas', { state: 'veryHidden' });
+    lists.getColumn(1).values = ['Executores', ...(project?.executors ?? [])];
+    lists.getColumn(2).values = ['Situações', ...SITUATIONS];
+    const validations = (ws as unknown as { dataValidations: { add: (range: string, rule: unknown) => void } }).dataValidations;
+    taskColumns.forEach((t, i) => {
+      const col = columnLetter(IMPORT_FIELDS.length + i + 1);
+      const range = `${col}2:${col}${TEMPLATE_ROWS + 1}`;
+      if (t.kind === 'executor' && project?.executors.length)
+        validations.add(range, {
+          type: 'list',
+          allowBlank: true,
+          formulae: [`Listas!$A$2:$A$${project.executors.length + 1}`],
+          showErrorMessage: true,
+          errorTitle: 'Executor',
+          error: 'Escolha um executor da lista (cadastre novos em Executores).',
+        });
+      if (t.kind === 'situation')
+        validations.add(range, {
+          type: 'list',
+          allowBlank: true,
+          formulae: [`Listas!$B$2:$B$${SITUATIONS.length + 1}`],
+          showErrorMessage: true,
+          errorTitle: 'Situação',
+          error: 'Use Ativa, Já concluída ou Não se aplica.',
+        });
+    });
+  }
+
   const help = wb.addWorksheet('Instruções');
-  help.columns = [{ width: 26 }, { width: 90 }];
+  help.columns = [{ width: 30 }, { width: 100 }];
   [
     ['Código do cliente', 'Obrigatório. Chave da importação junto com o projeto: reimportar atualiza o site, nunca duplica.'],
     ['Sigla do site', 'Obrigatória para site novo. Usada no nome dos arquivos (SIGLA_DOCUMENTO_REVnn).'],
@@ -99,14 +161,22 @@ export async function downloadTemplate() {
     ['Escopo', 'Um dos escopos cadastrados na Rollup (ex.: Site novo, Expansão, Swap).'],
     ['Meta (mês)', 'Mês da meta: 03/2027, mar/2027 ou 2027-03. Metas novas são criadas no projeto.'],
     ['Data da demanda', 'DD/MM/AAAA. Vazia = data da importação.'],
-    ['Célula vazia', 'Ao reimportar, célula vazia mantém o valor atual do site.'],
+    ...(taskColumns.length
+      ? [
+          ['Tarefas', 'Cada site ganha uma tarefa por etapa do pipeline. As colunas "<etapa> · ..." preenchem essas tarefas na mesma importação.'],
+          ['<etapa> · Executor', 'Nome (da lista) ou e-mail do executor. Vazio = a tarefa fica sem executor, para atribuir depois.'],
+          ['<etapa> · Situação', 'Ativa (padrão), Já concluída (feita antes do Rollup) ou Não se aplica. Etapa fora do fluxo não recebe executor.'],
+          ['<etapa> · Data planejada', 'DD/MM/AAAA.'],
+        ]
+      : []),
+    ['Célula vazia', 'Ao reimportar, célula vazia mantém o valor atual (do site e da tarefa).'],
   ].forEach((r) => help.addRow(r));
   const buffer = await wb.xlsx.writeBuffer();
   downloadBlob(
     new Blob([buffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     }),
-    'modelo-demanda-rollup.xlsx',
+    project ? `modelo-${slug(project.name)}.xlsx` : 'modelo-demanda-rollup.xlsx',
   );
 }
 

@@ -147,10 +147,55 @@ export function detectHeaderRow(matrix: CellValue[][]): number {
   return idx < 0 ? 0 : idx;
 }
 
+/** Task columns: "<etapa> · Executor", "<etapa> · Situação", "<etapa> · Data planejada". */
+export type TaskKind = 'executor' | 'situation' | 'plannedDate';
+export const TASK_KIND_LABEL: Record<TaskKind, string> = {
+  executor: 'Executor',
+  situation: 'Situação',
+  plannedDate: 'Data planejada',
+};
+const TASK_KIND_WORDS: [TaskKind, string[]][] = [
+  ['executor', ['executor', 'responsavel']],
+  ['situation', ['situacao', 'status', 'fluxo']],
+  ['plannedDate', ['data planejada', 'planejado', 'planejada', 'data']],
+];
+export const SITUATIONS = ['Ativa', 'Já concluída', 'Não se aplica'];
+
+export interface TaskColumn {
+  stepId: string;
+  stepName: string;
+  kind: TaskKind;
+  col: number;
+}
+
+/** Finds the task columns of the project's pipeline steps by header (name or code of the step). */
+export function detectTaskColumns(headers: CellValue[], steps: { id: string; name: string; code: string }[]): TaskColumn[] {
+  const prefixes = steps
+    .flatMap((s) => [normalizeHeader(s.name), normalizeHeader(s.code)].map((p) => ({ step: s, p })))
+    .sort((a, b) => b.p.length - a.p.length);
+  const out: TaskColumn[] = [];
+  headers.forEach((h, col) => {
+    const n = normalizeHeader(h);
+    for (const { step, p } of prefixes) {
+      if (!p || !n.startsWith(`${p} `)) continue;
+      const rest = n
+        .slice(p.length)
+        .replace(/^[\s·|/]+/, '')
+        .trim();
+      const kind = TASK_KIND_WORDS.find(([, words]) => words.includes(rest))?.[0];
+      if (kind && !out.some((c) => c.stepId === step.id && c.kind === kind)) {
+        out.push({ stepId: step.id, stepName: step.name, kind, col });
+        break;
+      }
+    }
+  });
+  return out;
+}
+
 /** Suggests a column for each field by header name (exact alias first, then contains). */
-export function guessMapping(headers: CellValue[]): Mapping {
+export function guessMapping(headers: CellValue[], skip: Set<number> = new Set()): Mapping {
   const normalized = headers.map(normalizeHeader);
-  const used = new Set<number>();
+  const used = new Set<number>(skip);
   const mapping: Mapping = {};
   const pick = (key: ImportFieldKey, index: number) => {
     mapping[key] = index;
@@ -168,25 +213,37 @@ export function guessMapping(headers: CellValue[]): Mapping {
   return mapping;
 }
 
+type ApiRow = Partial<Record<ImportFieldKey, CellValue>> & {
+  line: number;
+  tasks?: ({ step: string } & Partial<Record<TaskKind, CellValue>>)[];
+};
+
 /** Data rows → API rows; `line` is the 1-based spreadsheet line for the error report. */
-export function buildRows(matrix: CellValue[][], headerRow: number, mapping: Mapping, firstLine = 1) {
-  const rows: (Partial<Record<ImportFieldKey, CellValue>> & {
-    line: number;
-  })[] = [];
+export function buildRows(matrix: CellValue[][], headerRow: number, mapping: Mapping, firstLine = 1, taskColumns: TaskColumn[] = []) {
+  const rows: ApiRow[] = [];
+  const has = (v: CellValue | undefined) => v !== null && v !== undefined && String(v).trim() !== '';
   for (let i = headerRow + 1; i < matrix.length; i++) {
     const source = matrix[i];
-    const row: Partial<Record<ImportFieldKey, CellValue>> & { line: number } = {
-      line: firstLine + i,
-    };
+    const row: ApiRow = { line: firstLine + i };
     let filled = false;
     for (const [key, col] of Object.entries(mapping) as [ImportFieldKey, number][]) {
       const value = source[col] ?? null;
-      if (value !== null && String(value).trim() !== '') filled = true;
+      if (has(value)) filled = true;
       row[key] = value;
     }
+    const tasks = new Map<string, { step: string } & Partial<Record<TaskKind, CellValue>>>();
+    for (const t of taskColumns) {
+      const value = source[t.col] ?? null;
+      if (!has(value)) continue;
+      filled = true;
+      const task = tasks.get(t.stepId) ?? { step: t.stepId };
+      task[t.kind] = value;
+      tasks.set(t.stepId, task);
+    }
+    if (tasks.size) row.tasks = [...tasks.values()];
     if (filled) rows.push(row);
   }
   return rows;
 }
 
-export const FIELD_LABEL: Record<string, string> = Object.fromEntries(IMPORT_FIELDS.map((f) => [f.key, f.label]));
+export const FIELD_LABEL: Record<string, string> = { ...Object.fromEntries(IMPORT_FIELDS.map((f) => [f.key, f.label])), tasks: 'Tarefas' };

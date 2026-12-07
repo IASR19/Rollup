@@ -4,7 +4,8 @@ import { ArrowLeft, ArrowRight, Download, FileSpreadsheet, RotateCcw, Upload } f
 import { type ChangeEvent, type DragEvent, useMemo, useRef, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 
-import { buildRows, type CellValue, detectHeaderRow, FIELD_LABEL, guessMapping, IMPORT_FIELDS, type ImportFieldKey, type Mapping } from '@/features/projects/sheet';
+import { useLookups } from '@/features/projects/queries';
+import { buildRows, type CellValue, detectHeaderRow, detectTaskColumns, FIELD_LABEL, guessMapping, IMPORT_FIELDS, type ImportFieldKey, type Mapping, TASK_KIND_LABEL } from '@/features/projects/sheet';
 import { downloadErrorReport, downloadTemplate, type LoadedSheet, readSpreadsheet } from '@/features/projects/workbook';
 import { formatInt, formatMonth, plural } from '@/lib/format';
 import { api, ApiError, errorMessage } from '@/shared/api/client';
@@ -34,6 +35,7 @@ interface Preview {
     update: number;
     unchanged: number;
     invalid: number;
+    tasks: number;
     newTargets: string[];
   };
   rows: PreviewRow[];
@@ -45,6 +47,7 @@ interface CommitResult {
     updated: number;
     unchanged: number;
     skipped: number;
+    tasks: number;
     newTargets: string[];
   };
   errors: PreviewRow[];
@@ -144,9 +147,19 @@ export default function ImportTab() {
   const [skipInvalid, setSkipInvalid] = useState(false);
   const [dragging, setDragging] = useState(false);
 
+  const lookups = useLookups();
+  const executors = useMemo(() => (lookups.data?.partners ?? []).filter((p) => p.active).map((p) => p.name), [lookups.data]);
   const matrix: CellValue[][] = useMemo(() => sheets[sheetIndex]?.matrix ?? [], [sheets, sheetIndex]);
-  const headers = matrix[headerRow] ?? [];
-  const rows = useMemo(() => buildRows(matrix, headerRow, mapping), [matrix, headerRow, mapping]);
+  const headers = useMemo(() => matrix[headerRow] ?? [], [matrix, headerRow]);
+  const taskColumns = useMemo(() => detectTaskColumns(headers, project.pipeline), [headers, project.pipeline]);
+  const rows = useMemo(() => buildRows(matrix, headerRow, mapping, 1, taskColumns), [matrix, headerRow, mapping, taskColumns]);
+  // Task columns ("PPI · Executor"…) are never offered as site fields.
+  const guess = (h: CellValue[]) => guessMapping(h, new Set(detectTaskColumns(h, project.pipeline).map((c) => c.col)));
+  const template = () => void downloadTemplate({ name: project.name, pipeline: project.pipeline, executors });
+  const taskSummary = [...new Set(taskColumns.map((c) => c.stepId))].map((id) => {
+    const cols = taskColumns.filter((c) => c.stepId === id);
+    return `${cols[0].stepName} (${cols.map((c) => TASK_KIND_LABEL[c.kind].toLowerCase()).join(', ')})`;
+  });
 
   const validate = useMutation({
     mutationFn: () =>
@@ -191,7 +204,7 @@ export default function ImportTab() {
       setSheetIndex(0);
       const header = detectHeaderRow(loaded[0].matrix);
       setHeaderRow(header);
-      setMapping(guessMapping(loaded[0].matrix[header] ?? []));
+      setMapping(guess(loaded[0].matrix[header] ?? []));
       setStep('map');
     } catch {
       setReadError('Não foi possível ler a planilha. Confira se o arquivo abre no Excel e tem dados na primeira aba.');
@@ -216,12 +229,12 @@ export default function ImportTab() {
     setSheetIndex(i);
     const header = detectHeaderRow(sheets[i].matrix);
     setHeaderRow(header);
-    setMapping(guessMapping(sheets[i].matrix[header] ?? []));
+    setMapping(guess(sheets[i].matrix[header] ?? []));
   };
   const changeHeader = (line: number) => {
     const idx = Math.min(Math.max(0, line - 1), Math.max(0, matrix.length - 1));
     setHeaderRow(idx);
-    setMapping(guessMapping(matrix[idx] ?? []));
+    setMapping(guess(matrix[idx] ?? []));
   };
 
   const reset = () => {
@@ -252,10 +265,10 @@ export default function ImportTab() {
       {step === 'file' && (
         <Panel>
           <PanelHead
-            title="Planilha de demanda"
-            subtitle="Cada linha é um site. A chave é o código do cliente: reimportar a mesma planilha atualiza os sites, nunca duplica."
+            title="Importar planilha"
+            subtitle="Cada linha é um site com as tarefas dele (executor, situação e data de cada etapa). A chave é o código do cliente: reimportar a mesma planilha atualiza, nunca duplica."
             actions={
-              <Button variant="outline" startIcon={<Download />} onClick={() => void downloadTemplate()}>
+              <Button variant="cta" startIcon={<Download />} onClick={template}>
                 Baixar modelo
               </Button>
             }
@@ -280,6 +293,9 @@ export default function ImportTab() {
                 textAlign: 'center',
               }}
             >
+              <Box sx={{ fontSize: 13, color: tokens.muted, maxWidth: 560, mb: 1 }}>
+                1. Baixe o modelo deste projeto (já vem com as etapas {project.pipeline.map((p) => p.name).join(', ')} e a lista de executores). 2. Preencha. 3. Importe aqui.
+              </Box>
               <FileSpreadsheet size={34} strokeWidth={1.6} color={tokens.primary} />
               <Box sx={{ fontWeight: 700, color: tokens.ink }}>Arraste a planilha aqui</Box>
               <Box sx={{ fontSize: 13, color: tokens.muted }}>.xlsx, .xlsm ou .csv · até 5.000 linhas por vez · o arquivo é lido no seu navegador</Box>
@@ -402,6 +418,17 @@ export default function ImportTab() {
                 );
               })}
             </Box>
+            {taskColumns.length ? (
+              <Note tone="green">Colunas de tarefas reconhecidas: {taskSummary.join('; ')}.</Note>
+            ) : (
+              <Note>
+                Nenhuma coluna de tarefa nesta planilha: os sites entram com as tarefas sem executor. Para atribuir executores e marcar etapas na importação, use o{' '}
+                <Box component="button" type="button" onClick={template} sx={{ border: 0, p: 0, background: 'none', color: tokens.primary, font: 'inherit', cursor: 'pointer', textDecoration: 'underline' }}>
+                  modelo deste projeto
+                </Box>
+                .
+              </Note>
+            )}
             {mapping.clientCode === undefined && <Note tone="yellow">Escolha a coluna do código do cliente: ela é a chave da importação.</Note>}
             {tooMany && <Note tone="red">A planilha tem {formatInt(rows.length)} linhas. Divida em arquivos de até 5.000 linhas.</Note>}
             {validate.isError && <Note tone="red">{errorMessage(validate.error)}</Note>}
@@ -440,6 +467,10 @@ export default function ImportTab() {
               {
                 label: 'Atualizações',
                 value: formatInt(preview.summary.update),
+              },
+              {
+                label: 'Tarefas alteradas',
+                value: formatInt(preview.summary.tasks),
               },
               {
                 label: 'Sem mudança',
@@ -579,6 +610,10 @@ export default function ImportTab() {
                   value: formatInt(commit.data.summary.updated),
                 },
                 {
+                  label: 'Tarefas alteradas',
+                  value: formatInt(commit.data.summary.tasks),
+                },
+                {
                   label: 'Sem mudança',
                   value: formatInt(commit.data.summary.unchanged),
                 },
@@ -588,7 +623,10 @@ export default function ImportTab() {
                 },
               ]}
             />
-            <Note tone="green">Os sites novos já têm os documentos do pipeline criados. Próximo passo: atribuir executores e marcar os pacotes de entrada como prontos.</Note>
+            <Note tone="green">
+              Os sites novos já têm uma tarefa por etapa do pipeline. As que vieram com executor na planilha já foram atribuídas e o executor foi avisado; as demais ficam sem executor para atribuir
+              depois (Quadro ou lista de sites). Próximo passo: marcar os pacotes de entrada como prontos.
+            </Note>
             <Box sx={{ display: 'flex', gap: 1.25, flexWrap: 'wrap' }}>
               <Button variant="cta" onClick={() => navigate(`/admin/projetos/${project.id}`)}>
                 Ver sites do projeto

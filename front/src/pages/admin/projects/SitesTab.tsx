@@ -1,6 +1,6 @@
 import { Box, Button, InputAdornment, OutlinedInput } from '@mui/material';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, CheckCheck, ListChecks, PackageCheck, PackageX, Plus, Search, Target, Trash2, Unlock, UserRound, X } from 'lucide-react';
+import { CalendarDays, CheckCheck, FileSpreadsheet, ListChecks, PackageCheck, PackageX, Plus, Search, Target, Trash2, Unlock, UserRound, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 
@@ -601,9 +601,14 @@ export default function SitesTab() {
             <CheckCheck size={15} /> Marque sites para definir meta, executor, datas ou pacote em massa.
           </Box>
         )}
-        <Button variant="outline" startIcon={<Plus />} onClick={() => setCreating(true)}>
-          Novo site
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          <Button variant="cta" startIcon={<FileSpreadsheet />} onClick={() => navigate('importar')}>
+            Importar planilha
+          </Button>
+          <Button variant="outline" startIcon={<Plus />} onClick={() => setCreating(true)}>
+            Novo site
+          </Button>
+        </Box>
       </Box>
 
       {sites.isPending ? (
