@@ -58,6 +58,7 @@ export class Project extends BaseEntity {
 @Index('UQ_project_deliverables_type', ['projectId', 'deliverableTypeId'], { unique: true })
 @Check('CHK_project_deliverables_sla', 'sla_business_days BETWEEN 1 AND 365')
 @Check('CHK_project_deliverables_position', 'position >= 0')
+@Check('CHK_project_deliverables_price', 'price_cents BETWEEN 0 AND 100000000')
 export class ProjectDeliverable extends BaseEntity {
   @Column({ name: 'project_id', type: 'uuid' })
   projectId: string;
@@ -78,6 +79,10 @@ export class ProjectDeliverable extends BaseEntity {
 
   @Column({ name: 'sla_business_days', type: 'int', default: 5 })
   slaBusinessDays: number;
+
+  /** Paid to the executor per document approved by the client, in cents (0 = not set). */
+  @Column({ name: 'price_cents', type: 'int', default: 0 })
+  priceCents: number;
 }
 
 /** Delivery month agreed with the client (meta). */

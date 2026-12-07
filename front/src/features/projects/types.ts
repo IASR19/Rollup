@@ -66,6 +66,8 @@ export interface PipelineItem {
   name: string;
   position: number;
   slaBusinessDays: number;
+  /** Paid to the executor per client-approved document, in cents (admin only; 0 = not set). */
+  priceCents?: number;
 }
 
 export interface ProjectSummary {

@@ -7,7 +7,7 @@ import { useOutletContext } from 'react-router-dom';
 import { projectKeys, useDeliverableTypes } from '@/features/projects/queries';
 import type { DeliverableTypeItem, ProjectDetail } from '@/features/projects/types';
 import { suggestDocumentCode } from '@/lib/document-code';
-import { formatInt, formatMonth } from '@/lib/format';
+import { formatInt, formatMonth, moneyInputValue, parseMoney } from '@/lib/format';
 import { api, ApiError, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { CheckLine, SelectInput, TextInput } from '@/shared/ui/Fields';
@@ -75,11 +75,12 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
     project.pipeline.map((p) => ({
       deliverableTypeId: p.deliverableTypeId,
       sla: String(p.slaBusinessDays),
+      price: p.priceCents ? moneyInputValue(p.priceCents) : '',
     })),
   );
   const [adding, setAdding] = useState('');
   const [custom, setCustom] = useState({ name: '', code: '', codeTouched: false });
-  const include = (id: string) => setItems((list) => [...list, { deliverableTypeId: id, sla: '5' }]);
+  const include = (id: string) => setItems((list) => [...list, { deliverableTypeId: id, sla: '5', price: '' }]);
   const createType = useMutation({
     mutationFn: () => api.post<DeliverableTypeItem>('/catalog/deliverable-types', { name: custom.name.trim(), code: custom.code }),
     onSuccess: async (t) => {
@@ -94,13 +95,20 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
   const customFe = createType.error instanceof ApiError ? createType.error.fieldErrors : undefined;
   const typeName = (id: string) => types.data?.items.find((t) => t.id === id)?.name ?? project.pipeline.find((p) => p.deliverableTypeId === id)?.name ?? '—';
   const available = (types.data?.items ?? []).filter((t) => t.active && !items.some((i) => i.deliverableTypeId === t.id));
-  const invalid = items.some((i) => !/^\d+$/.test(i.sla) || Number(i.sla) < 1 || Number(i.sla) > 365);
+  /** Empty means "no price yet" (0); otherwise a pt-BR amount such as 240 or 240,00. */
+  const priceOf = (text: string) => (text.trim() === '' ? 0 : parseMoney(text));
+  const badPrice = (text: string) => {
+    const v = priceOf(text);
+    return v === null || v < 0 || v > 100_000_000;
+  };
+  const invalid = items.some((i) => !/^\d+$/.test(i.sla) || Number(i.sla) < 1 || Number(i.sla) > 365 || badPrice(i.price));
   const save = useMutation({
     mutationFn: () =>
       api.put<ProjectDetail>(`/projects/${project.id}/pipeline`, {
         items: items.map((i) => ({
           deliverableTypeId: i.deliverableTypeId,
           slaBusinessDays: Number(i.sla),
+          priceCents: priceOf(i.price) ?? 0,
         })),
       }),
     onSuccess: async (data) => {
@@ -120,7 +128,7 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
     <Panel>
       <PanelHead
         title="Pipeline de documentos"
-        subtitle="Ordem de produção de cada site e SLA em dias úteis, contado a partir de quando o documento fica disponível ao executor."
+        subtitle="Ordem de produção de cada site, SLA em dias úteis (contado a partir de quando o documento fica disponível ao executor) e valor pago ao executor por documento aprovado pelo cliente."
       />
       <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {items.map((item, i) => (
@@ -128,7 +136,7 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
             key={item.deliverableTypeId}
             sx={{
               display: 'grid',
-              gridTemplateColumns: '28px 1fr 110px auto',
+              gridTemplateColumns: { xs: '28px 1fr 92px', sm: '28px 1fr 92px 124px auto' },
               gap: 1.25,
               alignItems: 'center',
             }}
@@ -158,7 +166,28 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
                 </Box>
               }
             />
-            <Box sx={{ display: 'flex' }}>
+            <OutlinedInput
+              size="small"
+              value={item.price}
+              placeholder="Sem valor"
+              error={badPrice(item.price)}
+              onChange={(e) => setItems((list) => list.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))}
+              onBlur={() => {
+                const v = priceOf(item.price);
+                if (v) setItems((list) => list.map((x, j) => (j === i ? { ...x, price: moneyInputValue(v) } : x)));
+              }}
+              inputProps={{
+                inputMode: 'decimal',
+                'aria-label': `Valor pago por ${typeName(item.deliverableTypeId)} aprovado, em reais`,
+              }}
+              startAdornment={
+                <Box component="span" sx={{ fontSize: 12, color: tokens.muted, pr: 0.5 }}>
+                  R$
+                </Box>
+              }
+              sx={{ gridColumn: { xs: '2 / 3', sm: 'auto' } }}
+            />
+            <Box sx={{ display: 'flex', gridColumn: { xs: '3 / 4', sm: 'auto' } }}>
               <IconButton size="small" aria-label="Subir" disabled={i === 0} onClick={() => move(i, i - 1)}>
                 <ArrowUp size={16} />
               </IconButton>

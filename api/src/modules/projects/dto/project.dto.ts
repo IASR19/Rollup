@@ -37,6 +37,14 @@ export class PipelineItemDto {
   @Min(1, { message: 'SLA mínimo de 1 dia útil.' })
   @Max(365)
   slaBusinessDays: number;
+
+  /** Paid per client-approved document, in cents. Omitted keeps the current value (0 when new). */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Valor inválido.' })
+  @Min(0, { message: 'O valor não pode ser negativo.' })
+  @Max(100_000_000, { message: 'Valor acima do limite.' })
+  priceCents?: number;
 }
 
 export class PipelineDto {

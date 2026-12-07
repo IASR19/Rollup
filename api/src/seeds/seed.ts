@@ -104,7 +104,8 @@ interface DemoProject {
   vendorName: string | null;
   confidential: boolean;
   dependencyTrigger: DependencyTrigger;
-  pipeline: { code: string; sla: number }[];
+  /** price in cents per client-approved document (0 = not set yet). */
+  pipeline: { code: string; sla: number; price: number }[];
   prefix: string;
   sites: number;
   months: string[];
@@ -119,8 +120,8 @@ const DEMO_PROJECTS: DemoProject[] = [
     confidential: true,
     dependencyTrigger: DependencyTrigger.INTERNAL_APPROVAL,
     pipeline: [
-      { code: 'PRE-SOLUCAO', sla: 5 },
-      { code: 'PPI', sla: 10 },
+      { code: 'PRE-SOLUCAO', sla: 5, price: 24000 },
+      { code: 'PPI', sla: 10, price: 24000 },
     ],
     prefix: 'AUR',
     sites: 120,
@@ -134,9 +135,9 @@ const DEMO_PROJECTS: DemoProject[] = [
     confidential: false,
     dependencyTrigger: DependencyTrigger.CLIENT_APPROVAL,
     pipeline: [
-      { code: 'TSSR', sla: 3 },
-      { code: 'PRE-SOLUCAO', sla: 5 },
-      { code: 'PPI', sla: 10 },
+      { code: 'TSSR', sla: 3, price: 0 },
+      { code: 'PRE-SOLUCAO', sla: 5, price: 24000 },
+      { code: 'PPI', sla: 10, price: 24000 },
     ],
     prefix: 'MAR',
     sites: 60,
@@ -180,6 +181,7 @@ async function seedProjects(
       pipeline: demo.pipeline.map((p) => ({
         deliverableTypeId: typeId.get(p.code)!,
         slaBusinessDays: p.sla,
+        priceCents: p.price,
       })),
     });
     await projects.setAttachmentFields(project.id, {

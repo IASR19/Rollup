@@ -138,6 +138,7 @@ export class ProjectsService {
       name: r.deliverableType!.name,
       position: r.position,
       slaBusinessDays: r.slaBusinessDays,
+      priceCents: r.priceCents,
     }));
   }
 
@@ -232,7 +233,13 @@ export class ProjectsService {
         'project.pipeline',
         'project',
         id,
-        { items: items.map((i) => ({ t: i.deliverableTypeId, sla: i.slaBusinessDays })) },
+        {
+          items: items.map((i) => ({
+            t: i.deliverableTypeId,
+            sla: i.slaBusinessDays,
+            price: i.priceCents,
+          })),
+        },
         manager,
       );
     });
@@ -297,6 +304,7 @@ export class ProjectsService {
         await repo.update(existing.id, {
           position: 1000 + i,
           slaBusinessDays: item.slaBusinessDays,
+          ...(item.priceCents !== undefined && { priceCents: item.priceCents }),
         });
       else
         await repo.insert({
@@ -304,6 +312,7 @@ export class ProjectsService {
           deliverableTypeId: item.deliverableTypeId,
           position: 1000 + i,
           slaBusinessDays: item.slaBusinessDays,
+          priceCents: item.priceCents ?? 0,
         });
     }
     await manager.query(

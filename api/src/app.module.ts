@@ -18,6 +18,7 @@ import { PermissionsGuard } from './modules/auth/guards/permissions.guard';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CronModule } from './modules/cron/cron.module';
 import { FilesModule } from './modules/files/files.module';
+import { FinanceModule } from './modules/finance/finance.module';
 import { IssuesModule } from './modules/issues/issues.module';
 import { MailModule } from './modules/mail/mail.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -63,6 +64,7 @@ import { UsersModule } from './modules/users/users.module';
     ReviewsModule,
     ProjectsModule,
     SitesModule,
+    FinanceModule,
     ActivitiesModule,
     IssuesModule,
   ],

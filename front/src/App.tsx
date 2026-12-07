@@ -22,7 +22,9 @@ const SitePage = lazy(() => import('@/pages/admin/projects/SitePage'));
 const CatalogPage = lazy(() => import('@/pages/admin/CatalogPage'));
 const BoardPage = lazy(() => import('@/pages/admin/BoardPage'));
 const ActivityPage = lazy(() => import('@/pages/shared/ActivityPage'));
+const FinancePage = lazy(() => import('@/pages/admin/FinancePage'));
 const PartnerHomePage = lazy(() => import('@/pages/partner/PartnerHomePage'));
+const PartnerDashboardPage = lazy(() => import('@/pages/partner/PartnerDashboardPage'));
 const PmoHomePage = lazy(() => import('@/pages/pmo/PmoHomePage'));
 
 /**
@@ -45,6 +47,7 @@ export function App() {
             <Route path="usuarios" element={<UsersPage />} />
             <Route path="parceiros" element={<PartnersPage />} />
             <Route path="cadastros" element={<CatalogPage />} />
+            <Route path="financeiro" element={<FinancePage />} />
             <Route path="projetos" element={<ProjectsPage />} />
             <Route path="projetos/:projectId" element={<ProjectLayout />}>
               <Route index element={<SitesTab />} />
@@ -60,6 +63,7 @@ export function App() {
         <Route element={<RequireRole roles={['PARTNER']} />}>
           <Route path="parceiro" element={<AppShell />}>
             <Route index element={<PartnerHomePage />} />
+            <Route path="painel" element={<PartnerDashboardPage />} />
             <Route path="atividades/:activityId" element={<ActivityPage />} />
           </Route>
         </Route>

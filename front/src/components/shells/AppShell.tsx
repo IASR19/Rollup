@@ -1,5 +1,5 @@
 import { Box, Drawer, IconButton, useMediaQuery, useTheme } from '@mui/material';
-import { Building2, Columns3, FolderKanban, KeyRound, LayoutGrid, ListChecks, LogOut, Menu, Moon, PieChart, SlidersHorizontal, Sun, Users, X } from 'lucide-react';
+import { Building2, Columns3, FolderKanban, Gauge, KeyRound, LayoutGrid, ListChecks, LogOut, Menu, Moon, PieChart, SlidersHorizontal, Sun, Users, Wallet, X } from 'lucide-react';
 import { type ReactNode, Suspense, useState } from 'react';
 import { NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
 
@@ -58,6 +58,11 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           icon: <Building2 {...iconProps} />,
         },
         {
+          to: '/admin/financeiro',
+          label: 'Financeiro',
+          icon: <Wallet {...iconProps} />,
+        },
+        {
           to: '/admin/cadastros',
           label: 'Cadastros',
           icon: <SlidersHorizontal {...iconProps} />,
@@ -73,6 +78,12 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           to: '/parceiro',
           label: 'Minhas atividades',
           icon: <ListChecks {...iconProps} />,
+          end: true,
+        },
+        {
+          to: '/parceiro/painel',
+          label: 'Meu painel',
+          icon: <Gauge {...iconProps} />,
         },
       ],
     },

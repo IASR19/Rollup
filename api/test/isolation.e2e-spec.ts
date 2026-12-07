@@ -65,6 +65,9 @@ const PARTNER_ROUTES = [
   'POST /api/issues/:id/resolve',
   'GET /api/notifications',
   'POST /api/notifications/read',
+  // Own money panel and own closings only (scoped in FinanceService).
+  'GET /api/finance/me',
+  'GET /api/finance/payouts/:id',
 ].sort();
 const PMO_ROUTES = [
   'GET /api/auth/me',
