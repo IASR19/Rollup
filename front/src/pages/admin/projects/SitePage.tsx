@@ -4,6 +4,7 @@ import { ArrowLeft, PackageCheck, PackageX, Pencil, Trash2 } from 'lucide-react'
 import { useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 
+import { FileList, UploadBox } from '@/features/activities/FileList';
 import { type ActivityState, revisionLabel, type SiteDetail, type SiteHistoryItem, STATE_LABEL, STATE_TONE, STRUCTURE_LABEL } from '@/features/projects/types';
 import { formatDateTime, formatDay, formatMonth } from '@/lib/format';
 import { api } from '@/shared/api/client';
@@ -33,7 +34,7 @@ function describeEvent(e: SiteHistoryItem, deliverable: string | undefined): str
       return `${doc}${parts.join(' · ') || 'datas alteradas'}`;
     }
     case 'FORECAST':
-      return `${doc}previsão do parceiro ${formatDay((e.data?.forecast as string | null) ?? null)}`;
+      return `${doc}${e.data?.to ? `previsão do parceiro ${formatDay(e.data.to as string)}` : 'previsão do parceiro removida'}`;
     default:
       return doc;
   }
@@ -97,6 +98,11 @@ export default function SitePage() {
   const site = useQuery({
     queryKey: ['site', siteId],
     queryFn: () => api.get<SiteDetail>(`/sites/${siteId}`),
+  });
+  const settings = useQuery({
+    queryKey: ['catalog', 'settings'],
+    queryFn: () => api.get<{ allowedExtensions: string[] }>('/catalog/settings'),
+    staleTime: 60_000,
   });
 
   const act = useMutation({
@@ -187,7 +193,7 @@ export default function SitePage() {
             <PanelHead title="Documentos do site" subtitle="Um por etapa do pipeline do projeto, na ordem de produção." />
             <PanelBody flush>
               {s.activities.map((a, i) => {
-                const due = a.replannedDate ?? a.plannedDate;
+                const due = a.dueDate;
                 return (
                   <Box
                     key={a.id}
@@ -216,7 +222,13 @@ export default function SitePage() {
                       {String(i + 1).padStart(2, '0')}
                     </Box>
                     <Box>
-                      <Box sx={{ fontWeight: 700, color: tokens.ink }}>{a.deliverableName}</Box>
+                      <Box
+                        component={RouterLink}
+                        to={`/admin/atividades/${a.id}`}
+                        sx={{ fontWeight: 700, color: tokens.ink, textDecoration: 'none', '&:hover': { color: tokens.primary, textDecoration: 'underline' } }}
+                      >
+                        {a.deliverableName}
+                      </Box>
                       <Box sx={{ fontSize: 12, color: tokens.muted }}>
                         {revisionLabel(a.revision)} · {a.partner?.name ?? 'sem parceiro'}
                       </Box>
@@ -257,8 +269,23 @@ export default function SitePage() {
           }}
         >
           <Panel>
-            <PanelHead title="Pacote de entrada" />
+            <PanelHead title="Pacote de entrada" subtitle="Referências e fotos do levantamento que o parceiro baixa para produzir." />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+              <UploadBox
+                target={{ purpose: 'INPUT_PACKAGE', siteId: s.id }}
+                allowed={settings.data?.allowedExtensions}
+                onUploaded={() => void qc.invalidateQueries({ queryKey: ['site', s.id] })}
+                label="Adicionar arquivos ao pacote"
+              />
+              <FileList
+                files={s.inputPackage}
+                zipName={`${s.siteCode}_pacote-de-entrada.zip`}
+                empty="Nenhum arquivo no pacote ainda."
+                onDelete={async (f) => {
+                  await api.delete(`/files/${f.id}`);
+                  await qc.invalidateQueries({ queryKey: ['site', s.id] });
+                }}
+              />
               {s.inputPackageReadyAt ? (
                 <>
                   <StatusChip label={`Pronto desde ${formatDateTime(s.inputPackageReadyAt)}`} tone="green" />

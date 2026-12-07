@@ -25,14 +25,14 @@ import { SiteFormDialog } from './SiteFormDialog';
 const FILTER_KEYS = ['search', 'targetId', 'scopeId', 'uf', 'region', 'stage', 'partnerId', 'state', 'projectDeliverableId', 'overdue', 'packageReady'] as const;
 
 function isOverdue(a: SiteActivity) {
-  const due = a.replannedDate ?? a.plannedDate;
-  return Boolean(due && due < todayLocal() && !DONE_STATES.includes(a.state));
+  const due = a.dueDate;
+  return Boolean(due && due < todayLocal() && a.state !== 'BLOCKED' && !DONE_STATES.includes(a.state));
 }
 
 /** One deliverable of a site: state, company and due date. */
 export function ActivityCell({ activity }: { activity?: SiteActivity }) {
   if (!activity) return <span>—</span>;
-  const due = activity.replannedDate ?? activity.plannedDate;
+  const due = activity.dueDate;
   const late = isOverdue(activity);
   return (
     <Box

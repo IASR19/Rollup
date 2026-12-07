@@ -54,3 +54,4 @@ Decisões tomadas durante a construção. Cada linha diz **o que** foi decidido,
 | I32 | 3 | Link de download expira em 5 minutos e todo download é auditado. Para outra empresa, um arquivo que não é dela responde 404 (igual a inexistente). | Não revela a existência de arquivos alheios. |
 | I33 | 3 | Excluir arquivo é lógico e só para admin: o objeto continua no bucket. Envios abandonados há 7 dias são cancelados pelo cron diário. | Regra "nenhum arquivo é apagado de verdade". |
 | I34 | 3 | Em desenvolvimento e testes, sem Docker, os arquivos ficam no disco (`STORAGE_DRIVER=local`, links assinados com HMAC apontando para a própria API). Em produção esse modo é recusado; usa-se R2. | Rodar tudo localmente sem MinIO. |
+| I35 | 2 | Atividade **bloqueada** nunca conta como atrasada: o atraso aparece no documento anterior, que é quem trava. | O parceiro não pode agir sobre o que está bloqueado; contar duas vezes infla os números. |

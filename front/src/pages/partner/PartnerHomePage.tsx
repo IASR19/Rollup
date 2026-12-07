@@ -1,17 +1,171 @@
-import { useAuth } from '@/context/AuthContext';
-import { PageHeading, Panel } from '@/shared/ui/Layout';
-import { EmptyState } from '@/shared/ui/States';
+import { Box, Button, InputAdornment, OutlinedInput } from '@mui/material';
+import { Search } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
-/** Partner home ("Minhas atividades"). The list and board arrive in phase 2. */
+import { useAuth } from '@/context/AuthContext';
+import { useMyActivities, useMySummary } from '@/features/activities/queries';
+import type { ActivityCard } from '@/features/activities/types';
+import { revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
+import { formatDay, formatInt } from '@/lib/format';
+import { CellTitle, type Column, DataTable } from '@/shared/ui/DataTable';
+import { Note, StatsRail, StatusChip } from '@/shared/ui/Feedback';
+import { PageHeading, Panel } from '@/shared/ui/Layout';
+import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
+import { tokens } from '@/theme/tokens';
+
+type View = 'open' | 'overdue' | 'delivered' | 'all';
+
+const VIEWS: { key: View; label: string }[] = [
+  { key: 'open', label: 'Para fazer' },
+  { key: 'overdue', label: 'Atrasadas' },
+  { key: 'delivered', label: 'Em revisão' },
+  { key: 'all', label: 'Todas' },
+];
+
+const columns: Column<ActivityCard>[] = [
+  {
+    key: 'site',
+    header: 'Site',
+    primary: true,
+    render: (a) => (
+      <CellTitle title={`${a.site.siteCode} · ${a.deliverable.name}`} sub={[a.site.name, a.site.city ? `${a.site.city}/${a.site.uf}` : a.site.uf].filter(Boolean).join(' — ')} />
+    ),
+  },
+  { key: 'project', header: 'Projeto', render: (a) => a.project.name },
+  {
+    key: 'state',
+    header: 'Situação',
+    render: (a) => (
+      <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+        <StatusChip label={STATE_LABEL[a.state]} tone={STATE_TONE[a.state]} />
+        {a.reworkSource && ['TODO', 'IN_PROGRESS'].includes(a.state) && <StatusChip label={a.reworkSource === 'CLIENT' ? 'Devolvido pelo cliente' : 'Reprovado'} tone="red" />}
+        {a.state === 'TODO' && !a.packageReady && <StatusChip label="Aguardando pacote" tone="yellow" />}
+      </Box>
+    ),
+  },
+  { key: 'rev', header: 'Revisão', render: (a) => revisionLabel(a.revision) },
+  {
+    key: 'due',
+    header: 'Prazo',
+    render: (a) => (
+      <Box component="span" sx={{ color: a.overdue ? tokens.danger : undefined, fontWeight: a.overdue ? 700 : undefined, whiteSpace: 'nowrap' }}>
+        {formatDay(a.dueDate)}
+        {a.overdue ? ' · atrasado' : ''}
+      </Box>
+    ),
+  },
+  { key: 'forecast', header: 'Sua previsão', render: (a) => formatDay(a.forecastDate), hideOnMobile: true },
+];
+
+/** Partner home: the company's activities ordered by deadline. */
 export default function PartnerHomePage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const view = (params.get('ver') as View | null) ?? 'open';
+  const [search, setSearch] = useState(params.get('busca') ?? '');
+  const summary = useMySummary();
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const next = new URLSearchParams(params);
+      if (search.trim()) next.set('busca', search.trim());
+      else next.delete('busca');
+      if (next.toString() !== params.toString()) setParams(next, { replace: true });
+    }, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+
+  const query = useMemo(() => {
+    const q: Record<string, string> = {};
+    if (view === 'open') q.open = 'true';
+    if (view === 'overdue') q.overdue = 'true';
+    if (view === 'delivered') q.state = 'DELIVERED';
+    const busca = params.get('busca');
+    if (busca) q.search = busca;
+    return q;
+  }, [view, params]);
+  const list = useMyActivities(query);
+
+  const s = summary.data;
+  const count = (k: 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW') => s?.byState[k] ?? 0;
+
   return (
     <>
       <PageHeading eyebrow={user?.partner?.name} title="Minhas atividades" subtitle="Sites e documentos atribuídos à sua empresa, ordenados por prazo." />
+      {s && (
+        <StatsRail
+          sx={{ mb: 2.5 }}
+          items={[
+            { label: 'A fazer', value: formatInt(count('TODO')) },
+            { label: 'Em andamento', value: formatInt(count('IN_PROGRESS')) },
+            { label: 'Atrasadas', value: formatInt(s.overdue), color: s.overdue ? tokens.danger : undefined },
+            { label: 'Em revisão Rollup', value: formatInt(count('DELIVERED') + count('IN_REVIEW')) },
+          ]}
+        />
+      )}
+      {s && s.rework > 0 && (
+        <Note tone="red" sx={{ mb: 2 }}>
+          {s.rework === 1 ? '1 documento voltou' : `${s.rework} documentos voltaram`} para correção. Eles aparecem em “Para fazer” com a etiqueta de reprovado.
+        </Note>
+      )}
       <Panel>
-        <EmptyState title="Nenhuma atividade atribuída à sua empresa ainda.">
-          Quando o administrador distribuir um site para vocês, ele aparece aqui com o pacote de entrada e o prazo.
-        </EmptyState>
+        <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', px: 2, py: 1.5, borderBottom: `1px solid ${tokens.line}` }}>
+          <Box role="tablist" aria-label="Filtrar atividades" sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+            {VIEWS.map((v) => (
+              <Button
+                key={v.key}
+                role="tab"
+                aria-selected={view === v.key}
+                size="small"
+                variant={view === v.key ? 'contained' : 'text'}
+                onClick={() => {
+                  const next = new URLSearchParams(params);
+                  next.set('ver', v.key);
+                  setParams(next, { replace: true });
+                }}
+              >
+                {v.label}
+              </Button>
+            ))}
+          </Box>
+          <OutlinedInput
+            size="small"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar site ou cidade"
+            inputProps={{ 'aria-label': 'Buscar site ou cidade' }}
+            startAdornment={
+              <InputAdornment position="start">
+                <Search size={16} />
+              </InputAdornment>
+            }
+            sx={{ width: { xs: '100%', sm: 260 } }}
+          />
+        </Box>
+        {list.isPending ? (
+          <LoadingBlock />
+        ) : list.isError ? (
+          <ErrorBlock error={list.error} onRetry={() => list.refetch()} />
+        ) : (
+          <>
+            <DataTable
+              ariaLabel="Atividades da empresa"
+              columns={columns}
+              rows={list.data.items}
+              rowKey={(a) => a.id}
+              onRowClick={(a) => navigate(`/parceiro/atividades/${a.id}`)}
+              empty={
+                <EmptyState title={view === 'open' ? 'Nada para fazer agora.' : 'Nenhuma atividade nesta visão.'}>
+                  {view === 'open' ? 'Quando o administrador distribuir um site para vocês, ele aparece aqui com o pacote de entrada e o prazo.' : undefined}
+                </EmptyState>
+              }
+            />
+            {list.data.truncated && <Note sx={{ m: 2 }}>Mostrando as {formatInt(list.data.limit)} primeiras. Use a busca para encontrar as demais.</Note>}
+          </>
+        )}
       </Panel>
     </>
   );

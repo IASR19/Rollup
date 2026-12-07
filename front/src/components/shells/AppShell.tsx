@@ -1,7 +1,7 @@
 import { Box, Drawer, IconButton, useMediaQuery, useTheme } from '@mui/material';
-import { Building2, FolderKanban, LayoutGrid, ListChecks, LogOut, Menu, PieChart, SlidersHorizontal, Users, X } from 'lucide-react';
+import { Building2, Columns3, FolderKanban, LayoutGrid, ListChecks, LogOut, Menu, PieChart, SlidersHorizontal, Users, X } from 'lucide-react';
 import { type ReactNode, Suspense, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
 
 import { RollupLogo } from '@/components/brand/Logo';
 import { useAuth } from '@/context/AuthContext';
@@ -29,6 +29,11 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           label: 'Visão geral',
           icon: <LayoutGrid {...iconProps} />,
           end: true,
+        },
+        {
+          to: '/admin/quadro',
+          label: 'Quadro',
+          icon: <Columns3 {...iconProps} />,
         },
         {
           to: '/admin/projetos',
@@ -66,7 +71,6 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           to: '/parceiro',
           label: 'Minhas atividades',
           icon: <ListChecks {...iconProps} />,
-          end: true,
         },
       ],
     },
@@ -237,6 +241,7 @@ export default function AppShell() {
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
   const [open, setOpen] = useState(false);
+  const wide = useMatch('/admin/quadro') !== null;
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', background: tokens.canvas }}>
@@ -310,7 +315,8 @@ export default function AppShell() {
           pb: 6,
         }}
       >
-        <Box sx={{ maxWidth: 1320, mx: 'auto' }}>
+        {/* The Kanban board uses the whole width; other pages keep a readable measure. */}
+        <Box sx={{ maxWidth: wide ? 'none' : 1320, mx: 'auto' }}>
           <Suspense fallback={<LoadingBlock />}>
             <Outlet />
           </Suspense>

@@ -13,6 +13,7 @@ import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { todaySaoPaulo } from '../../shared/helpers/business-days';
 import { withTransaction } from '../../shared/helpers/transaction';
 import { AuditService } from '../audit/audit.service';
+import { CatalogService } from '../catalog/catalog.service';
 import { FileKind } from '../files/entities/stored-file.entity';
 import { FilesService } from '../files/files.service';
 import {
@@ -152,6 +153,7 @@ export class ActivitiesService {
     private readonly planning: ActivityPlanningService,
     private readonly files: FilesService,
     private readonly audit: AuditService,
+    private readonly catalog: CatalogService,
   ) {}
 
   /** A card as the given user may see it (partners: nickname of confidential projects, no client). */
@@ -326,6 +328,7 @@ export class ActivitiesService {
       submissions,
       inputPackage,
       rejectionCategories: user.role === UserRole.ADMIN ? categories : [],
+      allowedExtensions: (await this.catalog.settings()).allowedExtensions,
       history: events.map((e) => ({
         id: e.id,
         kind: e.kind,

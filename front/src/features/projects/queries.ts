@@ -22,6 +22,7 @@ export function useProject(id: string) {
   return useQuery({
     queryKey: projectKeys.detail(id),
     queryFn: () => api.get<ProjectDetail>(`/projects/${id}`),
+    enabled: Boolean(id),
   });
 }
 

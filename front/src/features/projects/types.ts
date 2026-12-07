@@ -1,3 +1,4 @@
+import type { FileItem } from '@/features/activities/types';
 import type { Tone } from '@/theme/tokens';
 
 export type DependencyTrigger = 'INTERNAL_APPROVAL' | 'CLIENT_APPROVAL';
@@ -91,6 +92,9 @@ export interface SiteActivity {
   replannedDate: string | null;
   forecastDate: string | null;
   actualDate: string | null;
+  slaDueDate: string | null;
+  /** Effective deadline: replanned → planned → SLA. */
+  dueDate: string | null;
 }
 
 export interface SiteRow {
@@ -144,6 +148,7 @@ export interface SiteDetail extends Omit<SiteRow, 'activities'> {
   project: { id: string; name: string; dependencyTrigger: DependencyTrigger };
   pipeline: PipelineItem[];
   activities: SiteActivity[];
+  inputPackage: FileItem[];
   history: SiteHistoryItem[];
 }
 

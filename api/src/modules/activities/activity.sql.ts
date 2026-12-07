@@ -8,9 +8,12 @@ export const DONE_STATES_SQL = `('APPROVED','SENT_TO_CLIENT','CLIENT_APPROVED')`
 export const dueDateSql = (a = 'a') =>
   `COALESCE(${a}.replanned_date, ${a}.planned_date, ${a}.sla_due_date)`;
 
-/** Overdue: not done and the due date is before `todayParam` (a $n placeholder holding YYYY-MM-DD). */
+/**
+ * Overdue: workable (not blocked), not done and the due date is before `todayParam` (a $n placeholder
+ * holding YYYY-MM-DD). A blocked activity is never late itself: the delay shows on the one blocking it.
+ */
 export const overdueSql = (todayParam: string, a = 'a') =>
-  `(${a}.state NOT IN ${DONE_STATES_SQL} AND ${dueDateSql(a)} < ${todayParam}::date)`;
+  `(${a}.state NOT IN ${DONE_STATES_SQL} AND ${a}.state <> 'BLOCKED' AND ${dueDateSql(a)} < ${todayParam}::date)`;
 
 /**
  * The date `n` business days after `start` (weekends and the holidays table skipped).

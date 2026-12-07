@@ -77,14 +77,12 @@ describe('Activities, transitions and files (e2e)', () => {
     const a = await userSession(ctx, UserRole.PARTNER, partnerA.id);
     const b = await userSession(ctx, UserRole.PARTNER, partnerB.id);
 
-    await admin
-      .post('/sites/bulk')
-      .send({
-        projectId: project.id,
-        siteIds: ids,
-        action: 'ASSIGN_PARTNER',
-        partnerId: partnerA.id,
-      });
+    await admin.post('/sites/bulk').send({
+      projectId: project.id,
+      siteIds: ids,
+      action: 'ASSIGN_PARTNER',
+      partnerId: partnerA.id,
+    });
     const siteId = (await admin.get(`/sites?projectId=${project.id}&search=FLX-1`)).body.items[0]
       .id as string;
 
@@ -290,14 +288,12 @@ describe('Activities, transitions and files (e2e)', () => {
     const ids = (await admin.get(`/sites/ids?projectId=${project.id}`)).body.ids as string[];
     const partner = await createPartner(ctx);
     const p = await userSession(ctx, UserRole.PARTNER, partner.id);
-    await admin
-      .post('/sites/bulk')
-      .send({
-        projectId: project.id,
-        siteIds: ids,
-        action: 'ASSIGN_PARTNER',
-        partnerId: partner.id,
-      });
+    await admin.post('/sites/bulk').send({
+      projectId: project.id,
+      siteIds: ids,
+      action: 'ASSIGN_PARTNER',
+      partnerId: partner.id,
+    });
     await admin
       .post('/sites/bulk')
       .send({ projectId: project.id, siteIds: ids, action: 'PACKAGE_READY' });

@@ -18,6 +18,8 @@ const ImportTab = lazy(() => import('@/pages/admin/projects/ImportTab'));
 const SettingsTab = lazy(() => import('@/pages/admin/projects/SettingsTab'));
 const SitePage = lazy(() => import('@/pages/admin/projects/SitePage'));
 const CatalogPage = lazy(() => import('@/pages/admin/CatalogPage'));
+const BoardPage = lazy(() => import('@/pages/admin/BoardPage'));
+const ActivityPage = lazy(() => import('@/pages/shared/ActivityPage'));
 const PartnerHomePage = lazy(() => import('@/pages/partner/PartnerHomePage'));
 const PmoHomePage = lazy(() => import('@/pages/pmo/PmoHomePage'));
 
@@ -45,12 +47,15 @@ export function App() {
               <Route path="configuracao" element={<SettingsTab />} />
             </Route>
             <Route path="sites/:siteId" element={<SitePage />} />
+            <Route path="quadro" element={<BoardPage />} />
+            <Route path="atividades/:activityId" element={<ActivityPage />} />
           </Route>
         </Route>
 
         <Route element={<RequireRole roles={['PARTNER']} />}>
           <Route path="parceiro" element={<AppShell />}>
             <Route index element={<PartnerHomePage />} />
+            <Route path="atividades/:activityId" element={<ActivityPage />} />
           </Route>
         </Route>
 
