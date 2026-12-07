@@ -27,6 +27,7 @@ import {
   UpdateProjectDto,
 } from './dto/project.dto';
 import { LookupsService } from './lookups.service';
+import { MeetingReportService } from './meeting-report.service';
 import { ProjectsService } from './projects.service';
 
 @ApiTags('projects')
@@ -34,11 +35,20 @@ import { ProjectsService } from './projects.service';
 @RequireAdmin()
 @Controller('projects')
 export class ProjectsController {
-  constructor(private readonly projects: ProjectsService) {}
+  constructor(
+    private readonly projects: ProjectsService,
+    private readonly meetingReport: MeetingReportService,
+  ) {}
 
   @Get()
   list() {
     return this.projects.list();
+  }
+
+  /** Raw facts for "Exportar para reunião" (no executor names). */
+  @Get(':id/meeting-report')
+  meetingReportData(@Param('id', ParseUUIDPipe) id: string) {
+    return this.meetingReport.build(id);
   }
 
   @Get(':id')

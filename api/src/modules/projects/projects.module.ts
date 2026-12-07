@@ -10,6 +10,7 @@ import {
   Target,
 } from './entities/project.entities';
 import { LookupsService } from './lookups.service';
+import { MeetingReportService } from './meeting-report.service';
 import { PipelineSyncService } from './pipeline-sync.service';
 import { LookupsController, ProjectsController } from './projects.controller';
 import { ProjectsService } from './projects.service';
@@ -27,7 +28,7 @@ import { ProjectsService } from './projects.service';
     ]),
   ],
   controllers: [ProjectsController, LookupsController],
-  providers: [ProjectsService, PipelineSyncService, LookupsService],
+  providers: [ProjectsService, PipelineSyncService, LookupsService, MeetingReportService],
   exports: [ProjectsService, PipelineSyncService],
 })
 export class ProjectsModule {}

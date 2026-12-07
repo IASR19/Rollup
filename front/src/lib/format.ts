@@ -190,3 +190,49 @@ export function formatInt(n: number | null | undefined): string {
 export function plural(n: number, one: string, many: string): string {
   return `${formatInt(n)} ${n === 1 ? one : many}`;
 }
+
+const DAY_MS = 86_400_000;
+const utcOf = (date: string) => {
+  const [y, m, d] = date.slice(0, 10).split('-').map(Number);
+  return Date.UTC(y, m - 1, d);
+};
+const dateOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** YYYY-MM-DD plus `days` calendar days. */
+export function addDays(date: string, days: number): string {
+  return dateOf(utcOf(date) + days * DAY_MS);
+}
+
+/** Calendar days from `from` to `to` (negative when `to` is earlier). */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((utcOf(to) - utcOf(from)) / DAY_MS);
+}
+
+/** Monday of the week of a YYYY-MM-DD date. */
+export function mondayOf(date: string): string {
+  const dow = new Date(utcOf(date)).getUTCDay() || 7;
+  return addDays(date, 1 - dow);
+}
+
+/** ISO-8601 week: weeks start on Monday and week 1 holds the year's first Thursday. */
+export function isoWeek(date: string): { year: number; week: number } {
+  const thursday = utcOf(addDays(mondayOf(date), 3));
+  const year = new Date(thursday).getUTCFullYear();
+  return { year, week: Math.floor((thursday - Date.UTC(year, 0, 1)) / DAY_MS / 7) + 1 };
+}
+
+/** "W14" (week of the year), or "—" without a date. */
+export function weekLabel(date: string | null | undefined): string {
+  return date ? `W${pad2(isoWeek(date).week)}` : '—';
+}
+
+/** Sortable key of the ISO week, "2026-W14". */
+export function weekKey(date: string): string {
+  const { year, week } = isoWeek(date);
+  return `${year}-W${pad2(week)}`;
+}
+
+/** "07/12/2026 · W50" */
+export function formatDayWeek(date: string | null | undefined): string {
+  return date ? `${formatDay(date)} · ${weekLabel(date)}` : '—';
+}

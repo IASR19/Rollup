@@ -1,5 +1,6 @@
 import { UserRole } from '../src/common/types/cls-user';
 import {
+  allKeys,
   createPartner,
   createProject,
   http,
@@ -231,7 +232,7 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     expect(history.body.map((i: any) => i.fileName)).toEqual(['painel-2.xlsm', 'painel.xlsm']);
   });
 
-  it('an executor of a confidential project does not see the client inside the scope', async () => {
+  it('a confidential project hides the client from the executor; the meeting report names nobody', async () => {
     const admin = http(ctx.app, ctx.admin);
     const secret = await createProject(ctx, {
       confidential: true,
@@ -285,5 +286,21 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     expect(seen).not.toMatch(/fict[ií]cia/i);
     expect(seen).not.toContain('Detentora do gabinete');
     expect(seen).toContain('Observação do site: Chave com a [cliente]; portão 2');
+
+    // "Exportar para reunião": admin only, says whether someone executes but never who.
+    const pmoUser = await userSession(ctx, UserRole.PMO);
+    await http(ctx.app, pmoUser.session).get(`/projects/${secret.id}/meeting-report`).expect(403);
+    await http(ctx.app, executor.session).get(`/projects/${secret.id}/meeting-report`).expect(403);
+    const report = (await admin.get(`/projects/${secret.id}/meeting-report`).expect(200)).body;
+    expect(report.today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(report.sites).toEqual([
+      expect.objectContaining({ id: site.id, clientCode: 'E2E9', pmoNextStep: expect.any(String) }),
+    ]);
+    expect(report.activities).toHaveLength(secret.pipeline.length);
+    expect(report.activities.every((a: { hasExecutor: boolean }) => a.hasExecutor)).toBe(true);
+    const keys = allKeys(report);
+    expect(keys.has('partnerId')).toBe(false);
+    expect(keys.has('partner')).toBe(false);
+    expect(JSON.stringify(report)).not.toContain(partner.name);
   });
 });
