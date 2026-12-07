@@ -8,9 +8,15 @@ import {
   RequireAdmin,
   RequirePermissions,
 } from '../auth/decorators/permissions.decorator';
-import { CreatePartnerDto, UpdatePartnerDto } from './dto/partner.dto';
+import {
+  CreateCompanyDto,
+  CreatePartnerDto,
+  UpdateCompanyDto,
+  UpdatePartnerDto,
+} from './dto/partner.dto';
 import { PartnersService } from './partners.service';
 
+/** Executors (partner people). Admin only, except the executor's own profile. */
 @ApiTags('partners')
 @ApiBearerAuth()
 @RequireAdmin()
@@ -18,11 +24,11 @@ import { PartnersService } from './partners.service';
 export class PartnersController {
   constructor(private readonly partners: PartnersService) {}
 
-  /** The partner user's own company. Declared before ':id' so "me" is not parsed as an id. */
+  /** The executor's own profile. Declared before ':id' so "me" is not parsed as an id. */
   @RequirePermissions(Permission.OWN_PARTNER_READ)
   @Get('me')
   me(@CurrentUser() user: ClsUser) {
-    // ADMIN also holds the permission but has no company.
+    // ADMIN also holds the permission but is not an executor.
     if (!user.partnerId) return null;
     return this.partners.own(user.partnerId);
   }
@@ -45,5 +51,29 @@ export class PartnersController {
   @Patch(':id')
   update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdatePartnerDto) {
     return this.partners.update(id, dto);
+  }
+}
+
+/** Optional company registry executors may be linked to. Admin only. */
+@ApiTags('companies')
+@ApiBearerAuth()
+@RequireAdmin()
+@Controller('companies')
+export class CompaniesController {
+  constructor(private readonly partners: PartnersService) {}
+
+  @Get()
+  list() {
+    return this.partners.listCompanies();
+  }
+
+  @Post()
+  create(@Body() dto: CreateCompanyDto) {
+    return this.partners.createCompany(dto);
+  }
+
+  @Patch(':id')
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCompanyDto) {
+    return this.partners.updateCompany(id, dto);
   }
 }

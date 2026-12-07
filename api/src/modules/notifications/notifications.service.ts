@@ -213,7 +213,7 @@ export class NotificationsService {
           p.overdue && `• ${p.overdue} atividade(s) atrasada(s)`,
           p.due_soon && `• ${p.due_soon} com prazo nos próximos ${warn} dia(s)`,
           p.rework && `• ${p.rework} documento(s) devolvido(s) para correção`,
-          p.issues && `• ${p.issues} pendência(s) aguardando sua empresa`,
+          p.issues && `• ${p.issues} pendência(s) aguardando você`,
         ].filter(Boolean);
         await this.notify(
           manager,

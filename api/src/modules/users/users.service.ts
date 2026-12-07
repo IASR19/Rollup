@@ -99,26 +99,39 @@ export class UsersService {
     return view(row);
   }
 
-  /** Validates the role ⇄ partner pairing and that the partner exists and is active. */
-  private async resolvePartner(role: UserRole, partnerId: string | null | undefined) {
+  /**
+   * Validates the role ⇄ executor pairing: the executor exists, is active and has no other login
+   * (each executor is one person and sees only their own activities).
+   */
+  private async resolvePartner(
+    role: UserRole,
+    partnerId: string | null | undefined,
+    selfId?: string,
+  ) {
     if (role !== UserRole.PARTNER) {
       if (partnerId)
         throw new BusinessException(
           CommonErrorCodes.USER_PARTNER_NOT_ALLOWED,
-          'Somente usuários do perfil Parceiro são vinculados a uma empresa parceira.',
+          'Somente usuários do perfil Executor são vinculados a um executor.',
         );
       return null;
     }
     if (!partnerId)
       throw new BusinessException(
         CommonErrorCodes.USER_PARTNER_REQUIRED,
-        'Escolha a empresa parceira deste usuário.',
+        'Escolha o executor deste usuário.',
       );
     const partner = await this.ds.getRepository(Partner).findOneBy({ id: partnerId });
     if (!partner || !partner.active)
       throw new BusinessException(
         CommonErrorCodes.USER_PARTNER_REQUIRED,
-        'Empresa parceira não encontrada ou inativa.',
+        'Executor não encontrado ou inativo.',
+      );
+    const other = await this.users.findOneBy({ partnerId });
+    if (other && other.id !== selfId)
+      throw new ConflictException(
+        CommonErrorCodes.USER_PARTNER_TAKEN,
+        'Este executor já tem um login. Cada executor entra com um único e-mail.',
       );
     return partner.id;
   }
@@ -178,19 +191,19 @@ export class UsersService {
           ? dto.partnerId
           : user.partnerId
         : (dto.partnerId ?? null);
-    // Only a change of role or company is validated: editing (or deactivating) a person of a
-    // company that has since been deactivated must keep working.
+    // Only a change of role or executor is validated: editing (or deactivating) the login of an
+    // executor that has since been deactivated must keep working.
     const unchanged = role === user.role && requestedPartner === user.partnerId;
     const partnerId = unchanged
       ? user.partnerId
-      : await this.resolvePartner(role, requestedPartner);
+      : await this.resolvePartner(role, requestedPartner, id);
 
     const patch: Partial<User> = {};
     if (dto.name !== undefined) patch.name = dto.name;
     if (role !== user.role) patch.role = role;
     if (partnerId !== user.partnerId) patch.partnerId = partnerId;
     if (dto.active !== undefined && dto.active !== user.active) patch.active = dto.active;
-    // Role, company or status changes revoke every session immediately.
+    // Role, executor or status changes revoke every session immediately.
     const revoke = 'role' in patch || 'partnerId' in patch || 'active' in patch;
 
     await withTransaction(this.ds, async (manager) => {

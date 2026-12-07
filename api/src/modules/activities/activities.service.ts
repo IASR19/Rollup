@@ -568,7 +568,7 @@ export class ActivitiesService {
         if (!['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(row.state))
           throw new BusinessException(
             CommonErrorCodes.TRANSITION_NOT_ALLOWED,
-            'Depois da entrega não é possível trocar a empresa responsável.',
+            'Depois da entrega não é possível trocar o executor.',
           );
         await this.planning.assignPartner(manager, scope, dto.partnerId, user.id, outbox);
       }

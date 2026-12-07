@@ -184,7 +184,7 @@ export function evaluateTransition(
     case TransitionAction.START:
     case TransitionAction.DELIVER:
       if (!actor.isAdmin && !ownsActivity)
-        return fail('TRANSITION_FORBIDDEN', 'Esta atividade não está atribuída à sua empresa.');
+        return fail('TRANSITION_FORBIDDEN', 'Esta atividade não está atribuída a você.');
       break;
     case TransitionAction.START_REVIEW:
     case TransitionAction.APPROVE:

@@ -165,13 +165,14 @@ describe('Partner and PMO isolation', () => {
 
     it('partner sees only its own company, with no administrative fields', async () => {
       const res = await http(ctx.app, a.session).get('/partners/me').expect(200);
-      expect(res.body).toEqual({ id: partnerA.id, name: 'Empresa A', kind: 'COMPANY' });
+      expect(res.body).toEqual({ id: partnerA.id, name: 'Empresa A', companyName: null });
       expect(JSON.stringify(res.body)).not.toContain('Empresa B');
     });
 
     it('partner cannot list partners, open another partner or manage users', async () => {
       for (const url of [
         '/partners',
+        '/companies',
         `/partners/${partnerB.id}`,
         `/partners/${partnerA.id}`,
         '/users',
@@ -182,7 +183,7 @@ describe('Partner and PMO isolation', () => {
         expect(JSON.stringify(res.body)).not.toContain('Empresa B');
       }
       expect(
-        (await http(ctx.app, a.session).post('/partners').send({ name: 'X', kind: 'COMPANY' }))
+        (await http(ctx.app, a.session).post('/partners').send({ name: 'X', email: 'x@e2e.test' }))
           .status,
       ).toBe(403);
       expect(

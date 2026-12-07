@@ -78,9 +78,7 @@ export class ActivityPlanningService {
         {
           kind: 'ASSIGNED',
           title:
-            changed === 1
-              ? 'Nova atividade para sua empresa'
-              : `${changed} novas atividades para sua empresa`,
+            changed === 1 ? 'Nova atividade para você' : `${changed} novas atividades para você`,
           body: 'Confira os prazos e o pacote de entrada em Minhas atividades.',
           link: '/parceiro',
         },

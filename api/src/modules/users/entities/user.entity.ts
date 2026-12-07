@@ -7,7 +7,8 @@ import { Partner } from '../../partners/entities/partner.entity';
 @Entity('users')
 @Check('CHK_users_partner_role', `(role = 'PARTNER') = (partner_id IS NOT NULL)`)
 @Check('CHK_users_failed_logins', `failed_login_count >= 0`)
-@Index('IDX_users_partner', ['partnerId'])
+// One login per executor.
+@Index('UQ_users_partner', ['partnerId'], { unique: true })
 export class User extends BaseEntity {
   @Column({ type: 'varchar', length: 120 })
   name: string;

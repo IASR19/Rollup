@@ -9,7 +9,7 @@ import { DataSource } from 'typeorm';
 import { AppModule } from '../app.module';
 import { UserRole } from '../common/types/cls-user';
 import { DeliverableType } from '../modules/catalog/entities/catalog.entities';
-import { Partner, PartnerKind } from '../modules/partners/entities/partner.entity';
+import { Company } from '../modules/partners/entities/company.entity';
 import { PartnersService } from '../modules/partners/partners.service';
 import { DependencyTrigger, Project } from '../modules/projects/entities/project.entities';
 import { ProjectsService } from '../modules/projects/projects.service';
@@ -27,28 +27,14 @@ import { BCRYPT_ROUNDS, UsersService } from '../modules/users/users.service';
  * Demo credentials (development only):
  *   admin@rollup.local      / Admin12345     (Admin)
  *   pmo@rollup.local        / Pmo12345678    (PMO, read-only)
- *   diego@vertice.local     / Parceiro123    (Parceiro — Vértice Projetos)
- *   lia@vertice.local       / Parceiro123    (Parceiro — Vértice Projetos)
- *   rafael@nortesinal.local / Parceiro123    (Parceiro — Norte Sinal Engenharia)
- *   helena@duarte.local     / Parceiro123    (Parceiro — Helena Duarte, PJ)
+ *   diego@vertice.local     / Parceiro123    (Executor — empresa Vértice Projetos)
+ *   lia@vertice.local       / Parceiro123    (Executor — empresa Vértice Projetos)
+ *   rafael@nortesinal.local / Parceiro123    (Executor — empresa Norte Sinal Engenharia)
+ *   helena@duarte.local     / Parceiro123    (Executor — PJ sem empresa)
  */
-const DEMO_PARTNERS = [
-  { name: 'Vértice Projetos', kind: PartnerKind.COMPANY, contactEmail: 'contato@vertice.local' },
-  {
-    name: 'Norte Sinal Engenharia',
-    kind: PartnerKind.COMPANY,
-    contactEmail: 'contato@nortesinal.local',
-  },
-  { name: 'Helena Duarte (PJ)', kind: PartnerKind.INDIVIDUAL, contactEmail: 'helena@duarte.local' },
-];
+const DEMO_COMPANIES = ['Vértice Projetos', 'Norte Sinal Engenharia'];
 
-const DEMO_USERS: {
-  name: string;
-  email: string;
-  password: string;
-  role: UserRole;
-  partner?: string;
-}[] = [
+const DEMO_STAFF = [
   { name: 'Ana Prado', email: 'admin@rollup.local', password: 'Admin12345', role: UserRole.ADMIN },
   {
     name: 'Bruno Teixeira',
@@ -56,35 +42,16 @@ const DEMO_USERS: {
     password: 'Pmo12345678',
     role: UserRole.PMO,
   },
-  {
-    name: 'Diego Moura',
-    email: 'diego@vertice.local',
-    password: 'Parceiro123',
-    role: UserRole.PARTNER,
-    partner: 'Vértice Projetos',
-  },
-  {
-    name: 'Lia Campos',
-    email: 'lia@vertice.local',
-    password: 'Parceiro123',
-    role: UserRole.PARTNER,
-    partner: 'Vértice Projetos',
-  },
-  {
-    name: 'Rafael Nunes',
-    email: 'rafael@nortesinal.local',
-    password: 'Parceiro123',
-    role: UserRole.PARTNER,
-    partner: 'Norte Sinal Engenharia',
-  },
-  {
-    name: 'Helena Duarte',
-    email: 'helena@duarte.local',
-    password: 'Parceiro123',
-    role: UserRole.PARTNER,
-    partner: 'Helena Duarte (PJ)',
-  },
 ];
+
+/** Executors: one person each; the company link is optional. */
+const DEMO_EXECUTORS: { name: string; email: string; company: string | null }[] = [
+  { name: 'Diego Moura', email: 'diego@vertice.local', company: 'Vértice Projetos' },
+  { name: 'Lia Campos', email: 'lia@vertice.local', company: 'Vértice Projetos' },
+  { name: 'Rafael Nunes', email: 'rafael@nortesinal.local', company: 'Norte Sinal Engenharia' },
+  { name: 'Helena Duarte', email: 'helena@duarte.local', company: null },
+];
+const EXECUTOR_PASSWORD = 'Parceiro123';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 
@@ -268,31 +235,43 @@ async function run() {
   const log = (msg: string) => console.log(`[seed] ${msg}`);
   try {
     const partnersService = app.get(PartnersService);
-    const partnerIds = new Map<string, string>();
-    for (const demo of DEMO_PARTNERS) {
-      let partner = await ds.getRepository(Partner).findOneBy({ name: demo.name });
-      if (!partner) {
-        const created = await partnersService.create(demo);
-        partner = await ds.getRepository(Partner).findOneByOrFail({ id: created.id });
-        log(`partner ${demo.name} created`);
-      }
-      partnerIds.set(demo.name, partner.id);
+    const users = app.get(UsersService);
+    const setPassword = async (userId: string, password: string) =>
+      // Dev only: known password so the demo account works without the access link.
+      ds
+        .getRepository(User)
+        .update(userId, { passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS) });
+
+    for (const demo of DEMO_STAFF) {
+      if (await ds.getRepository(User).existsBy({ email: demo.email })) continue;
+      const { user } = await users.create({ name: demo.name, email: demo.email, role: demo.role });
+      await setPassword(user.id, demo.password);
+      log(`user ${demo.email} created`);
     }
 
-    const users = app.get(UsersService);
-    for (const demo of DEMO_USERS) {
-      if (await ds.getRepository(User).existsBy({ email: demo.email })) continue;
-      const { user } = await users.create({
+    const companyIds = new Map<string, string>();
+    for (const name of DEMO_COMPANIES) {
+      const company =
+        (await ds.getRepository(Company).findOneBy({ name })) ??
+        (await partnersService.createCompany({ name }));
+      companyIds.set(name, company.id);
+    }
+
+    const partnerIds = new Map<string, string>();
+    for (const demo of DEMO_EXECUTORS) {
+      const existing = await ds.getRepository(User).findOneBy({ email: demo.email });
+      if (existing?.partnerId) {
+        partnerIds.set(demo.name, existing.partnerId);
+        continue;
+      }
+      const { executor } = await partnersService.create({
         name: demo.name,
         email: demo.email,
-        role: demo.role,
-        partnerId: demo.partner ? partnerIds.get(demo.partner) : null,
+        companyId: demo.company ? companyIds.get(demo.company) : null,
       });
-      // Dev only: known password so the demo account works without the access link.
-      await ds
-        .getRepository(User)
-        .update(user.id, { passwordHash: await bcrypt.hash(demo.password, BCRYPT_ROUNDS) });
-      log(`user ${demo.email} created`);
+      await setPassword(executor.login!.userId, EXECUTOR_PASSWORD);
+      partnerIds.set(demo.name, executor.id);
+      log(`executor ${demo.email} created`);
     }
     await seedProjects(app, ds, partnerIds, log);
     log('done');

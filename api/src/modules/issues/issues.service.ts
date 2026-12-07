@@ -12,7 +12,7 @@ import { CreateIssueDto, IssueListQuery, ResolveIssueDto, UpdateIssueDto } from 
 import { Issue, IssueOwner, IssueStatus } from './entities/issue.entity';
 
 export const OWNER_LABEL: Record<IssueOwner, string> = {
-  PARTNER: 'Parceiro',
+  PARTNER: 'Executor',
   ROLLUP: 'Equipe Rollup',
   CLIENT: 'Cliente',
 };
@@ -173,7 +173,7 @@ export class IssuesService {
         if (user.role === UserRole.PARTNER)
           throw new BusinessException(
             CommonErrorCodes.ISSUE_NOT_ALLOWED,
-            'Abra a pendência a partir de uma atividade da sua empresa.',
+            'Abra a pendência a partir de uma das suas atividades.',
           );
         const rows: { project_id: string }[] = await manager.query(
           `SELECT project_id FROM sites WHERE id = $1 AND deleted_at IS NULL`,
@@ -233,7 +233,7 @@ export class IssuesService {
       if (user.role === UserRole.PARTNER && r.owner !== IssueOwner.PARTNER)
         throw new BusinessException(
           CommonErrorCodes.ISSUE_NOT_ALLOWED,
-          'Só a equipe Rollup resolve pendências que não são da sua empresa.',
+          'Só a equipe Rollup resolve pendências que não são suas.',
         );
       await manager.getRepository(Issue).update(id, {
         status: IssueStatus.RESOLVED,

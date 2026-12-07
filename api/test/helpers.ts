@@ -36,8 +36,7 @@ import { configureApp } from '../src/bootstrap';
 import { UserRole } from '../src/common/types/cls-user';
 import { createBaseDbOptions } from '../src/config/database.config';
 import { CatalogDefaults1796621754959 } from '../src/migrations/1796621754959-CatalogDefaults';
-import { PartnerKind } from '../src/modules/partners/entities/partner.entity';
-import { PartnersService } from '../src/modules/partners/partners.service';
+import { Partner } from '../src/modules/partners/entities/partner.entity';
 import { User } from '../src/modules/users/entities/user.entity';
 import { UsersService } from '../src/modules/users/users.service';
 
@@ -109,7 +108,9 @@ export async function createPartner(
   ctx: TestContext,
   name = `Parceiro ${randomUUID().slice(0, 6)}`,
 ) {
-  return ctx.app.get(PartnersService).create({ name, kind: PartnerKind.COMPANY });
+  // Executor without a login yet: tests attach one with userSession(ctx, PARTNER, id).
+  const repo = ctx.app.get(DataSource).getRepository(Partner);
+  return repo.save(repo.create({ name, active: true }));
 }
 
 /** A logged-in user of the given role (PARTNER users need a partnerId). */

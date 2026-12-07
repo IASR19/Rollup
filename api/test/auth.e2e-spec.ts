@@ -83,20 +83,65 @@ describe('Auth and permissions baseline', () => {
     expect((await http(ctx.app, p.session).get('/auth/me')).status).toBe(401);
   });
 
-  it('deactivating a partner company locks out all of its people', async () => {
+  it('deactivating an executor locks them out; an executor has a single login', async () => {
     const partner = await createPartner(ctx);
     const a = await userSession(ctx, UserRole.PARTNER, partner.id);
-    const b = await userSession(ctx, UserRole.PARTNER, partner.id);
+    // Each executor is one person: a second login for the same executor is refused.
+    const second = await http(ctx.app, ctx.admin).post('/users').send({
+      name: 'Outra pessoa',
+      email: 'outra@e2e.test',
+      role: 'PARTNER',
+      partnerId: partner.id,
+    });
+    expect(second.status).toBe(409);
+    expect(second.body.errorCode).toBe('USER_PARTNER_TAKEN');
     await http(ctx.app, ctx.admin)
       .patch(`/partners/${partner.id}`)
       .send({ active: false })
       .expect(200);
     expect((await http(ctx.app, a.session).get('/auth/me')).status).toBe(401);
-    expect((await http(ctx.app, b.session).get('/auth/me')).status).toBe(401);
     const relog = await http(ctx.app)
       .post('/auth/login')
       .send({ email: a.email, password: 'Senha12345' });
     expect(relog.status).toBe(401);
+  });
+
+  it('creates an executor with login and optional company; companies grant no access', async () => {
+    const company = await http(ctx.app, ctx.admin)
+      .post('/companies')
+      .send({ name: 'Empresa Ficticia', document: '11.222.333/0001-81' })
+      .expect(201);
+    const created = await http(ctx.app, ctx.admin)
+      .post('/partners')
+      .send({ name: 'Pessoa PJ', email: 'pj@e2e.test', companyId: company.body.id })
+      .expect(201);
+    expect(created.body.executor).toMatchObject({
+      name: 'Pessoa PJ',
+      company: { id: company.body.id, name: 'Empresa Ficticia' },
+      login: { email: 'pj@e2e.test', status: 'PENDING' },
+    });
+    expect(created.body.accessLink.url).toContain('/acesso/');
+    // Without a company (PJ contract with the person only).
+    const solo = await http(ctx.app, ctx.admin)
+      .post('/partners')
+      .send({ name: 'Pessoa Solo', email: 'solo@e2e.test' })
+      .expect(201);
+    expect(solo.body.executor.company).toBeNull();
+    // Same e-mail twice is a conflict.
+    const dup = await http(ctx.app, ctx.admin)
+      .post('/partners')
+      .send({ name: 'Outra', email: 'solo@e2e.test' });
+    expect(dup.status).toBe(409);
+    expect(dup.body.errorCode).toBe('USER_EMAIL_TAKEN');
+    // Renaming the executor renames the login.
+    await http(ctx.app, ctx.admin)
+      .patch(`/partners/${solo.body.executor.id}`)
+      .send({ name: 'Pessoa Solo Renomeada' })
+      .expect(200);
+    const user = await http(ctx.app, ctx.admin)
+      .get(`/users/${solo.body.executor.login.userId}`)
+      .expect(200);
+    expect(user.body.name).toBe('Pessoa Solo Renomeada');
   });
 
   it('people of a deactivated company can still be edited and deactivated by the admin', async () => {
