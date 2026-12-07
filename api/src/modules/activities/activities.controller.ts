@@ -1,0 +1,126 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+
+import { Permission } from '../../common/auth/permissions';
+import { ClsUser } from '../../common/types/cls-user';
+import {
+  CurrentUser,
+  RequireAdmin,
+  RequirePermissions,
+} from '../auth/decorators/permissions.decorator';
+import { ActivitiesService } from './activities.service';
+import {
+  ActivityListQuery,
+  AssignActivitiesDto,
+  FlowDto,
+  ForecastDto,
+  TransitionDto,
+  UpdateActivityDto,
+} from './dto/activity.dto';
+
+/**
+ * Activities (Kanban cards). The service scopes every query: executors only reach their own
+ * activities, whatever ids or filters they send.
+ */
+@ApiTags('activities')
+@ApiBearerAuth()
+@Controller('activities')
+export class ActivitiesController {
+  constructor(private readonly activities: ActivitiesService) {}
+
+  /** Admin board (every executor). */
+  @Get()
+  @RequireAdmin()
+  board(@Query() q: ActivityListQuery, @CurrentUser() user: ClsUser) {
+    return this.activities.list(q, user);
+  }
+
+  /** Assigns (or unassigns) the executor of the tasks selected on the board. */
+  @Post('assign')
+  @HttpCode(200)
+  @RequireAdmin()
+  assign(@Body() dto: AssignActivitiesDto, @CurrentUser() user: ClsUser) {
+    return this.activities.assign(dto, user);
+  }
+
+  /** "Minhas atividades": the executor's own activities. */
+  @Get('mine')
+  @RequirePermissions(Permission.ASSIGNED_WORK)
+  mine(@Query() q: ActivityListQuery, @CurrentUser() user: ClsUser) {
+    return this.activities.list(q, user);
+  }
+
+  @Get('mine/summary')
+  @RequirePermissions(Permission.ASSIGNED_WORK)
+  summary(@CurrentUser() user: ClsUser) {
+    return this.activities.summary(user);
+  }
+
+  @Get(':id')
+  @RequirePermissions(Permission.ASSIGNED_WORK)
+  get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: ClsUser) {
+    return this.activities.get(id, user);
+  }
+
+  /** Start, deliver, review, client answer… (who may do what is decided by the pipeline rules). */
+  @Post(':id/transitions')
+  @HttpCode(200)
+  @RequirePermissions(Permission.ASSIGNED_WORK)
+  transition(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: TransitionDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.activities.transition(id, dto, user);
+  }
+
+  @Put(':id/forecast')
+  @RequirePermissions(Permission.ASSIGNED_WORK)
+  forecast(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ForecastDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.activities.setForecast(id, dto, user);
+  }
+
+  @Patch(':id')
+  @RequireAdmin()
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateActivityDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.activities.update(id, dto, user);
+  }
+
+  /** Releases the delivery before the previous step is approved (parallel work). */
+  @Post(':id/release')
+  @HttpCode(200)
+  @RequireAdmin()
+  release(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: ClsUser) {
+    return this.activities.release(id, user);
+  }
+
+  /** Site flow: step already completed before Rollup, not applicable, or back in the flow. */
+  @Put(':id/flow')
+  @RequireAdmin()
+  setFlow(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: FlowDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.activities.setFlow(id, dto.status, user);
+  }
+}

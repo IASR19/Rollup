@@ -1,0 +1,731 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, EntityManager } from 'typeorm';
+
+import { Permission, roleHas } from '../../common/auth/permissions';
+import { CommonErrorCodes } from '../../common/constants/error-codes';
+import {
+  BusinessException,
+  ConflictException,
+  ResourceNotFoundException,
+} from '../../common/exceptions';
+import { ClsUser, UserRole } from '../../common/types/cls-user';
+import { todaySaoPaulo } from '../../shared/helpers/business-days';
+import { withTransaction } from '../../shared/helpers/transaction';
+import { AuditService } from '../audit/audit.service';
+import { CatalogService } from '../catalog/catalog.service';
+import { FileKind } from '../files/entities/stored-file.entity';
+import { FilesService } from '../files/files.service';
+import { NotificationsService, Outbox } from '../notifications/notifications.service';
+import {
+  ACTION_LABEL,
+  ActivityState,
+  Actor,
+  availableActions,
+  DependencyTriggerValue,
+  evaluateTransition,
+  FLOW_EDITABLE_STATES,
+  FlowStatus,
+  revisionLabel,
+  STATE_LABEL,
+  TransitionAction,
+  TransitionContext,
+} from '../pipeline/pipeline.rules';
+import { PipelineSyncService } from '../projects/pipeline-sync.service';
+import { ReviewsService } from '../reviews/reviews.service';
+import { escapeLike } from '../sites/sites.service';
+import { dueDateSql, overdueSql } from './activity.sql';
+import { ActivityPlanningService } from './activity-planning.service';
+import {
+  ActivityListQuery,
+  AssignActivitiesDto,
+  BOARD_LIMIT,
+  ForecastDto,
+  TransitionDto,
+  UpdateActivityDto,
+} from './dto/activity.dto';
+
+interface CardRow {
+  id: string;
+  site_id: string;
+  site_code: string;
+  client_code: string;
+  site_name: string | null;
+  uf: string;
+  city: string | null;
+  project_id: string;
+  project_name: string;
+  nickname: string;
+  confidential: boolean;
+  dependency_trigger: DependencyTriggerValue;
+  project_deliverable_id: string;
+  deliverable_type_id: string;
+  code: string;
+  deliverable_name: string;
+  state: ActivityState;
+  revision: number;
+  rework_source: string | null;
+  partner_id: string | null;
+  partner_name: string | null;
+  planned_date: string | null;
+  replanned_date: string | null;
+  sla_due_date: string | null;
+  due_date: string | null;
+  forecast_date: string | null;
+  actual_date: string | null;
+  available_at: Date | null;
+  started_at: Date | null;
+  last_delivered_at: Date | null;
+  overdue: boolean;
+  package_ready: boolean;
+  prev_state: ActivityState | null;
+  prev_name: string | null;
+  has_submission: boolean;
+  delivery_released_at: Date | null;
+  delivery_release_source: 'AUTO' | 'MANUAL' | null;
+  first_delivered_at: Date | null;
+}
+
+interface EventRow {
+  id: string;
+  kind: string;
+  from_state: string | null;
+  to_state: string | null;
+  revision: number;
+  action: string | null;
+  reason: string | null;
+  data: Record<string, unknown> | null;
+  created_at: Date;
+  user_name: string | null;
+  user_role: string | null;
+  category: string | null;
+}
+
+const CARD_SELECT = (todayParam: string) => `
+  SELECT a.id, a.site_id, s.site_code, s.client_code, s.name AS site_name, s.uf, s.city,
+         a.project_id, pr.name AS project_name, pr.nickname, pr.confidential, pr.dependency_trigger::text AS dependency_trigger,
+         a.project_deliverable_id, a.deliverable_type_id, dt.code, dt.name AS deliverable_name,
+         a.state, a.revision, a.rework_source, a.partner_id, pa.name AS partner_name,
+         to_char(a.planned_date, 'YYYY-MM-DD') AS planned_date,
+         to_char(a.replanned_date, 'YYYY-MM-DD') AS replanned_date,
+         to_char(a.sla_due_date, 'YYYY-MM-DD') AS sla_due_date,
+         to_char(${dueDateSql()}, 'YYYY-MM-DD') AS due_date,
+         to_char(a.forecast_date, 'YYYY-MM-DD') AS forecast_date,
+         to_char(a.actual_date, 'YYYY-MM-DD') AS actual_date,
+         a.available_at, a.started_at, a.last_delivered_at, a.first_delivered_at,
+         a.delivery_released_at, a.delivery_release_source,
+         COALESCE(${overdueSql(todayParam)}, false) AS overdue,
+         s.input_package_ready_at IS NOT NULL AS package_ready,
+         prev.state AS prev_state, prev.name AS prev_name,
+         EXISTS (SELECT 1 FROM files f WHERE f.activity_id = a.id AND f.revision = a.revision AND f.kind = 'SUBMISSION'
+                   AND f.status = 'READY' AND f.deleted_at IS NULL) AS has_submission
+    FROM activities a
+    JOIN sites s ON s.id = a.site_id AND s.deleted_at IS NULL
+    JOIN projects pr ON pr.id = a.project_id
+    JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
+    JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+    LEFT JOIN partners pa ON pa.id = a.partner_id
+    LEFT JOIN LATERAL (
+      SELECT a2.state, dt2.name FROM activities a2
+        JOIN project_deliverables pd2 ON pd2.id = a2.project_deliverable_id
+        JOIN deliverable_types dt2 ON dt2.id = a2.deliverable_type_id
+       WHERE a2.site_id = a.site_id AND a2.deleted_at IS NULL AND pd2.position < pd.position
+         AND a2.state <> 'NOT_APPLICABLE'
+       ORDER BY pd2.position DESC LIMIT 1) prev ON true`;
+
+/** Who is acting, for the pipeline rules. */
+export function actorOf(user: ClsUser): Actor {
+  return {
+    isAdmin: user.role === UserRole.ADMIN,
+    canReview: roleHas(user.role, Permission.REVIEW_DECIDE),
+    partnerId: user.role === UserRole.PARTNER ? user.partnerId : null,
+  };
+}
+
+function contextOf(r: CardRow): TransitionContext {
+  return {
+    state: r.state,
+    deliverableName: r.deliverable_name,
+    partnerId: r.partner_id,
+    inputPackageReady: r.package_ready,
+    predecessor: r.prev_state
+      ? { name: r.prev_name ?? 'o documento anterior', state: r.prev_state }
+      : null,
+    dependencyTrigger: r.dependency_trigger,
+    hasSubmissionForRevision: r.has_submission,
+    deliveryReleased: r.delivery_released_at !== null,
+  };
+}
+
+@Injectable()
+export class ActivitiesService {
+  constructor(
+    @InjectDataSource() private readonly ds: DataSource,
+    private readonly sync: PipelineSyncService,
+    private readonly planning: ActivityPlanningService,
+    private readonly files: FilesService,
+    private readonly audit: AuditService,
+    private readonly catalog: CatalogService,
+    private readonly reviews: ReviewsService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  /** A card as the given user may see it (partners: nickname of confidential projects, no client). */
+  private card(r: CardRow, user: ClsUser) {
+    const partnerView = user.role === UserRole.PARTNER;
+    const hidden = partnerView && r.confidential;
+    return {
+      id: r.id,
+      site: {
+        id: r.site_id,
+        siteCode: r.site_code,
+        clientCode: r.client_code,
+        name: r.site_name,
+        uf: r.uf,
+        city: r.city,
+      },
+      project: {
+        id: r.project_id,
+        name: hidden ? r.nickname : r.project_name,
+        confidential: r.confidential,
+      },
+      projectDeliverableId: r.project_deliverable_id,
+      deliverable: { typeId: r.deliverable_type_id, code: r.code, name: r.deliverable_name },
+      state: r.state,
+      stateLabel: STATE_LABEL[r.state],
+      revision: r.revision,
+      reworkSource: r.rework_source,
+      partner: r.partner_id ? { id: r.partner_id, name: r.partner_name } : null,
+      plannedDate: r.planned_date,
+      replannedDate: r.replanned_date,
+      slaDueDate: r.sla_due_date,
+      dueDate: r.due_date,
+      forecastDate: r.forecast_date,
+      actualDate: r.actual_date,
+      availableAt: r.available_at,
+      startedAt: r.started_at,
+      lastDeliveredAt: r.last_delivered_at,
+      overdue: r.overdue,
+      packageReady: r.package_ready,
+      hasSubmission: r.has_submission,
+      deliveryReleased: r.delivery_released_at !== null,
+      deliveryReleasedAt: r.delivery_released_at,
+      deliveryReleaseSource: r.delivery_release_source,
+      /** The step this one waits for while the delivery is not released. */
+      blockedBy: r.delivery_released_at === null ? r.prev_name : null,
+      actions: availableActions(contextOf(r), actorOf(user)),
+    };
+  }
+
+  private filters(q: ActivityListQuery, user: ClsUser, params: unknown[]) {
+    const p = (v: unknown) => `$${params.push(v)}`;
+    const where = ['a.deleted_at IS NULL'];
+    if (user.role === UserRole.PARTNER) {
+      // Server-side isolation: a partner only ever reaches its own company's activities.
+      where.push(`a.partner_id = ${p(user.partnerId)}`, 'pr.active = true');
+    } else if (q.partnerId === 'none') where.push('a.partner_id IS NULL');
+    else if (q.partnerId) where.push(`a.partner_id = ${p(q.partnerId)}`);
+    if (q.projectId) where.push(`a.project_id = ${p(q.projectId)}`);
+    if (q.projectDeliverableId)
+      where.push(`a.project_deliverable_id = ${p(q.projectDeliverableId)}`);
+    if (q.deliverableTypeId) where.push(`a.deliverable_type_id = ${p(q.deliverableTypeId)}`);
+    if (q.state) where.push(`a.state = ${p(q.state)}`);
+    if (q.uf) where.push(`s.uf = ${p(q.uf.toUpperCase())}`);
+    if (q.targetId) where.push(`s.target_id = ${p(q.targetId)}`);
+    // Open work includes steps waiting for release: they can be started early.
+    if (q.open) where.push(`a.state IN ('BLOCKED','TODO','IN_PROGRESS')`);
+    if (q.search) {
+      const term = p(`%${escapeLike(q.search.trim())}%`);
+      where.push(
+        `(s.client_code ILIKE ${term} OR s.site_code ILIKE ${term} OR s.name ILIKE ${term} OR s.city ILIKE ${term})`,
+      );
+    }
+    return where;
+  }
+
+  async list(q: ActivityListQuery, user: ClsUser) {
+    const params: unknown[] = [todaySaoPaulo()];
+    const where = this.filters(q, user, params);
+    if (q.overdue) where.push(overdueSql('$1'));
+    const rows: CardRow[] = await this.ds.query(
+      `${CARD_SELECT('$1')}
+        WHERE ${where.join(' AND ')}
+        ORDER BY ${dueDateSql()} ASC NULLS LAST, s.client_code ASC, pd.position ASC
+        LIMIT ${BOARD_LIMIT + 1}`,
+      params,
+    );
+    const truncated = rows.length > BOARD_LIMIT;
+    return {
+      items: rows.slice(0, BOARD_LIMIT).map((r) => this.card(r, user)),
+      truncated,
+      limit: BOARD_LIMIT,
+      ...(user.role === UserRole.ADMIN ? { unassigned: await this.unassignedCount(q, user) } : {}),
+    };
+  }
+
+  /** Open tasks with no executor yet, with the board filters except the executor one. */
+  private async unassignedCount(q: ActivityListQuery, user: ClsUser) {
+    const params: unknown[] = [];
+    const where = this.filters({ ...q, partnerId: undefined, open: true }, user, params);
+    const rows: { n: number }[] = await this.ds.query(
+      `SELECT COUNT(*)::int AS n FROM activities a
+         JOIN sites s ON s.id = a.site_id
+        WHERE ${where.join(' AND ')} AND a.partner_id IS NULL`,
+      params,
+    );
+    return rows[0]?.n ?? 0;
+  }
+
+  async assign(dto: AssignActivitiesDto, user: ClsUser) {
+    const outbox: Outbox = [];
+    const ids = [...new Set(dto.activityIds)];
+    const result = await withTransaction(this.ds, async (manager) => {
+      const owned: { n: number }[] = await manager.query(
+        `SELECT COUNT(*)::int AS n FROM activities WHERE id = ANY($1) AND project_id = $2 AND deleted_at IS NULL`,
+        [ids, dto.projectId],
+      );
+      if ((owned[0]?.n ?? 0) !== ids.length)
+        throw new BusinessException(
+          CommonErrorCodes.VALIDATION_FAILED,
+          'Algumas tarefas selecionadas não existem mais ou são de outro projeto. Atualize o quadro.',
+        );
+      const res = await this.planning.assignPartner(
+        manager,
+        { activityIds: ids },
+        dto.partnerId,
+        user.id,
+        outbox,
+      );
+      await this.audit.record(
+        'activities.assign',
+        'project',
+        dto.projectId,
+        { partnerId: dto.partnerId, ...res },
+        manager,
+      );
+      return res;
+    });
+    await this.notifications.flush(outbox);
+    return result;
+  }
+
+  /** Counters for the partner's home: what needs action and what is late. */
+  async summary(user: ClsUser) {
+    const params: unknown[] = [todaySaoPaulo()];
+    const where = this.filters({}, user, params);
+    const rows: { state: ActivityState; n: number; overdue: number; rework: number }[] =
+      await this.ds.query(
+        `SELECT a.state, COUNT(*)::int AS n, COUNT(*) FILTER (WHERE ${overdueSql('$1')})::int AS overdue,
+              COUNT(*) FILTER (WHERE a.rework_source IS NOT NULL AND a.state IN ('TODO','IN_PROGRESS'))::int AS rework
+         FROM activities a JOIN sites s ON s.id = a.site_id AND s.deleted_at IS NULL JOIN projects pr ON pr.id = a.project_id
+        WHERE ${where.join(' AND ')}
+        GROUP BY a.state`,
+        params,
+      );
+    const byState = Object.fromEntries(rows.map((r) => [r.state, r.n])) as Partial<
+      Record<ActivityState, number>
+    >;
+    return {
+      byState,
+      overdue: rows.reduce((s, r) => s + r.overdue, 0),
+      rework: rows.reduce((s, r) => s + r.rework, 0),
+    };
+  }
+
+  private async loadCard(
+    id: string,
+    user: ClsUser,
+    manager: EntityManager = this.ds.manager,
+    lock = false,
+  ) {
+    if (lock) await manager.query(`SELECT id FROM activities WHERE id = $1 FOR UPDATE`, [id]);
+    const params: unknown[] = [todaySaoPaulo(), id];
+    const where = this.filters({}, user, params);
+    const rows: CardRow[] = await manager.query(
+      `${CARD_SELECT('$1')} WHERE a.id = $2 AND ${where.join(' AND ')}`,
+      params,
+    );
+    // Partners get the same 404 for "does not exist" and "belongs to another company".
+    if (!rows[0]) throw new ResourceNotFoundException('Atividade');
+    return rows[0];
+  }
+
+  async get(id: string, user: ClsUser) {
+    const row = await this.loadCard(id, user);
+    const partnerView = user.role === UserRole.PARTNER;
+    const [submissions, inputPackage, events, categories, pipeline] = await Promise.all([
+      this.files.list({ activityId: id, kind: FileKind.SUBMISSION }, partnerView),
+      this.files.list(
+        { siteId: row.site_id, kind: FileKind.INPUT_PACKAGE, packageFor: id },
+        partnerView,
+      ),
+      this.ds.query<EventRow[]>(
+        `SELECT e.id, e.kind, e.from_state, e.to_state, e.revision, e.action, e.reason, e.data, e.created_at,
+                u.name AS user_name, u.role AS user_role, rc.name AS category
+           FROM activity_events e
+           LEFT JOIN users u ON u.id = e.created_by
+           LEFT JOIN rejection_categories rc ON rc.id = e.rejection_category_id
+          WHERE e.activity_id = $1
+          ORDER BY e.created_at DESC, e.id
+          LIMIT 300`,
+        [id],
+      ),
+      this.ds.query<{ id: string; name: string }[]>(
+        `SELECT id, name FROM rejection_categories WHERE project_id = $1 AND active = true AND deleted_at IS NULL ORDER BY position, name`,
+        [row.project_id],
+      ),
+      this.ds.query<
+        { id: string; state: ActivityState; code: string; name: string; revision: number }[]
+      >(
+        `SELECT a.id, a.state, dt.code, dt.name, a.revision FROM activities a
+           JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
+           JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+          WHERE a.site_id = $1 AND a.deleted_at IS NULL ORDER BY pd.position`,
+        [row.site_id],
+      ),
+    ]);
+    return {
+      ...this.card(row, user),
+      // The rest of the site pipeline (state only) so the partner knows what comes before/after.
+      pipeline: pipeline.map((p) => ({
+        id: p.id,
+        code: p.code,
+        name: p.name,
+        state: p.state,
+        stateLabel: STATE_LABEL[p.state],
+      })),
+      submissions,
+      inputPackage,
+      rejectionCategories: user.role === UserRole.ADMIN ? categories : [],
+      allowedExtensions: (await this.catalog.settings()).allowedExtensions,
+      reviews: await this.reviews.listFor(id, partnerView),
+      // Reviewer-only: checklist to answer and attachments not yet tied to a decision.
+      checklist:
+        user.role === UserRole.ADMIN
+          ? await this.reviews.checklistFor(row.project_id, row.deliverable_type_id)
+          : [],
+      // Admin: named slots to file task attachments under.
+      attachmentFields:
+        user.role === UserRole.ADMIN
+          ? await this.ds.query<{ id: string; name: string }[]>(
+              `SELECT id, name FROM attachment_fields WHERE project_id = $1 AND active = true AND deleted_at IS NULL ORDER BY position, name`,
+              [row.project_id],
+            )
+          : [],
+      pendingAttachments:
+        user.role === UserRole.ADMIN
+          ? await this.files.list({
+              activityId: id,
+              kind: FileKind.REVIEW_ATTACHMENT,
+              unlinked: true,
+            })
+          : [],
+      history: events.map((e) => ({
+        id: e.id,
+        kind: e.kind,
+        fromState: e.from_state,
+        toState: e.to_state,
+        revision: e.revision,
+        action: e.action,
+        reason: e.reason,
+        category: e.category,
+        // Partners never see other companies (reassignment data) nor internal user names.
+        data: partnerView && e.kind === 'ASSIGN' ? null : e.data,
+        createdAt: e.created_at,
+        userName:
+          partnerView && e.user_role !== 'PARTNER'
+            ? e.user_name
+              ? 'Equipe Rollup'
+              : null
+            : e.user_name,
+      })),
+    };
+  }
+
+  async transition(id: string, dto: TransitionDto, user: ClsUser) {
+    const outbox: Outbox = [];
+    const result = await withTransaction(this.ds, async (manager) => {
+      const row = await this.loadCard(id, user, manager, true);
+      if (row.state !== dto.expectedState)
+        throw new ConflictException(
+          CommonErrorCodes.STALE_STATE,
+          `Esta atividade mudou para "${STATE_LABEL[row.state]}" enquanto você olhava. Atualize a tela.`,
+          { state: row.state },
+        );
+      if (dto.rejectionCategoryId) {
+        const ok: unknown[] = await manager.query(
+          `SELECT 1 FROM rejection_categories WHERE id = $1 AND project_id = $2 AND deleted_at IS NULL`,
+          [dto.rejectionCategoryId, row.project_id],
+        );
+        if (!ok.length)
+          throw new BusinessException(
+            CommonErrorCodes.VALIDATION_FAILED,
+            'Categoria de reprovação inválida.',
+          );
+      }
+      const res = evaluateTransition(dto.action, contextOf(row), actorOf(user), dto);
+      if (!res.ok) throw new BusinessException(CommonErrorCodes[res.code], res.message);
+
+      const today = todaySaoPaulo();
+      const set: string[] = ['state = $2', 'updated_at = now()', 'updated_by = $3'];
+      const params: unknown[] = [id, res.to, user.id];
+      switch (dto.action) {
+        case TransitionAction.START:
+          set.push('started_at = COALESCE(started_at, now())');
+          break;
+        case TransitionAction.DELIVER:
+          set.push(
+            'first_delivered_at = COALESCE(first_delivered_at, now())',
+            'last_delivered_at = now()',
+            'rework_source = NULL',
+          );
+          break;
+        case TransitionAction.APPROVE:
+          set.push(
+            'approved_at = now()',
+            `actual_date = COALESCE(actual_date, $${params.push(today)}::date)`,
+          );
+          break;
+        case TransitionAction.SEND_TO_CLIENT:
+          set.push('sent_at = now()');
+          break;
+        case TransitionAction.CLIENT_APPROVE:
+          set.push('client_approved_at = now()');
+          break;
+        case TransitionAction.REJECT:
+        case TransitionAction.CLIENT_RETURN:
+          // Back to work on a new revision: the completion date is no longer valid.
+          set.push(
+            'revision = revision + 1',
+            `rework_source = $${params.push(res.reworkSource)}`,
+            'actual_date = NULL',
+            'approved_at = NULL',
+          );
+          break;
+        default:
+          break;
+      }
+      await manager.query(`UPDATE activities SET ${set.join(', ')} WHERE id = $1`, params);
+      await manager.query(
+        `INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, from_state, to_state, revision, action,
+                                      reason, rejection_category_id, data, created_by)
+         VALUES ($1, $2, $3, $4, 'STATE', $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [
+          id,
+          row.project_id,
+          row.site_id,
+          row.partner_id,
+          row.state,
+          res.to,
+          row.revision,
+          dto.action,
+          dto.reason ?? null,
+          dto.rejectionCategoryId ?? null,
+          res.revisionIncrement ? { newRevision: row.revision + 1 } : null,
+          user.id,
+        ],
+      );
+      await this.reviews.record(manager, row, dto.action, dto, user.id);
+      await this.announce(manager, row, dto, user, outbox);
+      // Unblocks the next deliverable / refreshes the site stage.
+      await this.sync.syncSites(manager, [row.site_id], user.id);
+      await this.audit.record(
+        'activity.transition',
+        'activity',
+        id,
+        { action: dto.action, from: row.state, to: res.to, revision: row.revision },
+        manager,
+      );
+      return { id, action: dto.action, label: ACTION_LABEL[dto.action] };
+    });
+    await this.notifications.flush(outbox);
+    return { ...result, activity: await this.get(id, user) };
+  }
+
+  /** Who hears about a transition: deliveries → admins; decisions → the partner (rework also by e-mail). */
+  private async announce(
+    manager: EntityManager,
+    row: CardRow,
+    dto: TransitionDto,
+    user: ClsUser,
+    outbox: Outbox,
+  ) {
+    const what = `${row.site_code} · ${row.deliverable_name} (${revisionLabel(row.revision)})`;
+    const partnerLink = `/parceiro/atividades/${row.id}`;
+    switch (dto.action) {
+      case TransitionAction.DELIVER:
+        await this.notifications.notifyAdmins(
+          manager,
+          {
+            kind: 'DELIVERED',
+            title: 'Nova entrega para revisar',
+            body: `${what} — ${row.partner_name ?? 'parceiro'}`,
+            link: `/admin/atividades/${row.id}`,
+          },
+          undefined,
+          user.id,
+        );
+        break;
+      case TransitionAction.REJECT:
+      case TransitionAction.CLIENT_RETURN:
+        await this.notifications.notifyPartner(
+          manager,
+          row.partner_id,
+          {
+            kind: 'REWORK',
+            title:
+              dto.action === TransitionAction.REJECT
+                ? 'Entrega reprovada'
+                : 'Documento devolvido pelo cliente',
+            body: `${what}: ${dto.reason ?? ''}\nEnvie a ${revisionLabel(row.revision + 1)}.`,
+            link: partnerLink,
+          },
+          outbox,
+        );
+        break;
+      case TransitionAction.APPROVE:
+      case TransitionAction.CLIENT_APPROVE:
+        await this.notifications.notifyPartner(manager, row.partner_id, {
+          kind: 'APPROVED',
+          title:
+            dto.action === TransitionAction.APPROVE ? 'Entrega aprovada' : 'Aprovado pelo cliente',
+          body: what,
+          link: partnerLink,
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Partner's own delivery forecast (or the admin on its behalf). */
+  async setForecast(id: string, dto: ForecastDto, user: ClsUser) {
+    await withTransaction(this.ds, async (manager) => {
+      const row = await this.loadCard(id, user, manager, true);
+      if (!['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(row.state))
+        throw new BusinessException(
+          CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+          'A previsão só pode ser informada para atividades a fazer ou em execução.',
+        );
+      if (row.forecast_date === dto.forecastDate) return;
+      await manager.query(
+        `UPDATE activities SET forecast_date = $2, updated_at = now(), updated_by = $3 WHERE id = $1`,
+        [id, dto.forecastDate, user.id],
+      );
+      await manager.query(
+        `INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, revision, action, reason, data, created_by)
+         VALUES ($1, $2, $3, $4, 'FORECAST', $5, 'FORECAST', $6, $7, $8)`,
+        [
+          id,
+          row.project_id,
+          row.site_id,
+          row.partner_id,
+          row.revision,
+          dto.note ?? null,
+          { from: row.forecast_date, to: dto.forecastDate },
+          user.id,
+        ],
+      );
+    });
+    return this.get(id, user);
+  }
+
+  /**
+   * Releases the delivery by hand before the previous step is approved (parallel work). The step
+   * becomes A fazer (if not started) and its SLA clock starts once the input package is ready.
+   */
+  async release(id: string, user: ClsUser) {
+    await withTransaction(this.ds, async (manager) => {
+      const row = await this.loadCard(id, user, manager, true);
+      if (row.delivery_released_at) return;
+      if (!['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(row.state))
+        throw new BusinessException(
+          CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+          `Não há entrega a liberar em "${STATE_LABEL[row.state]}".`,
+        );
+      await this.planning.release(manager, [id], user.id);
+      await this.audit.record('activity.release', 'activity', id, undefined, manager);
+    });
+    return this.get(id, user);
+  }
+
+  async setFlow(id: string, status: FlowStatus, user: ClsUser) {
+    await withTransaction(this.ds, async (manager) => {
+      const row = await this.loadCard(id, user, manager, true);
+      if (row.first_delivered_at || !FLOW_EDITABLE_STATES.includes(row.state))
+        throw new BusinessException(
+          CommonErrorCodes.FLOW_NOT_EDITABLE,
+          'Esta etapa já teve entrega: ela não pode mais sair do fluxo do site.',
+        );
+      await this.planning.applyFlow(manager, [id], status, user.id);
+      await this.audit.record('activity.flow', 'activity', id, { status }, manager);
+    });
+    return this.get(id, user);
+  }
+
+  /** Admin planning of a single activity (dates, completion date, executor). */
+  async update(id: string, dto: UpdateActivityDto, user: ClsUser) {
+    const outbox: Outbox = [];
+    await withTransaction(this.ds, async (manager) => {
+      const row = await this.loadCard(id, user, manager, true);
+      const scope = { siteIds: [row.site_id], projectDeliverableId: row.project_deliverable_id };
+      if (dto.partnerId !== undefined) {
+        if (!['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(row.state))
+          throw new BusinessException(
+            CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+            'Depois da entrega não é possível trocar o executor.',
+          );
+        await this.planning.assignPartner(
+          manager,
+          { activityIds: [id] },
+          dto.partnerId,
+          user.id,
+          outbox,
+        );
+      }
+      if (dto.plannedDate !== undefined || dto.replannedDate !== undefined)
+        await this.planning.setDates(
+          manager,
+          scope,
+          { plannedDate: dto.plannedDate, replannedDate: dto.replannedDate },
+          user.id,
+        );
+      if (dto.actualDate !== undefined && dto.actualDate !== row.actual_date) {
+        if (
+          dto.actualDate &&
+          !['APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'].includes(row.state)
+        )
+          throw new BusinessException(
+            CommonErrorCodes.VALIDATION_FAILED,
+            'A data real só existe depois da aprovação interna.',
+          );
+        await manager.query(
+          `UPDATE activities SET actual_date = $2, updated_at = now(), updated_by = $3 WHERE id = $1`,
+          [id, dto.actualDate, user.id],
+        );
+        await manager.query(
+          `INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, revision, action, data, created_by)
+           VALUES ($1, $2, $3, $4, 'DATES', $5, 'ACTUAL', $6, $7)`,
+          [
+            id,
+            row.project_id,
+            row.site_id,
+            row.partner_id,
+            row.revision,
+            { actual: [row.actual_date, dto.actualDate] },
+            user.id,
+          ],
+        );
+      }
+      await this.audit.record(
+        'activity.update',
+        'activity',
+        id,
+        { fields: Object.keys(dto) },
+        manager,
+      );
+    });
+    await this.notifications.flush(outbox);
+    return this.get(id, user);
+  }
+}

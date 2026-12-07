@@ -1,0 +1,490 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
+import { DataSource, EntityManager } from 'typeorm';
+
+import { CommonErrorCodes } from '../../common/constants/error-codes';
+import {
+  BusinessException,
+  ResourceNotFoundException,
+  UnauthorizedOperationException,
+} from '../../common/exceptions';
+import { ClsUser, UserRole } from '../../common/types/cls-user';
+import { withTransaction } from '../../shared/helpers/transaction';
+import { AuditService } from '../audit/audit.service';
+import { CatalogService } from '../catalog/catalog.service';
+import { standardFileName } from '../pipeline/pipeline.rules';
+import { CompleteUploadDto, StartUploadDto } from './dto/file.dto';
+import { FileKind, FileStatus, StoredFile } from './entities/stored-file.entity';
+import { DOWNLOAD_URL_SECONDS, STORAGE_DRIVER, StorageDriver } from './storage/storage.driver';
+
+const MB = 1024 * 1024;
+
+/** 16 MB parts (≤ 128 parts for 2 GB); bigger when needed to stay far below S3's 10 000. */
+export function partSizeFor(size: number) {
+  return Math.max(16 * MB, Math.ceil(size / 9000 / MB) * MB);
+}
+
+export function extensionOf(fileName: string) {
+  const m = /\.([A-Za-z0-9]{1,10})$/.exec(fileName);
+  return m ? m[1].toLowerCase() : '';
+}
+
+/** Storage key segment: ASCII, no separators. */
+function safeName(fileName: string) {
+  return (
+    fileName
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .replace(/[^A-Za-z0-9._-]+/g, '_')
+      .replace(/^[._]+/, '')
+      .slice(-120) || 'arquivo'
+  );
+}
+
+export interface FileView {
+  id: string;
+  kind: FileKind;
+  name: string;
+  originalName: string;
+  extension: string;
+  sizeBytes: number;
+  revision: number | null;
+  note: string | null;
+  uploadedAt: Date | null;
+  uploadedBy: string | null;
+  /** Input package: named slot (null = "Outros") and the task it is restricted to (null = whole site). */
+  field?: { id: string; name: string } | null;
+  activity?: { id: string; deliverableName: string } | null;
+}
+
+@Injectable()
+export class FilesService {
+  private readonly logger = new Logger(FilesService.name);
+
+  constructor(
+    @InjectDataSource() private readonly ds: DataSource,
+    @Inject(STORAGE_DRIVER) private readonly storage: StorageDriver,
+    private readonly catalog: CatalogService,
+    private readonly audit: AuditService,
+  ) {}
+
+  private repo(manager?: EntityManager) {
+    return (manager ?? this.ds.manager).getRepository(StoredFile);
+  }
+
+  private storageError(error: unknown): never {
+    this.logger.error(`storage failure: ${(error as Error)?.message}`);
+    throw new BusinessException(
+      CommonErrorCodes.STORAGE_UNAVAILABLE,
+      'O armazenamento de arquivos não respondeu. Tente de novo em instantes.',
+    );
+  }
+
+  /** Activity as seen for file rules (null when it does not exist or the partner may not see it). */
+  private async activityFor(manager: EntityManager, activityId: string, user: ClsUser) {
+    const rows: {
+      id: string;
+      site_id: string;
+      partner_id: string | null;
+      state: string;
+      revision: number;
+      site_code: string;
+      code: string;
+    }[] = await manager.query(
+      `SELECT a.id, a.site_id, a.partner_id, a.state, a.revision, s.site_code, dt.code
+         FROM activities a JOIN sites s ON s.id = a.site_id JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+        WHERE a.id = $1 AND a.deleted_at IS NULL`,
+      [activityId],
+    );
+    const a = rows[0];
+    if (!a) return null;
+    if (user.role !== UserRole.ADMIN && a.partner_id !== user.partnerId) return null;
+    return a;
+  }
+
+  async startUpload(dto: StartUploadDto, user: ClsUser) {
+    const settings = await this.catalog.settings();
+    const ext = extensionOf(dto.fileName);
+    if (!ext || !settings.allowedExtensions.includes(ext))
+      throw new BusinessException(
+        CommonErrorCodes.FILE_TYPE_NOT_ALLOWED,
+        `Tipo de arquivo não aceito. Use: ${settings.allowedExtensions.join(', ')}.`,
+      );
+
+    let siteId: string;
+    let activityId: string | null = null;
+    let revision: number | null = null;
+    let kind: FileKind;
+    let fieldId: string | null = null;
+    if (dto.purpose === 'INPUT_PACKAGE') {
+      if (user.role !== UserRole.ADMIN)
+        throw new UnauthorizedOperationException('Só o administrador monta o pacote de entrada.');
+      const site: { project_id: string }[] = await this.ds.query(
+        `SELECT project_id FROM sites WHERE id = $1 AND deleted_at IS NULL`,
+        [dto.siteId],
+      );
+      if (!site.length) throw new ResourceNotFoundException('Site');
+      siteId = dto.siteId!;
+      kind = FileKind.INPUT_PACKAGE;
+      if (dto.activityId) {
+        // Attachment for one task only (e.g. the old project for the PPI).
+        const own: unknown[] = await this.ds.query(
+          `SELECT 1 FROM activities WHERE id = $1 AND site_id = $2 AND deleted_at IS NULL`,
+          [dto.activityId, siteId],
+        );
+        if (!own.length) throw new ResourceNotFoundException('Atividade');
+        activityId = dto.activityId;
+      }
+      if (dto.fieldId) {
+        const field: unknown[] = await this.ds.query(
+          `SELECT 1 FROM attachment_fields WHERE id = $1 AND project_id = $2 AND active = true AND deleted_at IS NULL`,
+          [dto.fieldId, site[0].project_id],
+        );
+        if (!field.length)
+          throw new BusinessException(
+            CommonErrorCodes.VALIDATION_FAILED,
+            'Campo de anexo inválido para este projeto.',
+          );
+        fieldId = dto.fieldId;
+      }
+    } else if (dto.purpose === 'REVIEW_ATTACHMENT') {
+      // Marked-up file of the reviewer; linked to the review when the decision is registered.
+      if (user.role !== UserRole.ADMIN)
+        throw new UnauthorizedOperationException('Só a revisão interna anexa arquivos à revisão.');
+      const a = await this.activityFor(this.ds.manager, dto.activityId!, user);
+      if (!a) throw new ResourceNotFoundException('Atividade');
+      if (!['DELIVERED', 'IN_REVIEW', 'SENT_TO_CLIENT'].includes(a.state))
+        throw new BusinessException(
+          CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+          'Anexos de revisão só podem ser enviados com a entrega em revisão ou com o cliente.',
+        );
+      siteId = a.site_id;
+      activityId = a.id;
+      revision = a.revision;
+      kind = FileKind.REVIEW_ATTACHMENT;
+    } else {
+      const a = await this.activityFor(this.ds.manager, dto.activityId!, user);
+      if (!a) throw new ResourceNotFoundException('Atividade');
+      if (a.state !== 'IN_PROGRESS')
+        throw new BusinessException(
+          CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+          'Envie arquivos com a atividade em andamento (inicie a atividade antes).',
+        );
+      siteId = a.site_id;
+      activityId = a.id;
+      revision = a.revision;
+      kind = FileKind.SUBMISSION;
+    }
+
+    const id = randomUUID();
+    const contentType = dto.contentType || 'application/octet-stream';
+    const key = `sites/${siteId}/${kind.toLowerCase()}/${id}/${safeName(dto.fileName)}`;
+    const partSize = partSizeFor(dto.size);
+    let uploadId: string;
+    try {
+      uploadId = await this.storage.createMultipart(key, contentType);
+    } catch (error) {
+      this.storageError(error);
+    }
+    await this.repo().insert({
+      id,
+      kind,
+      status: FileStatus.UPLOADING,
+      siteId,
+      activityId,
+      revision,
+      fieldId,
+      partnerId: user.role === UserRole.PARTNER ? user.partnerId : null,
+      originalName: dto.fileName,
+      displayName: dto.fileName,
+      extension: ext,
+      contentType,
+      sizeBytes: dto.size,
+      storageKey: key,
+      uploadId,
+      partSize,
+      note: dto.note ?? null,
+      createdBy: user.id,
+    });
+    return { fileId: id, partSize, partCount: Math.ceil(dto.size / partSize) };
+  }
+
+  /** The uploader (or an admin) drives an unfinished upload. */
+  private async pending(fileId: string, user: ClsUser) {
+    const file = await this.repo().findOneBy({ id: fileId });
+    if (!file || file.status !== FileStatus.UPLOADING || !file.uploadId)
+      throw new ResourceNotFoundException('Envio');
+    if (file.createdBy !== user.id && user.role !== UserRole.ADMIN)
+      throw new ResourceNotFoundException('Envio');
+    return file;
+  }
+
+  async partUrls(fileId: string, partNumbers: number[], user: ClsUser) {
+    const file = await this.pending(fileId, user);
+    const partCount = Math.ceil(file.sizeBytes / file.partSize!);
+    if (partNumbers.some((n) => n > partCount))
+      throw new BusinessException(CommonErrorCodes.UPLOAD_INVALID, 'Parte fora do arquivo.');
+    try {
+      const urls = await Promise.all(
+        partNumbers.map(async (n) => ({
+          partNumber: n,
+          url: await this.storage.presignPart(file.storageKey, file.uploadId!, n),
+        })),
+      );
+      return { parts: urls };
+    } catch (error) {
+      this.storageError(error);
+    }
+  }
+
+  /** Parts already stored (resume after a dropped connection). */
+  async uploadedParts(fileId: string, user: ClsUser) {
+    const file = await this.pending(fileId, user);
+    try {
+      const parts = await this.storage.listParts(file.storageKey, file.uploadId!);
+      return {
+        partSize: file.partSize,
+        partCount: Math.ceil(file.sizeBytes / file.partSize!),
+        parts,
+      };
+    } catch (error) {
+      this.storageError(error);
+    }
+  }
+
+  async complete(fileId: string, dto: CompleteUploadDto, user: ClsUser) {
+    const file = await this.pending(fileId, user);
+    const partCount = Math.ceil(file.sizeBytes / file.partSize!);
+    const numbers = new Set(dto.parts.map((p) => p.partNumber));
+    if (numbers.size !== partCount || [...numbers].some((n) => n > partCount))
+      throw new BusinessException(
+        CommonErrorCodes.UPLOAD_INVALID,
+        'Ainda faltam partes do arquivo. Continue o envio.',
+      );
+
+    try {
+      await this.storage.completeMultipart(file.storageKey, file.uploadId!, dto.parts);
+    } catch (error) {
+      this.logger.warn(`complete failed for ${file.id}: ${(error as Error)?.message}`);
+      throw new BusinessException(
+        CommonErrorCodes.UPLOAD_INVALID,
+        'Não foi possível juntar as partes do arquivo. Continue o envio.',
+      );
+    }
+    const stored = await this.storage.head(file.storageKey).catch(() => null);
+    if (stored !== file.sizeBytes)
+      throw new BusinessException(
+        CommonErrorCodes.UPLOAD_INVALID,
+        'O arquivo recebido não tem o tamanho esperado. Envie de novo.',
+      );
+
+    await withTransaction(this.ds, async (manager) => {
+      let displayName = file.originalName;
+      if (file.kind === FileKind.SUBMISSION) {
+        // The revision must still be the one being worked on (no review happened meanwhile).
+        const rows: { state: string; revision: number; site_code: string; code: string }[] =
+          await manager.query(
+            `SELECT a.state, a.revision, s.site_code, dt.code FROM activities a
+             JOIN sites s ON s.id = a.site_id JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+            WHERE a.id = $1 FOR UPDATE OF a`,
+            [file.activityId],
+          );
+        const a = rows[0];
+        if (!a || a.revision !== file.revision || a.state !== 'IN_PROGRESS')
+          throw new BusinessException(
+            CommonErrorCodes.STALE_STATE,
+            'A atividade mudou durante o envio (revisão ou situação). Envie o arquivo de novo.',
+          );
+        const base = standardFileName(a.site_code, a.code, a.revision, file.extension);
+        const taken: { display_name: string }[] = await manager.query(
+          `SELECT display_name FROM files WHERE activity_id = $1 AND revision = $2 AND status = 'READY' AND deleted_at IS NULL`,
+          [file.activityId, file.revision],
+        );
+        const names = new Set(taken.map((t) => t.display_name));
+        displayName = base;
+        for (let i = 2; names.has(displayName); i++)
+          displayName = base.replace(/(\.[^.]+)$/, `_${i}$1`);
+      }
+      await manager.getRepository(StoredFile).update(file.id, {
+        status: FileStatus.READY,
+        uploadId: null,
+        displayName,
+        uploadedAt: new Date(),
+        updatedBy: user.id,
+      });
+      await this.audit.record(
+        'file.upload',
+        'file',
+        file.id,
+        {
+          kind: file.kind,
+          siteId: file.siteId,
+          activityId: file.activityId,
+          revision: file.revision,
+          size: file.sizeBytes,
+        },
+        manager,
+      );
+    });
+    return this.view(await this.repo().findOneByOrFail({ id: file.id }), null);
+  }
+
+  async abort(fileId: string, user: ClsUser) {
+    const file = await this.pending(fileId, user);
+    await this.storage.abortMultipart(file.storageKey, file.uploadId!).catch(() => undefined);
+    await this.repo().update(file.id, {
+      deletedAt: new Date(),
+      deletedBy: user.id,
+      uploadId: null,
+    });
+  }
+
+  /** May this user download this file? Partners: only what belongs to their company's work. */
+  private async canSee(file: StoredFile, user: ClsUser) {
+    if (user.role === UserRole.ADMIN) return true;
+    if (user.role !== UserRole.PARTNER || !user.partnerId) return false;
+    if (file.kind === FileKind.INPUT_PACKAGE && !file.activityId) {
+      // Site-wide material: any executor with a task on the site.
+      const rows: unknown[] = await this.ds.query(
+        `SELECT 1 FROM activities WHERE site_id = $1 AND partner_id = $2 AND deleted_at IS NULL LIMIT 1`,
+        [file.siteId, user.partnerId],
+      );
+      return rows.length > 0;
+    }
+    // Review attachments become visible to the partner only once the decision is registered.
+    if (file.kind === FileKind.REVIEW_ATTACHMENT && !file.reviewId) return false;
+    const rows: unknown[] = await this.ds.query(
+      `SELECT 1 FROM activities WHERE id = $1 AND partner_id = $2 AND deleted_at IS NULL`,
+      [file.activityId, user.partnerId],
+    );
+    return rows.length > 0;
+  }
+
+  async download(fileId: string, user: ClsUser) {
+    const file = await this.repo().findOneBy({ id: fileId });
+    // Same answer for "does not exist" and "not yours": no probing of other partners' files.
+    if (!file || file.status !== FileStatus.READY || !(await this.canSee(file, user)))
+      throw new ResourceNotFoundException('Arquivo');
+    let url: string;
+    try {
+      url = await this.storage.presignDownload(
+        file.storageKey,
+        file.displayName,
+        file.contentType,
+        DOWNLOAD_URL_SECONDS,
+      );
+    } catch (error) {
+      this.storageError(error);
+    }
+    await this.audit.record('file.download', 'file', file.id, {
+      kind: file.kind,
+      siteId: file.siteId,
+    });
+    return { url, name: file.displayName, expiresInSeconds: DOWNLOAD_URL_SECONDS };
+  }
+
+  async remove(fileId: string, user: ClsUser) {
+    const file = await this.repo().findOneBy({ id: fileId });
+    if (!file) throw new ResourceNotFoundException('Arquivo');
+    // Logical delete only: the object stays in the bucket (spec: nothing is really deleted).
+    await this.repo().update(file.id, { deletedAt: new Date(), deletedBy: user.id });
+    await this.audit.record('file.delete', 'file', file.id, {
+      kind: file.kind,
+      siteId: file.siteId,
+      name: file.displayName,
+    });
+  }
+
+  view(f: StoredFile, uploadedBy: string | null): FileView {
+    return {
+      id: f.id,
+      kind: f.kind,
+      name: f.displayName,
+      originalName: f.originalName,
+      extension: f.extension,
+      sizeBytes: f.sizeBytes,
+      revision: f.revision,
+      note: f.note,
+      uploadedAt: f.uploadedAt,
+      uploadedBy,
+    };
+  }
+
+  /** Ready files of a site and/or activity, newest first, with the uploader name. */
+  async list(
+    filter: {
+      siteId?: string;
+      activityId?: string;
+      kind?: FileKind;
+      unlinked?: boolean;
+      /** Input package seen from a task: site-wide files plus the ones of this task. */
+      packageFor?: string;
+    },
+    partnerViewer = false,
+  ): Promise<FileView[]> {
+    const where = [`f.status = 'READY'`, 'f.deleted_at IS NULL'];
+    const params: unknown[] = [];
+    if (filter.siteId) where.push(`f.site_id = $${params.push(filter.siteId)}`);
+    if (filter.activityId) where.push(`f.activity_id = $${params.push(filter.activityId)}`);
+    if (filter.kind) where.push(`f.kind = $${params.push(filter.kind)}`);
+    if (filter.unlinked) where.push('f.review_id IS NULL');
+    if (filter.packageFor)
+      where.push(`(f.activity_id IS NULL OR f.activity_id = $${params.push(filter.packageFor)})`);
+    const rows: (Record<string, unknown> & { id: string })[] = await this.ds.query(
+      `SELECT f.id, f.kind, f.display_name, f.original_name, f.extension, f.size_bytes, f.revision, f.note, f.uploaded_at,
+              u.name AS user_name, u.role AS user_role, af.id AS field_id, af.name AS field_name,
+              f.activity_id, dt.name AS activity_deliverable
+         FROM files f LEFT JOIN users u ON u.id = f.created_by
+         LEFT JOIN attachment_fields af ON af.id = f.field_id
+         LEFT JOIN activities fa ON fa.id = f.activity_id
+         LEFT JOIN deliverable_types dt ON dt.id = fa.deliverable_type_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY f.revision DESC NULLS LAST, af.position NULLS LAST, f.uploaded_at DESC`,
+      params,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      kind: r.kind as FileKind,
+      name: r.display_name as string,
+      originalName: r.original_name as string,
+      extension: r.extension as string,
+      sizeBytes: Number(r.size_bytes),
+      revision: r.revision as number | null,
+      note: r.note as string | null,
+      uploadedAt: r.uploaded_at as Date | null,
+      uploadedBy:
+        partnerViewer && r.user_role === 'ADMIN'
+          ? 'Equipe Rollup'
+          : ((r.user_name as string | null) ?? null),
+      field: r.field_id ? { id: r.field_id as string, name: r.field_name as string } : null,
+      activity:
+        r.kind === FileKind.INPUT_PACKAGE && r.activity_id
+          ? { id: r.activity_id as string, deliverableName: r.activity_deliverable as string }
+          : null,
+    }));
+  }
+
+  async hasSubmission(manager: EntityManager, activityId: string, revision: number) {
+    const rows: unknown[] = await manager.query(
+      `SELECT 1 FROM files WHERE activity_id = $1 AND revision = $2 AND kind = 'SUBMISSION' AND status = 'READY' AND deleted_at IS NULL LIMIT 1`,
+      [activityId, revision],
+    );
+    return rows.length > 0;
+  }
+
+  /** Cron: abandon uploads untouched for 7 days. */
+  async purgeStaleUploads() {
+    const stale = await this.repo()
+      .createQueryBuilder('f')
+      .where('f.status = :s', { s: FileStatus.UPLOADING })
+      .andWhere(`f.created_at < now() - interval '7 days'`)
+      .getMany();
+    for (const f of stale) {
+      if (f.uploadId)
+        await this.storage.abortMultipart(f.storageKey, f.uploadId).catch(() => undefined);
+      await this.repo().update(f.id, { deletedAt: new Date(), uploadId: null });
+    }
+    return stale.length;
+  }
+}

@@ -1,0 +1,150 @@
+import type { ActivityState } from '@/features/projects/types';
+
+export type TransitionAction = 'START' | 'DELIVER' | 'START_REVIEW' | 'APPROVE' | 'REJECT' | 'SEND_TO_CLIENT' | 'CLIENT_APPROVE' | 'CLIENT_RETURN';
+
+export const ACTION_LABEL: Record<TransitionAction, string> = {
+  START: 'Iniciar',
+  DELIVER: 'Entregar',
+  START_REVIEW: 'Iniciar revisão',
+  APPROVE: 'Aprovar',
+  REJECT: 'Reprovar',
+  SEND_TO_CLIENT: 'Marcar como enviado ao cliente',
+  CLIENT_APPROVE: 'Registrar aprovação do cliente',
+  CLIENT_RETURN: 'Registrar devolução do cliente',
+};
+
+/** Same table as the API (pipeline.rules.ts): the state each action leaves from / goes to. */
+const FROM: Record<TransitionAction, ActivityState[]> = {
+  // A step waiting for release can be started early (parallel work).
+  START: ['TODO', 'BLOCKED'],
+  DELIVER: ['IN_PROGRESS'],
+  START_REVIEW: ['DELIVERED'],
+  APPROVE: ['DELIVERED', 'IN_REVIEW'],
+  REJECT: ['DELIVERED', 'IN_REVIEW'],
+  SEND_TO_CLIENT: ['APPROVED'],
+  CLIENT_APPROVE: ['SENT_TO_CLIENT'],
+  CLIENT_RETURN: ['SENT_TO_CLIENT'],
+};
+
+const TO: Record<TransitionAction, ActivityState> = {
+  START: 'IN_PROGRESS',
+  DELIVER: 'DELIVERED',
+  START_REVIEW: 'IN_REVIEW',
+  APPROVE: 'APPROVED',
+  REJECT: 'IN_PROGRESS',
+  SEND_TO_CLIENT: 'SENT_TO_CLIENT',
+  CLIENT_APPROVE: 'CLIENT_APPROVED',
+  CLIENT_RETURN: 'IN_PROGRESS',
+};
+
+/** Kanban: the action a drag from one column to another means. Dropping on "Em andamento" from a
+ * review column means a rejection (the only way back). */
+export function actionForMove(from: ActivityState, to: ActivityState): TransitionAction | null {
+  const actions = Object.keys(FROM) as TransitionAction[];
+  return actions.find((a) => FROM[a].includes(from) && TO[a] === to) ?? null;
+}
+
+export function targetState(action: TransitionAction): ActivityState {
+  return TO[action];
+}
+
+/** Actions that need a category and a reason. */
+export const NEEDS_REASON: TransitionAction[] = ['REJECT', 'CLIENT_RETURN'];
+
+export interface FileItem {
+  id: string;
+  kind: 'INPUT_PACKAGE' | 'SUBMISSION' | 'REVIEW_ATTACHMENT';
+  name: string;
+  originalName: string;
+  extension: string;
+  sizeBytes: number;
+  revision: number | null;
+  note: string | null;
+  uploadedAt: string | null;
+  uploadedBy: string | null;
+  /** Input package: named slot (null = "Outros") and the task it is restricted to (null = whole site). */
+  field?: { id: string; name: string } | null;
+  activity?: { id: string; deliverableName: string } | null;
+}
+
+export interface ActivityCard {
+  id: string;
+  site: { id: string; siteCode: string; clientCode: string; name: string | null; uf: string; city: string | null };
+  project: { id: string; name: string; confidential: boolean };
+  projectDeliverableId: string;
+  deliverable: { typeId: string; code: string; name: string };
+  state: ActivityState;
+  stateLabel: string;
+  revision: number;
+  reworkSource: 'INTERNAL' | 'CLIENT' | null;
+  partner: { id: string; name: string } | null;
+  plannedDate: string | null;
+  replannedDate: string | null;
+  slaDueDate: string | null;
+  dueDate: string | null;
+  forecastDate: string | null;
+  actualDate: string | null;
+  availableAt: string | null;
+  startedAt: string | null;
+  lastDeliveredAt: string | null;
+  overdue: boolean;
+  packageReady: boolean;
+  hasSubmission: boolean;
+  /** Step this one waits for while the delivery is not released. */
+  blockedBy: string | null;
+  deliveryReleased: boolean;
+  deliveryReleasedAt: string | null;
+  deliveryReleaseSource: 'AUTO' | 'MANUAL' | null;
+  actions: TransitionAction[];
+}
+
+export interface ActivityHistoryItem {
+  id: string;
+  kind: 'STATE' | 'ASSIGN' | 'DATES' | 'FORECAST' | 'RELEASE' | 'FLOW';
+  fromState: ActivityState | null;
+  toState: ActivityState | null;
+  revision: number;
+  action: string | null;
+  reason: string | null;
+  category: string | null;
+  data: Record<string, unknown> | null;
+  createdAt: string;
+  userName: string | null;
+}
+
+export interface ActivityDetail extends ActivityCard {
+  pipeline: { id: string; code: string; name: string; state: ActivityState; stateLabel: string }[];
+  submissions: FileItem[];
+  inputPackage: FileItem[];
+  rejectionCategories: { id: string; name: string }[];
+  allowedExtensions: string[];
+  /** Admin only: the project's attachment fields. */
+  attachmentFields: { id: string; name: string }[];
+  history: ActivityHistoryItem[];
+}
+
+export interface ActivityList {
+  items: ActivityCard[];
+  truncated: boolean;
+  limit: number;
+  /** Admin board: open tasks with no executor yet (same filters, executor filter ignored). */
+  unassigned?: number;
+}
+
+export interface ActivitySummary {
+  byState: Partial<Record<ActivityState, number>>;
+  overdue: number;
+  rework: number;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value.toLocaleString('pt-BR', { maximumFractionDigits: value < 10 ? 1 : 0 })} ${units[unit]}`;
+}

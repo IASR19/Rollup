@@ -1,0 +1,22 @@
+import { createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/common';
+
+import { Permission } from '../../../common/auth/permissions';
+import { ClsUser } from '../../../common/types/cls-user';
+
+export const PERMISSIONS_KEY = 'permissions';
+
+/**
+ * Grants the route to every role holding ALL the given permissions.
+ * Secure default: an authenticated route WITHOUT this decorator is ADMIN-only.
+ */
+export const RequirePermissions = (...permissions: Permission[]) =>
+  SetMetadata(PERMISSIONS_KEY, permissions);
+
+/** Explicit ADMIN-only marker (same as no decorator; documents intent). */
+export const RequireAdmin = () => SetMetadata(PERMISSIONS_KEY, null);
+
+export const CurrentUser = createParamDecorator(
+  (_data: unknown, ctx: ExecutionContext): ClsUser => {
+    return ctx.switchToHttp().getRequest<{ user: ClsUser }>().user;
+  },
+);

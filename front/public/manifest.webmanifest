@@ -1,0 +1,13 @@
+{
+  "name": "Rollup",
+  "short_name": "Rollup",
+  "description": "Controle do rollout de documentação de engenharia de sites de telecomunicações.",
+  "lang": "pt-BR",
+  "start_url": "/entrar",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F5F7FA",
+  "theme_color": "#102A43",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

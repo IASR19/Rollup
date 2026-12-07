@@ -1,0 +1,475 @@
+import { Box, Button, Tooltip } from '@mui/material';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, CalendarClock, Pencil, Unlock } from 'lucide-react';
+import { useState } from 'react';
+import { Link as RouterLink, useParams } from 'react-router-dom';
+
+import { useAuth } from '@/context/AuthContext';
+import { FileList, UploadBox } from '@/features/activities/FileList';
+import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
+import { activityKeys, useActivity } from '@/features/activities/queries';
+import { TransitionDialog } from '@/features/activities/TransitionDialog';
+import { ACTION_LABEL, type ActivityDetail, type ActivityHistoryItem, type FileItem, type TransitionAction } from '@/features/activities/types';
+import { useLookups } from '@/features/projects/queries';
+import { FLOW_LABEL, type FlowStatus, flowStatusOf, revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
+import { formatDateTime, formatDay } from '@/lib/format';
+import { api, errorMessage } from '@/shared/api/client';
+import { Note, StatusChip } from '@/shared/ui/Feedback';
+import { SelectInput, TextInput } from '@/shared/ui/Fields';
+import { FormDialog } from '@/shared/ui/FormDialog';
+import { Between, PageHeading, Panel, PanelBody, PanelHead, TwoCol } from '@/shared/ui/Layout';
+import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
+import { useToast } from '@/shared/ui/Toast';
+import { tokens } from '@/theme/tokens';
+
+function describe(e: ActivityHistoryItem): string {
+  switch (e.kind) {
+    case 'STATE':
+      if (e.action === 'AUTO') return e.toState === 'TODO' ? 'Pronta para entrega' : 'Voltou a aguardar a etapa anterior';
+      if (e.action === 'REJECT') return `Reprovado na revisão interna (${revisionLabel(e.revision)})`;
+      if (e.action === 'CLIENT_RETURN') return `Devolvido pelo cliente (${revisionLabel(e.revision)})`;
+      return `${e.fromState ? STATE_LABEL[e.fromState] : '—'} → ${e.toState ? STATE_LABEL[e.toState] : '—'}`;
+    case 'ASSIGN':
+      return e.data === null ? 'Executor definido' : e.data.to ? 'Executor alterado' : 'Executor removido';
+    case 'DATES': {
+      if (e.action === 'ACTUAL') {
+        const actual = (e.data?.actual as (string | null)[] | undefined) ?? [];
+        return actual[1] ? `Data real ajustada para ${formatDay(actual[1])}` : 'Data real removida';
+      }
+      const planned = (e.data?.planned as (string | null)[] | undefined) ?? [];
+      const replanned = (e.data?.replanned as (string | null)[] | undefined) ?? [];
+      const parts: string[] = [];
+      if (planned[0] !== planned[1]) parts.push(`planejado ${formatDay(planned[1])}`);
+      if (replanned[0] !== replanned[1]) parts.push(`replanejado ${formatDay(replanned[1])}`);
+      return `Datas: ${parts.join(' · ') || 'alteradas'}`;
+    }
+    case 'RELEASE':
+      return e.action === 'MANUAL' ? 'Entrega liberada pela equipe Rollup' : 'Entrega liberada: etapa anterior concluída';
+    case 'FLOW':
+      return e.action === 'ACTIVE' ? 'Voltou para o fluxo do site' : e.action === 'PRE_COMPLETED' ? 'Marcada como já concluída (antes do Rollup)' : 'Marcada como não se aplica';
+    case 'FORECAST':
+      return e.data?.to ? `Previsão de entrega: ${formatDay(e.data.to as string)}` : 'Previsão de entrega removida';
+    default:
+      return '';
+  }
+}
+
+function History({ items }: { items: ActivityHistoryItem[] }) {
+  if (!items.length) return <EmptyState title="Sem movimentações ainda" />;
+  return (
+    <Box component="ol" sx={{ listStyle: 'none', m: 0, p: 0 }}>
+      {items.map((e) => (
+        <Box
+          component="li"
+          key={e.id}
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', sm: '140px 1fr' },
+            gap: { xs: 0.25, sm: 2 },
+            py: 1.25,
+            borderBottom: `1px solid ${tokens.lineSoft}`,
+            '&:last-of-type': { borderBottom: 0 },
+          }}
+        >
+          <Box sx={{ fontSize: 12, color: tokens.muted, fontVariantNumeric: 'tabular-nums' }}>{formatDateTime(e.createdAt)}</Box>
+          <Box sx={{ fontSize: 13.5, color: tokens.ink }}>
+            {describe(e)}
+            {(e.category || e.reason) && (
+              <Box sx={{ fontSize: 13, color: tokens.label, mt: 0.25 }}>
+                {e.category && <strong>{e.category}: </strong>}
+                {e.reason}
+              </Box>
+            )}
+            <Box sx={{ fontSize: 12, color: tokens.subtle }}>{e.userName ?? 'Automático'}</Box>
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+function ForecastDialog({ activity, onClose }: { activity: ActivityDetail; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [date, setDate] = useState(activity.forecastDate ?? '');
+  const [note, setNote] = useState('');
+  const save = useMutation({
+    mutationFn: () => api.put<ActivityDetail>(`/activities/${activity.id}/forecast`, { forecastDate: date || null, note: note || null }),
+    onSuccess: async (res) => {
+      qc.setQueryData(activityKeys.detail(activity.id), res);
+      await qc.invalidateQueries({ queryKey: activityKeys.all });
+      toast('Previsão registrada.');
+      onClose();
+    },
+  });
+  return (
+    <FormDialog
+      title="Previsão de entrega"
+      subtitle={`Prazo combinado: ${formatDay(activity.dueDate)}. A previsão fica no histórico e aparece para a equipe Rollup.`}
+      onClose={onClose}
+      onSubmit={() => save.mutate()}
+      busy={save.isPending}
+      error={save.error}
+      submitLabel="Salvar previsão"
+      maxWidth={480}
+    >
+      <TextInput label="Previsão" type="date" value={date} onValueChange={setDate} help="Deixe em branco para remover a previsão." />
+      <TextInput label="Observação (opcional)" value={note} onValueChange={setNote} placeholder="Ex.: equipe em campo até sexta" inputProps={{ maxLength: 500 }} />
+    </FormDialog>
+  );
+}
+
+function PlanningDialog({ activity, onClose }: { activity: ActivityDetail; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [planned, setPlanned] = useState(activity.plannedDate ?? '');
+  const [replanned, setReplanned] = useState(activity.replannedDate ?? '');
+  const [actual, setActual] = useState(activity.actualDate ?? '');
+  const done = ['APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'].includes(activity.state);
+  const save = useMutation({
+    mutationFn: () => {
+      const body: Record<string, string | null> = {};
+      if (planned !== (activity.plannedDate ?? '')) body.plannedDate = planned || null;
+      if (replanned !== (activity.replannedDate ?? '')) body.replannedDate = replanned || null;
+      if (actual !== (activity.actualDate ?? '')) body.actualDate = actual || null;
+      return api.patch<ActivityDetail>(`/activities/${activity.id}`, body);
+    },
+    onSuccess: async (res) => {
+      qc.setQueryData(activityKeys.detail(activity.id), res);
+      await Promise.all([qc.invalidateQueries({ queryKey: activityKeys.all }), qc.invalidateQueries({ queryKey: ['sites'] })]);
+      toast('Planejamento atualizado.');
+      onClose();
+    },
+  });
+  return (
+    <FormDialog
+      title="Planejamento"
+      subtitle={`Prazo de SLA: ${formatDay(activity.slaDueDate)}`}
+      onClose={onClose}
+      onSubmit={() => save.mutate()}
+      busy={save.isPending}
+      error={save.error}
+      submitLabel="Salvar"
+      maxWidth={520}
+    >
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+        <TextInput label="Data planejada" type="date" value={planned} onValueChange={setPlanned} />
+        <TextInput label="Data replanejada" type="date" value={replanned} onValueChange={setReplanned} />
+      </Box>
+      <TextInput
+        label="Data real"
+        type="date"
+        value={actual}
+        onValueChange={setActual}
+        disabled={!done}
+        help={done ? 'Preenchida na aprovação interna; ajuste se precisar.' : 'Preenchida automaticamente na aprovação interna.'}
+      />
+    </FormDialog>
+  );
+}
+
+/** Admin: who executes this task. Tasks are created without one and assigned later (like an issue's assignee). */
+function ExecutorPanel({ activity }: { activity: ActivityDetail }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const lookups = useLookups();
+  const current = activity.partner?.id ?? '';
+  const [partnerId, setPartnerId] = useState(current);
+  const editable = ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(activity.state);
+  const assign = useMutation({
+    mutationFn: (id: string | null) => api.patch<ActivityDetail>(`/activities/${activity.id}`, { partnerId: id }),
+    onSuccess: (res, id) => {
+      qc.setQueryData(activityKeys.detail(activity.id), res);
+      void qc.invalidateQueries({ queryKey: activityKeys.all });
+      void qc.invalidateQueries({ queryKey: ['sites'] });
+      setPartnerId(res.partner?.id ?? '');
+      toast(id ? `Tarefa atribuída a ${res.partner?.name ?? 'executor'}. Ele foi avisado.` : 'Executor removido da tarefa.');
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const partners = (lookups.data?.partners ?? []).filter((p) => p.active);
+  return (
+    <Panel>
+      <PanelHead title="Executor" />
+      <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+        <Box sx={{ fontSize: 14, fontWeight: activity.partner ? 700 : 400, color: activity.partner ? tokens.ink : tokens.muted }}>
+          {activity.partner?.name ?? 'Ninguém atribuído ainda'}
+        </Box>
+        {editable ? (
+          <>
+            <SelectInput
+              label={activity.partner ? 'Trocar por' : 'Atribuir a'}
+              value={partnerId}
+              onValueChange={setPartnerId}
+              placeholder="Escolha o executor"
+              options={partners.map((p) => ({ value: p.id, label: p.name }))}
+            />
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+              <Button size="small" variant="cta" disabled={!partnerId || partnerId === current || assign.isPending} onClick={() => assign.mutate(partnerId)}>
+                {activity.partner ? 'Trocar executor' : 'Atribuir'}
+              </Button>
+              {activity.partner && (
+                <Button size="small" variant="link" disabled={assign.isPending} onClick={() => assign.mutate(null)} sx={{ color: tokens.danger }}>
+                  Remover executor
+                </Button>
+              )}
+            </Box>
+          </>
+        ) : (
+          <Box sx={{ fontSize: 12.5, color: tokens.muted }}>Depois da entrega o executor não muda.</Box>
+        )}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+/** Admin: release the delivery early and set the step's situation in the site's flow. */
+function FlowPanel({ activity }: { activity: ActivityDetail }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const done = (res: ActivityDetail, message: string) => {
+    qc.setQueryData(activityKeys.detail(activity.id), res);
+    void qc.invalidateQueries({ queryKey: activityKeys.all });
+    void qc.invalidateQueries({ queryKey: ['sites'] });
+    toast(message);
+  };
+  const release = useMutation({
+    mutationFn: () => api.post<ActivityDetail>(`/activities/${activity.id}/release`),
+    onSuccess: (res) => done(res, 'Entrega liberada. O executor foi avisado.'),
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const flow = useMutation({
+    mutationFn: (status: FlowStatus) => api.put<ActivityDetail>(`/activities/${activity.id}/flow`, { status }),
+    onSuccess: (res) => done(res, 'Fluxo do site atualizado.'),
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+  const editable = !activity.lastDeliveredAt && ['BLOCKED', 'TODO', 'IN_PROGRESS', 'PRE_COMPLETED', 'NOT_APPLICABLE'].includes(activity.state);
+  const releasable = !activity.deliveryReleased && ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(activity.state);
+  return (
+    <Panel>
+      <PanelHead title="Fluxo" subtitle="Liberação da entrega e situação desta etapa no site." />
+      <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        {['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(activity.state) && (
+          <Between
+            label="Entrega"
+            value={activity.deliveryReleased ? (activity.deliveryReleaseSource === 'MANUAL' ? 'Liberada à mão' : 'Liberada') : 'Aguardando liberação'}
+            strong={false}
+          />
+        )}
+        {releasable && (
+          <Button variant="outline" startIcon={<Unlock size={15} />} disabled={release.isPending} onClick={() => release.mutate()}>
+            Liberar entrega agora
+          </Button>
+        )}
+        <SelectInput
+          label="Situação no fluxo"
+          value={flowStatusOf(activity.state)}
+          onValueChange={(v) => flow.mutate(v as FlowStatus)}
+          disabled={!editable || flow.isPending}
+          help={editable ? undefined : 'Depois de uma entrega a etapa não sai mais do fluxo.'}
+          options={(Object.keys(FLOW_LABEL) as FlowStatus[]).map((k) => ({ value: k, label: FLOW_LABEL[k] }))}
+        />
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function groupByRevision(files: FileItem[]) {
+  const map = new Map<number, FileItem[]>();
+  for (const f of files) map.set(f.revision ?? 0, [...(map.get(f.revision ?? 0) ?? []), f]);
+  return [...map.entries()].sort((a, b) => b[0] - a[0]);
+}
+
+export default function ActivityPage() {
+  const { activityId = '' } = useParams();
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const isAdmin = user?.role === 'ADMIN';
+  const query = useActivity(activityId);
+  const [action, setAction] = useState<TransitionAction | null>(null);
+  const [editing, setEditing] = useState<'forecast' | 'planning' | null>(null);
+
+  if (query.isPending) return <LoadingBlock />;
+  if (query.isError) return <ErrorBlock error={query.error} onRetry={() => query.refetch()} />;
+  const a = query.data;
+  const refresh = () => qc.invalidateQueries({ queryKey: activityKeys.detail(a.id) });
+  const removeFile = async (f: FileItem) => {
+    await api.delete(`/files/${f.id}`);
+    await refresh();
+  };
+  const current = a.submissions.filter((f) => f.revision === a.revision);
+  const previous = groupByRevision(a.submissions.filter((f) => f.revision !== a.revision));
+  const canUpload = a.state === 'IN_PROGRESS' && (isAdmin || a.partner?.id === user?.partner?.id);
+  const backTo = isAdmin ? `/admin/quadro?projectId=${a.project.id}` : '/parceiro';
+
+  return (
+    <>
+      <Box
+        component={RouterLink}
+        to={backTo}
+        sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, fontSize: 13, color: tokens.muted, textDecoration: 'none', mb: 1.5, '&:hover': { color: tokens.primary } }}
+      >
+        <ArrowLeft size={15} /> {isAdmin ? 'Quadro' : 'Minhas atividades'}
+      </Box>
+      <PageHeading
+        eyebrow={`${a.project.name} · Código do cliente ${a.site.clientCode}`}
+        title={
+          <Box component="span" sx={{ display: 'inline-flex', gap: 1.25, alignItems: 'center', flexWrap: 'wrap' }}>
+            {a.site.siteCode} · {a.deliverable.name}
+            <StatusChip label={STATE_LABEL[a.state]} tone={STATE_TONE[a.state]} />
+            <StatusChip label={revisionLabel(a.revision)} tone="neutral" />
+            {a.reworkSource && a.state !== 'APPROVED' && <StatusChip label={a.reworkSource === 'CLIENT' ? 'Devolvido pelo cliente' : 'Reprovado'} tone="red" />}
+            {a.overdue && <StatusChip label="Atrasado" tone="red" />}
+          </Box>
+        }
+        subtitle={[a.site.name, a.site.city ? `${a.site.city}/${a.site.uf}` : a.site.uf, isAdmin ? (a.partner?.name ?? 'Sem executor') : null].filter(Boolean).join(' — ')}
+        actions={a.actions.map((act) => {
+          const needsFile = act === 'DELIVER' && !a.hasSubmission;
+          const button = (
+            <Button
+              key={act}
+              variant={act === 'REJECT' || act === 'CLIENT_RETURN' ? 'outline' : 'cta'}
+              disabled={needsFile}
+              onClick={() => setAction(act)}
+              sx={act === 'REJECT' || act === 'CLIENT_RETURN' ? { color: tokens.danger } : undefined}
+            >
+              {ACTION_LABEL[act]}
+            </Button>
+          );
+          return needsFile ? (
+            <Tooltip key={act} title={`Envie o arquivo da ${revisionLabel(a.revision)} para entregar.`}>
+              <span>{button}</span>
+            </Tooltip>
+          ) : (
+            button
+          );
+        })}
+      />
+
+      <TwoCol ratio="1.5fr .8fr">
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+          {!a.deliveryReleased && ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(a.state) && (
+            <Note tone="yellow">
+              Entrega ainda não liberada: aguarda {a.blockedBy ?? 'a etapa anterior'} deste site ser aprovado(a) ou a liberação pela equipe Rollup.{' '}
+              {a.state === 'IN_PROGRESS' ? 'Você pode continuar trabalhando e enviando arquivos.' : 'Você já pode iniciar e trabalhar em paralelo.'} O prazo só começa a contar na
+              liberação.
+            </Note>
+          )}
+          {(a.state === 'PRE_COMPLETED' || a.state === 'NOT_APPLICABLE') && (
+            <Note>{a.state === 'PRE_COMPLETED' ? 'Esta etapa foi concluída antes do Rollup.' : 'Esta etapa não faz parte do fluxo deste site.'}</Note>
+          )}
+          {a.state === 'TODO' && !a.packageReady && (
+            <Note tone="yellow">O pacote de entrada deste site ainda não foi liberado. O prazo começa a contar quando ele ficar pronto.</Note>
+          )}
+          {a.reworkSource && a.state === 'IN_PROGRESS' && (
+            <Note tone="red">
+              {a.reworkSource === 'CLIENT' ? 'O cliente devolveu este documento.' : 'A revisão interna reprovou este documento.'} Veja o motivo no histórico e envie a{' '}
+              {revisionLabel(a.revision)}.
+            </Note>
+          )}
+          <Panel>
+            <PanelHead
+              title={`Entrega — ${revisionLabel(a.revision)}`}
+              subtitle="O sistema renomeia os arquivos no padrão SITE_DOCUMENTO_REVnn; o nome original fica registrado."
+            />
+            <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+              {canUpload && <UploadBox target={{ purpose: 'SUBMISSION', activityId: a.id }} allowed={a.allowedExtensions} onUploaded={() => void refresh()} />}
+              {!canUpload && ['TODO', 'BLOCKED'].includes(a.state) && <Box sx={{ fontSize: 13, color: tokens.muted }}>Inicie a atividade para enviar arquivos.</Box>}
+              <FileList
+                files={current}
+                zipName={`${a.site.siteCode}_${a.deliverable.code}_${revisionLabel(a.revision)}.zip`}
+                onDelete={isAdmin ? removeFile : undefined}
+                empty="Nenhum arquivo nesta revisão."
+              />
+              {previous.map(([rev, files]) => (
+                <Box key={rev} sx={{ borderTop: `1px solid ${tokens.line}`, pt: 1.5 }}>
+                  <Box sx={{ fontSize: 12, fontWeight: 700, color: tokens.muted, letterSpacing: '0.06em', textTransform: 'uppercase', mb: 0.5 }}>{revisionLabel(rev)}</Box>
+                  <FileList files={files} zipName={`${a.site.siteCode}_${a.deliverable.code}_${revisionLabel(rev)}.zip`} onDelete={isAdmin ? removeFile : undefined} />
+                </Box>
+              ))}
+            </PanelBody>
+          </Panel>
+          <Panel>
+            <PanelHead title="Anexos da tarefa" subtitle="Material de referência enviado pela equipe Rollup, por campo." />
+            <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+              {isAdmin && <PackageUploader siteId={a.site.id} fixedActivityId={a.id} fields={a.attachmentFields} allowed={a.allowedExtensions} onUploaded={() => void refresh()} />}
+              <PackageView
+                files={a.inputPackage}
+                fields={a.attachmentFields}
+                zipName={`${a.site.siteCode}_${a.deliverable.code}_anexos.zip`}
+                onDelete={isAdmin ? removeFile : undefined}
+                empty="Nenhum anexo para esta tarefa ainda."
+              />
+            </PanelBody>
+          </Panel>
+          <Panel>
+            <PanelHead title="Histórico" />
+            <PanelBody>
+              <History items={a.history} />
+            </PanelBody>
+          </Panel>
+        </Box>
+
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+          {isAdmin && <ExecutorPanel key={`${a.id}:${a.partner?.id ?? '-'}`} activity={a} />}
+          <Panel>
+            <PanelHead
+              title="Prazos"
+              actions={
+                isAdmin ? (
+                  <Button size="small" variant="outline" startIcon={<Pencil size={15} />} onClick={() => setEditing('planning')}>
+                    Editar
+                  </Button>
+                ) : ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(a.state) ? (
+                  <Button size="small" variant="outline" startIcon={<CalendarClock size={15} />} onClick={() => setEditing('forecast')}>
+                    Informar previsão
+                  </Button>
+                ) : undefined
+              }
+            />
+            <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+              <Between
+                label="Prazo"
+                value={
+                  <Box component="span" sx={{ color: a.overdue ? tokens.danger : undefined }}>
+                    {formatDay(a.dueDate)}
+                  </Box>
+                }
+              />
+              <Between label="SLA" value={formatDay(a.slaDueDate)} strong={false} />
+              <Between label="Planejado" value={formatDay(a.plannedDate)} strong={false} />
+              {a.replannedDate && <Between label="Replanejado" value={formatDay(a.replannedDate)} strong={false} />}
+              <Between label="Previsão do executor" value={formatDay(a.forecastDate)} strong={false} />
+              {a.actualDate && <Between label="Concluído (data real)" value={formatDay(a.actualDate)} />}
+              <Between label="Prazo contando desde" value={a.availableAt ? formatDateTime(a.availableAt) : '—'} strong={false} />
+              {a.startedAt && <Between label="Iniciado em" value={formatDateTime(a.startedAt)} strong={false} />}
+              {a.lastDeliveredAt && <Between label="Última entrega" value={formatDateTime(a.lastDeliveredAt)} strong={false} />}
+            </PanelBody>
+          </Panel>
+          {isAdmin && <FlowPanel activity={a} />}
+          <Panel>
+            <PanelHead title="Documentos do site" />
+            <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              {a.pipeline.map((p, i) => (
+                <Box key={p.id} sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: 13.5, fontWeight: p.id === a.id ? 700 : 400 }}>
+                  <Box sx={{ width: 22, fontFamily: tokens.fontDisplay, fontWeight: 800, fontSize: 12, color: tokens.subtle }}>{String(i + 1).padStart(2, '0')}</Box>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>{p.name}</Box>
+                  <StatusChip label={STATE_LABEL[p.state]} tone={STATE_TONE[p.state]} />
+                </Box>
+              ))}
+              {isAdmin && (
+                <Box component={RouterLink} to={`/admin/sites/${a.site.id}`} sx={{ fontSize: 13, color: tokens.primary, mt: 0.5 }}>
+                  Abrir o site
+                </Box>
+              )}
+            </PanelBody>
+          </Panel>
+        </Box>
+      </TwoCol>
+
+      {action && <TransitionDialog activity={a} action={action} categories={a.rejectionCategories} onClose={() => setAction(null)} />}
+      {editing === 'forecast' && <ForecastDialog activity={a} onClose={() => setEditing(null)} />}
+      {editing === 'planning' && <PlanningDialog activity={a} onClose={() => setEditing(null)} />}
+    </>
+  );
+}
