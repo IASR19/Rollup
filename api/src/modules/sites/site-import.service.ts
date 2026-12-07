@@ -5,16 +5,23 @@ import { DataSource, EntityManager } from 'typeorm';
 import { CommonErrorCodes } from '../../common/constants/error-codes';
 import { BusinessException } from '../../common/exceptions';
 import { withTransaction } from '../../shared/helpers/transaction';
+import { ActivityPlanningService } from '../activities/activity-planning.service';
 import { AuditService } from '../audit/audit.service';
+import { NotificationsService, Outbox } from '../notifications/notifications.service';
+import { FLOW_EDITABLE_STATES, FlowStatus } from '../pipeline/pipeline.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { ProjectsService } from '../projects/projects.service';
 import { ImportSitesDto } from './dto/site.dto';
 import {
+  cellText,
   missingForCreate,
   normalizeKey,
+  parseDate,
   ParsedSite,
   parseRow,
+  parseSituation,
   RawRow,
+  RawTask,
   RowError,
 } from './site-import.parser';
 
@@ -72,14 +79,47 @@ const FIELD_LABEL: Partial<Record<keyof ParsedSite, string>> = {
   targetMonth: 'target',
 };
 
+/** What the sheet changes in one task of the row (only what differs from today). */
+interface TaskOp {
+  stepId: string;
+  partnerId?: string;
+  flow?: FlowStatus;
+  plannedDate?: string;
+}
+
+interface CurrentTask {
+  site_id: string;
+  project_deliverable_id: string;
+  partner_id: string | null;
+  state: string;
+  delivered: boolean;
+  planned_date: string | null;
+}
+
+/** Pipeline steps and executors, to read the task columns of the sheet. */
+interface TaskContext {
+  steps: Map<string, string>;
+  executorsByName: Map<string, { id: string; active: boolean }[]>;
+  executorsByEmail: Map<string, { id: string; active: boolean }>;
+  current: Map<string, CurrentTask>;
+}
+
 interface Analysis {
   rows: ImportRowResult[];
   parsed: Map<
     number,
-    { site: ParsedSite; existing: ExistingSite | null; changes: (keyof ParsedSite)[] }
+    {
+      site: ParsedSite;
+      existing: ExistingSite | null;
+      changes: (keyof ParsedSite)[];
+      tasks: TaskOp[];
+    }
   >;
   newTargets: string[];
 }
+
+const ASSIGNABLE = ['BLOCKED', 'TODO', 'IN_PROGRESS'];
+const MAX_TASKS_PER_ROW = 50;
 
 /**
  * Spreadsheet import: validation (preview) and commit, keyed by project + client code.
@@ -92,6 +132,8 @@ export class SiteImportService {
     private readonly projects: ProjectsService,
     private readonly sync: PipelineSyncService,
     private readonly audit: AuditService,
+    private readonly planning: ActivityPlanningService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async validate(dto: ImportSitesDto) {
@@ -101,7 +143,8 @@ export class SiteImportService {
   }
 
   async commit(dto: ImportSitesDto, actorId: string | null) {
-    return withTransaction(this.ds, async (manager) => {
+    const outbox: Outbox = [];
+    const result = await withTransaction(this.ds, async (manager) => {
       await this.projects.ensureExists(dto.projectId, manager);
       // One import per project at a time: the analysis must not go stale before the write.
       await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
@@ -140,8 +183,11 @@ export class SiteImportService {
       }
 
       let createdIds: string[] = [];
+      const siteIdByCode = new Map<string, string>();
+      for (const { existing } of analysis.parsed.values())
+        if (existing) siteIdByCode.set(existing.client_code, existing.id);
       if (creates.length) {
-        const rows: { id: string }[] = await manager.query(
+        const rows: { id: string; client_code: string }[] = await manager.query(
           `INSERT INTO sites (project_id, client_code, site_code, name, uf, city, region, structure_type, tower_owner,
                               latitude, longitude, scope_id, scope_detail, target_id, demand_received_at, notes, created_by)
            SELECT $1, r.client_code, r.site_code, r.name, r.uf, r.city, r.region, r.structure_type::site_structure_type,
@@ -150,10 +196,11 @@ export class SiteImportService {
              FROM jsonb_to_recordset($2::jsonb) AS r(client_code text, site_code text, name text, uf text, city text,
                   region text, structure_type text, tower_owner text, latitude numeric, longitude numeric,
                   scope_id uuid, scope_detail text, target_id uuid, demand_received_at date, notes text)
-           RETURNING id`,
+           RETURNING id, client_code`,
           [dto.projectId, JSON.stringify(creates), actorId],
         );
         createdIds = rows.map((r) => r.id);
+        for (const r of rows) siteIdByCode.set(r.client_code, r.id);
       }
 
       if (updates.length) {
@@ -182,9 +229,11 @@ export class SiteImportService {
       }
 
       await this.sync.syncSites(manager, createdIds, actorId);
+      const tasks = await this.applyTasks(manager, analysis, siteIdByCode, actorId, outbox);
       const summary = {
         created: creates.length,
         updated: updates.length,
+        tasks,
         unchanged: report.summary.unchanged,
         skipped: report.summary.invalid,
         newTargets: analysis.newTargets,
@@ -192,13 +241,202 @@ export class SiteImportService {
       await this.audit.record('sites.import', 'project', dto.projectId, summary, manager);
       return { summary, errors: report.rows.filter((r) => r.action === 'INVALID') };
     });
+    await this.notifications.flush(outbox);
+    return result;
+  }
+
+  /**
+   * Task columns of the sheet, after the sites exist: situation in the flow first (it decides
+   * whether a step takes an executor), then executor, then planned date. Set-based, grouped.
+   */
+  private async applyTasks(
+    manager: EntityManager,
+    analysis: Analysis,
+    siteIdByCode: Map<string, string>,
+    actorId: string | null,
+    outbox: Outbox,
+  ) {
+    const entries = [...analysis.parsed.values()].filter((e) => e.tasks.length);
+    if (!entries.length) return 0;
+    const siteIds = entries.map((e) => siteIdByCode.get(e.site.clientCode)!).filter(Boolean);
+    const acts: { id: string; site_id: string; project_deliverable_id: string }[] =
+      await manager.query(
+        `SELECT id, site_id, project_deliverable_id FROM activities
+          WHERE site_id = ANY($1) AND deleted_at IS NULL`,
+        [siteIds],
+      );
+    const activityOf = new Map(acts.map((a) => [`${a.site_id}:${a.project_deliverable_id}`, a.id]));
+    const flows = new Map<FlowStatus, string[]>();
+    const assignments = new Map<string, string[]>();
+    const dates = new Map<string, string[]>();
+    const touched = new Set<string>();
+    const push = <K>(map: Map<K, string[]>, key: K, value: string) =>
+      map.set(key, [...(map.get(key) ?? []), value]);
+    for (const e of entries) {
+      const siteId = siteIdByCode.get(e.site.clientCode);
+      if (!siteId) continue;
+      for (const op of e.tasks) {
+        const id = activityOf.get(`${siteId}:${op.stepId}`);
+        if (!id) continue;
+        touched.add(id);
+        if (op.flow) push(flows, op.flow, id);
+        if (op.partnerId) push(assignments, op.partnerId, id);
+        if (op.plannedDate) push(dates, `${op.stepId}|${op.plannedDate}`, siteId);
+      }
+    }
+    for (const [status, ids] of flows) await this.planning.applyFlow(manager, ids, status, actorId);
+    for (const [partnerId, ids] of assignments)
+      await this.planning.assignPartner(manager, { activityIds: ids }, partnerId, actorId, outbox);
+    for (const [key, ids] of dates) {
+      const [stepId, plannedDate] = key.split('|');
+      await this.planning.setDates(
+        manager,
+        { siteIds: ids, projectDeliverableId: stepId },
+        { plannedDate },
+        actorId,
+      );
+    }
+    return touched.size;
+  }
+
+  private async taskContext(
+    manager: EntityManager,
+    projectId: string,
+    siteIds: string[],
+  ): Promise<TaskContext> {
+    const steps: { id: string; name: string }[] = await manager.query(
+      `SELECT pd.id, dt.name FROM project_deliverables pd
+         JOIN deliverable_types dt ON dt.id = pd.deliverable_type_id
+        WHERE pd.project_id = $1`,
+      [projectId],
+    );
+    const executors: { id: string; name: string; active: boolean; email: string | null }[] =
+      await manager.query(
+        `SELECT p.id, p.name, p.active, u.email FROM partners p
+           LEFT JOIN users u ON u.partner_id = p.id AND u.deleted_at IS NULL
+          WHERE p.deleted_at IS NULL`,
+      );
+    const byName = new Map<string, { id: string; active: boolean }[]>();
+    for (const x of executors) {
+      const key = normalizeKey(x.name);
+      byName.set(key, [...(byName.get(key) ?? []), { id: x.id, active: x.active }]);
+    }
+    const current: CurrentTask[] = siteIds.length
+      ? await manager.query(
+          `SELECT site_id, project_deliverable_id, partner_id, state::text AS state,
+                  first_delivered_at IS NOT NULL AS delivered,
+                  to_char(planned_date, 'YYYY-MM-DD') AS planned_date
+             FROM activities WHERE site_id = ANY($1) AND deleted_at IS NULL`,
+          [siteIds],
+        )
+      : [];
+    return {
+      steps: new Map(steps.map((x) => [x.id, x.name])),
+      executorsByName: byName,
+      executorsByEmail: new Map(
+        executors
+          .filter((x) => x.email)
+          .map((x) => [x.email!.toLowerCase(), { id: x.id, active: x.active }]),
+      ),
+      current: new Map(current.map((c) => [`${c.site_id}:${c.project_deliverable_id}`, c])),
+    };
+  }
+
+  /** Reads the task cells of one row against the current tasks of the site (if it exists). */
+  private readTasks(raw: unknown, siteId: string | null, ctx: TaskContext) {
+    const ops: TaskOp[] = [];
+    const errors: RowError[] = [];
+    const changes: string[] = [];
+    if (raw === undefined || raw === null) return { ops, errors, changes };
+    if (!Array.isArray(raw) || raw.length > MAX_TASKS_PER_ROW) {
+      errors.push({ field: 'tasks', message: 'Colunas de tarefas em formato inválido.' });
+      return { ops, errors, changes };
+    }
+    for (const cell of raw as RawTask[]) {
+      const stepId = typeof cell?.step === 'string' ? cell.step : '';
+      const step = ctx.steps.get(stepId);
+      if (!step) {
+        errors.push({
+          field: 'tasks',
+          message: 'Etapa que não existe mais no pipeline do projeto.',
+        });
+        continue;
+      }
+      const fail = (message: string) =>
+        errors.push({ field: 'tasks', message: `${step}: ${message}` });
+      const current = siteId ? ctx.current.get(`${siteId}:${stepId}`) : undefined;
+      const currentFlow: FlowStatus =
+        current?.state === 'PRE_COMPLETED' || current?.state === 'NOT_APPLICABLE'
+          ? current.state
+          : 'ACTIVE';
+      const op: TaskOp = { stepId };
+
+      const situationText = cellText(cell.situation);
+      let flow = currentFlow;
+      if (situationText) {
+        const parsed = parseSituation(situationText);
+        if (!parsed)
+          fail(`situação "${situationText}" inválida. Use Ativa, Já concluída ou Não se aplica.`);
+        else if (parsed !== currentFlow) {
+          const editable =
+            !current ||
+            (!current.delivered && (FLOW_EDITABLE_STATES as string[]).includes(current.state));
+          if (!editable) fail('esta etapa já teve entrega; a situação no fluxo não muda mais.');
+          else {
+            op.flow = parsed;
+            flow = parsed;
+            changes.push(`${step}: situação`);
+          }
+        }
+      }
+
+      const executorText = cellText(cell.executor);
+      if (executorText) {
+        const found = executorText.includes('@')
+          ? [ctx.executorsByEmail.get(executorText.toLowerCase())].filter(
+              (x): x is { id: string; active: boolean } => Boolean(x),
+            )
+          : (ctx.executorsByName.get(normalizeKey(executorText)) ?? []);
+        if (!found.length)
+          fail(`executor "${executorText}" não encontrado. Use o nome ou o e-mail cadastrado.`);
+        else if (found.length > 1)
+          fail(`há mais de um executor chamado "${executorText}". Use o e-mail.`);
+        else if (!found[0].active) fail(`o executor "${executorText}" está inativo.`);
+        else if (found[0].id !== (current?.partner_id ?? null)) {
+          const stateAfter = flow === 'ACTIVE' ? (current?.state ?? 'BLOCKED') : flow;
+          if (flow !== 'ACTIVE')
+            fail('etapa fora do fluxo (já concluída ou não se aplica) não recebe executor.');
+          else if (!ASSIGNABLE.includes(stateAfter) && !(current && currentFlow !== 'ACTIVE'))
+            fail('esta etapa já teve entrega; o executor não muda mais.');
+          else {
+            op.partnerId = found[0].id;
+            changes.push(`${step}: executor`);
+          }
+        }
+      }
+
+      const dateText = cellText(cell.plannedDate);
+      if (dateText) {
+        const date = parseDate(dateText);
+        if (!date) fail(`data planejada "${dateText}" inválida. Use DD/MM/AAAA.`);
+        else if (date !== (current?.planned_date ?? null)) {
+          op.plannedDate = date;
+          changes.push(`${step}: data planejada`);
+        }
+      }
+      if (op.flow || op.partnerId || op.plannedDate) ops.push(op);
+    }
+    return { ops, errors, changes };
   }
 
   private report(analysis: Analysis) {
     const count = (a: ImportAction) => analysis.rows.filter((r) => r.action === a).length;
+    let tasks = 0;
+    for (const p of analysis.parsed.values()) tasks += p.tasks.length;
     return {
       summary: {
         total: analysis.rows.length,
+        tasks,
         create: count('CREATE'),
         update: count('UPDATE'),
         unchanged: count('UNCHANGED'),
@@ -239,6 +477,11 @@ export class SiteImportService {
         )
       : [];
     const existing = new Map(existingRows.map((e) => [e.client_code, e]));
+    const taskCtx = await this.taskContext(
+      manager,
+      dto.projectId,
+      existingRows.map((e) => e.id),
+    );
     const knownTargets: { month: string }[] = await manager.query(
       `SELECT month FROM targets WHERE project_id = $1`,
       [dto.projectId],
@@ -289,18 +532,27 @@ export class SiteImportService {
           continue;
         }
       }
+      const tasks = this.readTasks(
+        (r.raw as { tasks?: unknown }).tasks,
+        current?.id ?? null,
+        taskCtx,
+      );
+      if (tasks.errors.length) {
+        rows.push({ ...base, action: 'INVALID', changes: [], errors: tasks.errors });
+        continue;
+      }
       if (r.site.targetMonth && !known.has(r.site.targetMonth)) newTargets.add(r.site.targetMonth);
       const changes = current
         ? COMPARE.filter(
             ({ key, current: get }) => key in r.site! && r.site![key] !== get(current),
           ).map((c) => c.key)
         : [];
-      parsed.set(r.line, { site: r.site, existing: current, changes });
+      parsed.set(r.line, { site: r.site, existing: current, changes, tasks: tasks.ops });
       rows.push({
         ...base,
         siteCode: r.site.siteCode ?? current?.site_code ?? null,
-        action: !current ? 'CREATE' : changes.length ? 'UPDATE' : 'UNCHANGED',
-        changes: changes.map((c) => FIELD_LABEL[c] ?? c),
+        action: !current ? 'CREATE' : changes.length || tasks.ops.length ? 'UPDATE' : 'UNCHANGED',
+        changes: [...changes.map((c) => FIELD_LABEL[c] ?? c), ...(current ? tasks.changes : [])],
         errors: [],
       });
     }

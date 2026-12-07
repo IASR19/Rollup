@@ -76,7 +76,7 @@ export interface ParsedSite {
 }
 
 export interface RowError {
-  field: ImportField | 'row';
+  field: ImportField | 'row' | 'tasks';
   message: string;
 }
 
@@ -100,6 +100,31 @@ const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', '
 
 export function normalizeKey(value: string): string {
   return value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/** Situation of a step in the site's flow, as written in the sheet. */
+export function parseSituation(
+  value: string,
+): 'ACTIVE' | 'PRE_COMPLETED' | 'NOT_APPLICABLE' | null {
+  const v = normalizeKey(value).replace(/[.]/g, '');
+  if (['ativa', 'ativo', 'no fluxo', 'a fazer', 'pendente', 'em aberto'].includes(v))
+    return 'ACTIVE';
+  if (['ja concluida', 'ja concluido', 'concluida', 'concluido', 'feita', 'feito'].includes(v))
+    return 'PRE_COMPLETED';
+  if (['nao se aplica', 'nao aplica', 'n/a', 'na', 'nao'].includes(v)) return 'NOT_APPLICABLE';
+  return null;
+}
+
+/** One task of the row: a step of the pipeline (id) and what the sheet says about it. */
+export interface RawTask {
+  step?: unknown;
+  executor?: unknown;
+  situation?: unknown;
+  plannedDate?: unknown;
+}
+
+export function cellText(value: unknown): string | undefined {
+  return text(value);
 }
 
 function text(value: unknown): string | undefined {

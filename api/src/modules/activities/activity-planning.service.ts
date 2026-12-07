@@ -89,7 +89,7 @@ export class ActivityPlanningService {
     manager: EntityManager,
     activityIds: string[],
     status: FlowStatus,
-    actorId: string,
+    actorId: string | null,
   ) {
     if (!activityIds.length) return { updated: 0, skipped: 0 };
     const target = status === 'ACTIVE' ? 'BLOCKED' : status;

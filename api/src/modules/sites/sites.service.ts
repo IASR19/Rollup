@@ -445,7 +445,7 @@ export class SitesService {
             siteIds,
             projectDeliverableId: dto.projectDeliverableId,
           });
-          result = await this.planning.applyFlow(manager, ids, dto.flowStatus, actor!);
+          result = await this.planning.applyFlow(manager, ids, dto.flowStatus, actor);
           break;
         }
         case 'RELEASE_DELIVERY': {
