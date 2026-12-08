@@ -8,6 +8,7 @@ import { formatDateShort, formatInt, formatMonth } from '@/lib/format';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { tokens } from '@/theme/tokens';
 
+import { executiveProjectText } from './executiveProject';
 import { lightTone, NEXT_STEP_LABEL, PO_LABEL, type PmoScope, type PoKey, type PmoSite, scopeGroups, STATUS_LABEL } from './types';
 
 const PO_FIELD: Record<PoKey, keyof PmoSite> = {
@@ -105,6 +106,15 @@ export function PmtsDialog({ site, projectName, onClose }: { site: PmoSite; proj
             ['Meta', site.metaMonth ? formatMonth(site.metaMonth, true) : 'Sem meta'],
             ['Etapa', site.stage],
             ['O que falta para nós', site.nextStep ? NEXT_STEP_LABEL[site.nextStep] : null],
+            [
+              'Projeto executivo',
+              site.nextStep === 'SOLUTION'
+                ? (() => {
+                    const t = executiveProjectText(site.executiveProject);
+                    return `${t.label} · ${t.who}`;
+                  })()
+                : null,
+            ],
             ['Dias na etapa', site.daysInStage === null ? null : formatInt(site.daysInStage)],
             ['Onda', site.reference],
             ['Empresa do projeto', site.projectVendor],

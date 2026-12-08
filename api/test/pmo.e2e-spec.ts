@@ -383,4 +383,72 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     const executor = await userSession(ctx, UserRole.PARTNER, (await createPartner(ctx)).id);
     await http(ctx.app, executor.session).get('/pmo/panel').expect(403);
   });
+
+  it('executive project: marked by the admin only while it is our Pré-Solução, kept across imports', async () => {
+    const admin = http(ctx.app, ctx.admin);
+    const sheet = (name: string) =>
+      admin
+        .post('/pmo/imports')
+        .send({
+          fileName: 'painel-ep.xlsm',
+          rows: [
+            row('EP1', { name }),
+            row('EP2', { stage: '18.PO', wrSent: true, wrApproved: true, ppiDone: true }),
+          ],
+        })
+        .expect(200);
+    await sheet('Site EP1');
+    let list = await byPmts('search=EP');
+    const ep1 = list.get('EP1');
+    const ep2 = list.get('EP2');
+    expect(ep1.nextStep).toBe('SOLUTION');
+    expect(ep1.executiveProject).toEqual({ has: false, at: null, by: null });
+
+    const marked = await admin
+      .patch(`/pmo/sites/${ep1.id}/executive-project`)
+      .send({ has: true })
+      .expect(200);
+    expect(marked.body.executiveProject).toMatchObject({ has: true, by: expect.any(String) });
+    expect(marked.body.executiveProject.at).toBeTruthy();
+
+    // Not our turn: the documentation of EP2 is done.
+    const refused = await admin
+      .patch(`/pmo/sites/${ep2.id}/executive-project`)
+      .send({ has: true })
+      .expect(400);
+    expect(refused.body.errorCode).toBe('PMO_NOT_IN_SOLUTION');
+    await admin
+      .patch('/pmo/sites/00000000-0000-4000-8000-000000000000/executive-project')
+      .send({ has: true })
+      .expect(404);
+    await admin.patch(`/pmo/sites/${ep1.id}/executive-project`).send({ has: 'sim' }).expect(400);
+
+    // The PMO account reads the mark but cannot change it.
+    const pmo = http(ctx.app, (await userSession(ctx, UserRole.PMO)).session);
+    await pmo.patch(`/pmo/sites/${ep1.id}/executive-project`).send({ has: false }).expect(403);
+    const seen = (await pmo.get('/pmo/sites?search=EP1').expect(200)).body.items[0];
+    expect(seen.executiveProject.has).toBe(true);
+
+    // Filter: in hand, or still to ask for (only the ones waiting for our Pré-Solução).
+    expect([...(await byPmts('search=EP&executiveProject=yes')).keys()]).toEqual(['EP1']);
+    expect([...(await byPmts('search=EP&executiveProject=no')).keys()]).toEqual([]);
+
+    // A new sheet does not erase it, and it does not count as a change from the PMO.
+    await sheet('Site EP1 renomeado');
+    list = await byPmts('search=EP');
+    expect(list.get('EP1').executiveProject.has).toBe(true);
+
+    await admin.patch(`/pmo/sites/${ep1.id}/executive-project`).send({ has: false }).expect(200);
+    expect([...(await byPmts('search=EP&executiveProject=no')).keys()]).toEqual(['EP1']);
+
+    // Once past our Pré-Solução, the mark no longer counts in either filter (the list shows "—").
+    await admin.patch(`/pmo/sites/${ep1.id}/executive-project`).send({ has: true }).expect(200);
+    await admin
+      .post('/pmo/imports')
+      .send({ fileName: 'painel-ep2.xlsm', rows: [row('EP1', { wrSent: true })] })
+      .expect(200);
+    expect((await byPmts('search=EP1')).get('EP1').nextStep).toBe('SOLUTION_CLIENT');
+    expect([...(await byPmts('search=EP&executiveProject=yes')).keys()]).toEqual([]);
+    expect([...(await byPmts('search=EP&executiveProject=no')).keys()]).toEqual([]);
+  });
 });

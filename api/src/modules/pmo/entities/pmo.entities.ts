@@ -3,6 +3,7 @@ import { Check, Column, Entity, Index, JoinColumn, ManyToOne, ValueTransformer }
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { Project } from '../../projects/entities/project.entities';
 import { Site } from '../../sites/entities/site.entity';
+import { User } from '../../users/entities/user.entity';
 import type { PmoScope } from '../pmo.rules';
 
 /** numeric → number | null (pg returns numeric as string). */
@@ -157,6 +158,24 @@ export class PmoSite extends BaseEntity {
 
   @Column({ name: 'ppi_done', type: 'boolean', nullable: true })
   ppiDone: boolean | null;
+
+  /**
+   * Ours, not the sheet's (no import touches it): the executive project of the PMTS is in hand.
+   * Marked while the PMTS waits for our Pré-Solução, to know which ones to ask the client for.
+   */
+  @Column({ name: 'executive_project', type: 'boolean', default: false })
+  executiveProject: boolean;
+
+  /** Who marked or unmarked it last, and when. */
+  @Column({ name: 'executive_project_at', type: 'timestamptz', nullable: true })
+  executiveProjectAt: Date | null;
+
+  @Column({ name: 'executive_project_by', type: 'uuid', nullable: true })
+  executiveProjectBy: string | null;
+
+  @ManyToOne(() => User, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'executive_project_by' })
+  executiveProjectUser?: User;
 
   @Column({ name: 'data_hash', type: 'char', length: 32 })
   dataHash: string;

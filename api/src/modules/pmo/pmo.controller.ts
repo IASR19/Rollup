@@ -1,10 +1,26 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
 import { Permission } from '../../common/auth/permissions';
 import { RequireAdmin, RequirePermissions } from '../auth/decorators/permissions.decorator';
-import { PmoFilterQuery, PmoImportDto, PmoPullDto, PmoSlicerQuery } from './dto/pmo.dto';
+import {
+  PmoExecutiveProjectDto,
+  PmoFilterQuery,
+  PmoImportDto,
+  PmoPullDto,
+  PmoSlicerQuery,
+} from './dto/pmo.dto';
 import { PmoService } from './pmo.service';
 
 /**
@@ -53,6 +69,12 @@ export class PmoController {
   @RequirePermissions(Permission.OVERSIGHT_READ)
   ids(@Query() q: PmoFilterQuery) {
     return this.pmo.selectableIds(q);
+  }
+
+  /** Admin only (the controller's default): the PMO account reads the mark but does not change it. */
+  @Patch('sites/:id/executive-project')
+  setExecutiveProject(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PmoExecutiveProjectDto) {
+    return this.pmo.setExecutiveProject(id, dto);
   }
 
   @Get('by-site/:siteId')

@@ -5,7 +5,9 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { ClsService } from 'nestjs-cls';
 import { DataSource } from 'typeorm';
 
+import { CommonErrorCodes } from '../../common/constants/error-codes';
 import { paginate } from '../../common/dto/pagination.dto';
+import { BusinessException, ResourceNotFoundException } from '../../common/exceptions';
 import { AppClsStore } from '../../common/types/cls-user';
 import { withTransaction } from '../../shared/helpers/transaction';
 import { AuditService } from '../audit/audit.service';
@@ -14,6 +16,7 @@ import { normalizeKey } from '../sites/site-import.parser';
 import { SiteImportService } from '../sites/site-import.service';
 import { escapeLike } from '../sites/sites.service';
 import {
+  PmoExecutiveProjectDto,
   PmoFilterQuery,
   PmoImportDto,
   PmoPullDto,
@@ -94,6 +97,9 @@ interface PmoRow {
   ovbk: string | null;
   survey_vendor: string | null;
   installer_vendor: string | null;
+  executive_project: boolean;
+  executive_project_at: Date | null;
+  executive_project_by_name: string | null;
   data_hash: string;
   changed_at: Date;
   in_sheet: boolean;
@@ -463,6 +469,11 @@ export class PmoService {
       where.push(
         q.poProject === 'none' ? 'p.po_project IS NULL' : `p.po_project = ${p(q.poProject)}`,
       );
+    // The mark only matters while the PMTS waits for our Pré-Solução (the list shows it only then).
+    if (q.executiveProject)
+      where.push(
+        `p.next_step = 'SOLUTION' AND ${q.executiveProject === 'yes' ? '' : 'NOT '}p.executive_project`,
+      );
     if (q.recent)
       where.push(
         `p.changed_at >= (SELECT max(created_at) FROM pmo_imports WHERE deleted_at IS NULL)`,
@@ -581,6 +592,7 @@ export class PmoService {
     const linked = f.status === 'NULL::text' ? 'NULL::uuid' : 's.id';
     const snapshot = f.status === 'NULL::text' ? 'NULL::jsonb' : 'l.snapshot';
     return `SELECT p.*, ${f.status} AS status, ${linked} AS site_id, ${snapshot} AS snapshot,
+                   (SELECT u.name FROM users u WHERE u.id = p.executive_project_by) AS executive_project_by_name,
                    (SELECT json_agg(json_build_object('id', pr.id, 'name', pr.name) ORDER BY pr.name)
                       FROM sites s2 JOIN projects pr ON pr.id = s2.project_id AND pr.deleted_at IS NULL
                      WHERE s2.client_code = p.pmts AND s2.deleted_at IS NULL) AS projects
@@ -662,6 +674,11 @@ export class PmoService {
       installerVendor: r.installer_vendor,
       inSheet: r.in_sheet,
       changedAt: r.changed_at,
+      executiveProject: {
+        has: r.executive_project,
+        at: r.executive_project_at,
+        by: r.executive_project_by_name,
+      },
       projects: r.projects ?? [],
       status: r.status,
       siteId: r.site_id,
@@ -672,6 +689,51 @@ export class PmoService {
             : ['Site já existe no projeto, ainda sem dados do PMO']
           : [],
     };
+  }
+
+  /**
+   * Marks (or unmarks) that the executive project of a PMTS is in hand. Ours, not the sheet's, so
+   * it survives new imports. Only while the PMTS waits for our Pré-Solução: before that it is not
+   * our turn, after that it is past.
+   */
+  async setExecutiveProject(id: string, dto: PmoExecutiveProjectDto) {
+    const actorId = this.actorId();
+    return withTransaction(this.ds, async (manager) => {
+      const [updated]: [
+        { id: string; executive_project: boolean; executive_project_at: Date }[],
+        number,
+      ] = await manager.query(
+        `UPDATE pmo_sites
+            SET executive_project = $2, executive_project_at = now(), executive_project_by = $3,
+                updated_at = now(), updated_by = $3
+          WHERE id = $1 AND deleted_at IS NULL AND next_step = 'SOLUTION'
+          RETURNING id, executive_project, executive_project_at`,
+        [id, dto.has, actorId],
+      );
+      if (!updated.length) {
+        const found = await manager.query<{ id: string }[]>(
+          'SELECT id FROM pmo_sites WHERE id = $1 AND deleted_at IS NULL',
+          [id],
+        );
+        if (!found.length) throw new ResourceNotFoundException('PMTS');
+        throw new BusinessException(
+          CommonErrorCodes.PMO_NOT_IN_SOLUTION,
+          'Só dá para marcar o projeto executivo quando o que falta para nós é fazer a Pré-Solução.',
+        );
+      }
+      await this.audit.record('pmo.executive_project', 'pmo_site', id, { has: dto.has }, manager);
+      const by = actorId
+        ? await manager.query<{ name: string }[]>('SELECT name FROM users WHERE id = $1', [actorId])
+        : [];
+      return {
+        id,
+        executiveProject: {
+          has: updated[0].executive_project,
+          at: updated[0].executive_project_at,
+          by: by[0]?.name ?? null,
+        },
+      };
+    });
   }
 
   /**

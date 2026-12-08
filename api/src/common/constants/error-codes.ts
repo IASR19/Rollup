@@ -70,6 +70,8 @@ export const CommonErrorCodes = {
   FINANCE_MONTH_CLOSED: 'FINANCE_MONTH_CLOSED',
   FINANCE_NOTHING_TO_CLOSE: 'FINANCE_NOTHING_TO_CLOSE',
   FINANCE_MONTH_OPEN: 'FINANCE_MONTH_OPEN',
+
+  PMO_NOT_IN_SOLUTION: 'PMO_NOT_IN_SOLUTION',
 } as const;
 
 export type CommonErrorCode = (typeof CommonErrorCodes)[keyof typeof CommonErrorCodes];

@@ -151,10 +151,19 @@ export interface PmoSite {
   installerVendor: string | null;
   inSheet: boolean;
   changedAt: string;
+  /** Ours, not the sheet's: the executive project is in hand (marked while waiting for our Pré-Solução). */
+  executiveProject: ExecutiveProject;
   projects: { id: string; name: string }[];
   status: PmoStatus | null;
   siteId: string | null;
   changes: string[];
+}
+
+export interface ExecutiveProject {
+  has: boolean;
+  /** Who marked or unmarked it last, and when (null: never touched). */
+  at: string | null;
+  by: string | null;
 }
 
 export interface Bucket {
@@ -230,6 +239,8 @@ export interface PmoFilters {
   stage: string;
   poProject: string;
   nextStep: string;
+  /** '' all, 'yes' in hand, 'no' still to ask for (both only among the PMTS waiting for our Pré-Solução). */
+  executiveProject: string;
   reference: string;
   pmtsType: string;
   light: string;
@@ -248,6 +259,7 @@ export const EMPTY_FILTERS: PmoFilters = {
   stage: '',
   poProject: '',
   nextStep: '',
+  executiveProject: '',
   reference: '',
   pmtsType: '',
   light: '',

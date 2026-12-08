@@ -12,6 +12,7 @@ import { Pager } from '@/shared/ui/Pager';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { tokens } from '@/theme/tokens';
 
+import { ExecutiveProjectCheck } from './ExecutiveProjectCheck';
 import { PmtsDialog, PoChip } from './PmtsDialog';
 import { SlicerStrip } from './Slicer';
 import { anySlicer } from './slicers';
@@ -120,6 +121,7 @@ export function PmtsPicker({
       header: 'O que falta',
       render: (r) => (r.nextStep ? <StatusChip label={NEXT_STEP_LABEL[r.nextStep]} tone={NEXT_STEP_TONE[r.nextStep]} /> : muted('—')),
     },
+    { key: 'executive', header: 'Projeto executivo', render: (r) => <ExecutiveProjectCheck site={r} /> },
     { key: 'po', header: 'PO projeto', render: (r) => <PoChip value={r.poProject} /> },
     {
       key: 'scope',
@@ -200,6 +202,17 @@ export function PmtsPicker({
               { value: 'none', label: 'Não dá para saber' },
             ]}
             onValueChange={(v) => set('nextStep', v)}
+          />
+          <SelectInput
+            label="Projeto executivo"
+            value={filters.executiveProject}
+            placeholder="Todos"
+            options={[
+              { value: '', label: 'Todos' },
+              { value: 'no', label: 'Cobrar' },
+              { value: 'yes', label: 'Temos' },
+            ]}
+            onValueChange={(v) => set('executiveProject', v)}
           />
           <SelectInput
             label="Tipo"

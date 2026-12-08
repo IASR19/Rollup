@@ -301,6 +301,11 @@ export class PmoFilterQuery extends IntersectionType(PmoSlicerQuery, PaginationD
   @IsIn(['OK', 'NOK', 'none'])
   poProject?: string;
 
+  /** Executive project in hand (yes) or still to ask for (no); both only among the PMTS waiting for our Pré-Solução. */
+  @IsOptional()
+  @IsIn(['yes', 'no'])
+  executiveProject?: string;
+
   /** What is left for us, or "none" (cannot be told). */
   @IsOptional()
   @IsIn([...NEXT_STEPS, 'none'])
@@ -343,6 +348,11 @@ export class PmoFilterQuery extends IntersectionType(PmoSlicerQuery, PaginationD
   @IsOptional()
   @IsIn(['asc', 'desc'])
   dir?: string;
+}
+
+export class PmoExecutiveProjectDto {
+  @IsBoolean()
+  has: boolean;
 }
 
 export class PmoPullDto {
