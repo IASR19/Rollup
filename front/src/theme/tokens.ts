@@ -21,6 +21,16 @@ const light = {
   primary: '#295BFF', // cobalt: links, focus ring, selection
   /** Second chart series (validated with the primary for color-blind separation). */
   seriesAlt: '#C2621F',
+  /**
+   * One-hue ramp for ordered steps (what is left on a PMTS, from waiting for acquisition to done):
+   * monotone lightness, the pale end still 2:1 on the surface (validated, light and dark).
+   */
+  step1: '#99B3EE',
+  step2: '#7899E6',
+  step3: '#567DE2',
+  step4: '#325CE3',
+  step5: '#2143B9',
+  step6: '#152F87',
   primaryDark: '#1E46D6',
   accent: '#B7E34B', // lime: main call-to-action background
   accentBorder: '#A3CF36',
@@ -57,6 +67,13 @@ const dark: Record<ColorKey, string> = {
   ...light,
   primary: '#6B8CFF',
   seriesAlt: '#E0823C',
+  // Dark theme: the ramp flips, the first step sits closest to the surface.
+  step1: '#355197',
+  step2: '#4265C2',
+  step3: '#537BE8',
+  step4: '#6F97F8',
+  step5: '#90B2FF',
+  step6: '#B8D1FF',
   primaryDark: '#5576F0',
   danger: '#F0645A',
   ink: '#E6EDF5',

@@ -18,6 +18,7 @@ import {
   PmoExecutiveProjectDto,
   PmoFilterQuery,
   PmoImportDto,
+  PmoOverviewQuery,
   PmoPullDto,
   PmoSlicerQuery,
 } from './dto/pmo.dto';
@@ -51,6 +52,13 @@ export class PmoController {
   @Get('panel')
   panel(@Query() q: PmoSlicerQuery) {
     return this.pmo.panel(q);
+  }
+
+  /** The Visão geral: the sheet grouped by project, and the Pré-Solução queue (aggregates only). */
+  @Get('overview')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
+  overview(@Query() q: PmoOverviewQuery) {
+    return this.pmo.overview(q);
   }
 
   @Get('summary')

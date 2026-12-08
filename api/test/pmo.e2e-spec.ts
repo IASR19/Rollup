@@ -451,4 +451,81 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     expect([...(await byPmts('search=EP&executiveProject=yes')).keys()]).toEqual([]);
     expect([...(await byPmts('search=EP&executiveProject=no')).keys()]).toEqual([]);
   });
+
+  it('Visão geral: the sheet by "Mega projeto" and the projects of Rollup, read by the PMO too', async () => {
+    const admin = http(ctx.app, ctx.admin);
+    await admin
+      .post('/pmo/imports')
+      .send({
+        fileName: 'painel-visao.xlsm',
+        rows: [
+          row('OV1', { megaProject: 'Capacidade 5G', metaMonth: '2027-01' }),
+          row('OV2', { megaProject: 'CAPACIDADE  5G', metaMonth: '2027-02' }),
+          row('OV3', {
+            megaProject: 'Concessão',
+            stage: '18.PO',
+            wrSent: true,
+            wrApproved: true,
+            ppiDone: true,
+          }),
+          row('OV4', { metaMonth: null }),
+          // Out of the Painel's cut: counted nowhere on the Visão geral, not even on the card.
+          row('OV5', { megaProject: 'Capacidade 5G', inPanel: false }),
+        ],
+      })
+      .expect(200);
+    const list = await byPmts('search=OV&cut=all');
+    await admin
+      .patch(`/pmo/sites/${list.get('OV2').id}/executive-project`)
+      .send({ has: true })
+      .expect(200);
+    await admin
+      .post('/pmo/pull')
+      .send({
+        projectId: project.id,
+        ids: [list.get('OV1').id, list.get('OV3').id, list.get('OV5').id],
+      })
+      .expect(200);
+    // A PMTS in a project that was deactivated is not "in Rollup" any more.
+    const old = await createProject(ctx);
+    await admin
+      .post('/pmo/pull')
+      .send({ projectId: old.id, ids: [list.get('OV4').id] })
+      .expect(200);
+    await admin.patch(`/projects/${old.id}`).send({ active: false }).expect(200);
+
+    const pmo = http(ctx.app, (await userSession(ctx, UserRole.PMO)).session);
+    const sheet = (await pmo.get('/pmo/overview').expect(200)).body;
+    expect(sheet.by).toBe('megaProject');
+    expect(sheet.totals).toMatchObject({ total: 4, solution: { has: 1, ask: 2 }, inRollup: 2 });
+    expect(sheet.totals.steps).toMatchObject({ SOLUTION: 3, DONE: 1 });
+    // "Capacidade 5G" written two ways is one project; the PMTS without one come last.
+    expect(sheet.groups.map((g: any) => [g.label, g.total])).toEqual([
+      ['Capacidade 5G', 2],
+      ['Concessão', 1],
+      [null, 1],
+    ]);
+    expect(sheet.groups[0].solutionByMonth).toEqual([
+      { month: '2027-01', has: 0, ask: 1 },
+      { month: '2027-02', has: 1, ask: 0 },
+    ]);
+    expect(sheet.solutionByMonth.at(-1)).toEqual({ month: null, has: 0, ask: 1 });
+    const byType = (await pmo.get('/pmo/overview?by=pmtsType').expect(200)).body;
+    expect(byType.groups.map((g: any) => g.label)).toEqual(['FOOT PRINT']);
+    await pmo.get('/pmo/overview?by=senha').expect(400);
+
+    const projects = (await pmo.get('/projects/overview').expect(200)).body;
+    expect(projects.items.some((p: any) => p.id === old.id)).toBe(false);
+    const mine = projects.items.find((p: any) => p.id === project.id);
+    expect(mine.stages.reduce((t: number, s: any) => t + s.total, 0)).toBe(mine.siteCount);
+    expect(mine.stages[0]).toMatchObject({ key: 'DEMAND', label: 'Demanda recebida' });
+    expect(mine.pmo).toEqual({ linked: 2, solution: { has: 0, ask: 1 }, withClient: 0 });
+    expect(mine.tasks).toEqual({
+      open: expect.any(Number),
+      overdue: expect.any(Number),
+      review: expect.any(Number),
+      unassigned: expect.any(Number),
+    });
+    expect(allKeys(projects).has('priceCents')).toBe(false);
+  });
 });

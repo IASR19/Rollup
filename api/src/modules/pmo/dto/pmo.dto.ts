@@ -21,6 +21,7 @@ import {
 
 import { PaginationDto } from '../../../common/dto/pagination.dto';
 import { NEXT_STEPS } from '../pmo.rules';
+import { OVERVIEW_GROUPS } from '../pmo-overview';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const MONTH_OR_NONE = /^(\d{4}-(0[1-9]|1[0-2])|none)$/;
@@ -364,4 +365,11 @@ export class PmoPullDto {
   @ArrayMaxSize(5000)
   @IsUUID('4', { each: true })
   ids: string[];
+}
+
+/** How the overview groups the sheet's PMTS (default: "Mega projeto"). */
+export class PmoOverviewQuery {
+  @IsOptional()
+  @IsIn(Object.keys(OVERVIEW_GROUPS))
+  by?: string;
 }

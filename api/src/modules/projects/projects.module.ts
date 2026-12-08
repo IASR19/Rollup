@@ -14,6 +14,7 @@ import { MeetingReportService } from './meeting-report.service';
 import { PipelineSyncService } from './pipeline-sync.service';
 import { LookupsController, ProjectsController } from './projects.controller';
 import { ProjectsService } from './projects.service';
+import { ProjectsOverviewService } from './projects-overview.service';
 
 @Global()
 @Module({
@@ -28,7 +29,13 @@ import { ProjectsService } from './projects.service';
     ]),
   ],
   controllers: [ProjectsController, LookupsController],
-  providers: [ProjectsService, PipelineSyncService, LookupsService, MeetingReportService],
+  providers: [
+    ProjectsService,
+    PipelineSyncService,
+    LookupsService,
+    MeetingReportService,
+    ProjectsOverviewService,
+  ],
   exports: [ProjectsService, PipelineSyncService],
 })
 export class ProjectsModule {}

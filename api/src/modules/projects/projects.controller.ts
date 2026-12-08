@@ -29,6 +29,7 @@ import {
 import { LookupsService } from './lookups.service';
 import { MeetingReportService } from './meeting-report.service';
 import { ProjectsService } from './projects.service';
+import { ProjectsOverviewService } from './projects-overview.service';
 
 @ApiTags('projects')
 @ApiBearerAuth()
@@ -38,12 +39,20 @@ export class ProjectsController {
   constructor(
     private readonly projects: ProjectsService,
     private readonly meetingReport: MeetingReportService,
+    private readonly overviewService: ProjectsOverviewService,
   ) {}
 
   @Get()
   @RequirePermissions(Permission.OVERSIGHT_READ)
   list() {
     return this.projects.list();
+  }
+
+  /** The Visão geral of the active projects (aggregates only: no executor, no money). */
+  @Get('overview')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
+  overview() {
+    return this.overviewService.build();
   }
 
   /** Raw facts for "Exportar para reunião" (no executor names). */

@@ -19,6 +19,7 @@ import {
   PmoExecutiveProjectDto,
   PmoFilterQuery,
   PmoImportDto,
+  PmoOverviewQuery,
   PmoPullDto,
   PmoRowDto,
   PmoSlicerQuery,
@@ -36,6 +37,7 @@ import {
   solutionPast,
 } from './pmo.rules';
 import { EsteiraKind, esteiraOf, EsteiraRow } from './pmo-esteira';
+import { OVERVIEW_GROUPS, OverviewGroup, overviewOf, OverviewRow } from './pmo-overview';
 import { BLANK, panelOf, PanelRow } from './pmo-panel';
 
 /** Catalog code of the Pré-Solução document (the WR of the sheet). */
@@ -586,6 +588,33 @@ export class PmoService {
       references,
       pmtsTypes,
     };
+  }
+
+  /**
+   * The Visão geral: the PMTS of the Painel's cut in the latest sheet, grouped by a column of the
+   * sheet (the "Mega projeto" by default), with what is left for us, the Pré-Solução queue (with
+   * and without the executive project) per goal month, and how many are already in an active
+   * project of Rollup (the same projects the Visão geral shows as cards).
+   */
+  async overview(q: PmoOverviewQuery) {
+    const by = (q.by ?? 'megaProject') as OverviewGroup;
+    const [rows, last] = await Promise.all([
+      this.ds.query<OverviewRow[]>(
+        `SELECT ${OVERVIEW_GROUPS[by]} AS key, p.next_step AS "nextStep",
+                p.executive_project AS "executiveProject", p.meta_month AS "metaMonth",
+                EXISTS (SELECT 1 FROM sites s
+                          JOIN projects pr ON pr.id = s.project_id AND pr.deleted_at IS NULL AND pr.active
+                         WHERE s.client_code = p.pmts AND s.deleted_at IS NULL) AS "inRollup",
+                COUNT(*)::int AS n
+           FROM pmo_sites p
+          WHERE p.deleted_at IS NULL AND p.in_sheet AND p.in_panel IS NOT FALSE
+          GROUP BY 1, 2, 3, 4, 5`,
+      ),
+      this.ds.query<{ created_at: Date }[]>(
+        `SELECT created_at FROM pmo_imports WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+      ),
+    ]);
+    return { by, importedAt: last[0]?.created_at ?? null, ...overviewOf(rows) };
   }
 
   private rowsQuery(f: ReturnType<PmoService['filter']>) {

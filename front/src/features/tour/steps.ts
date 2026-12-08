@@ -19,8 +19,18 @@ export const TOURS: Record<Role, TourSegment[]> = {
         },
         {
           target: 'admin-stats',
-          title: 'A equipe num relance',
-          body: 'Quantos executores estão ativos, quantos já têm login, quem ainda não fez o 1º acesso e quantas pessoas do PMO acompanham o Rollup.',
+          title: 'O rollout num relance',
+          body: 'Os números da última planilha do PMO: quantos PMTS estão prontos para a nossa Pré-Solução (WR pendente), de quantos já temos o projeto executivo e quantos falta cobrar. No fim, as tarefas atrasadas em todos os projetos.',
+        },
+        {
+          target: 'home-sheet',
+          title: 'Cada projeto da planilha',
+          body: 'Uma linha por mega projeto da planilha, com a barra do que falta para nós. Dá para agrupar de outro jeito (objetivo, programa, tipo de PMTS, onda). Clique numa linha para ver a fila de Pré-Solução só dela, mês a mês.',
+        },
+        {
+          target: 'home-projects',
+          title: 'Os projetos no Rollup',
+          body: 'Cada projeto do Rollup com os sites por etapa, as tarefas atrasadas, as que esperam revisão e a próxima meta.',
         },
         {
           target: 'nav-menu',
@@ -197,8 +207,18 @@ export const TOURS: Record<Role, TourSegment[]> = {
         },
         {
           target: 'admin-stats',
-          title: 'A equipe num relance',
-          body: 'Quantos executores estão ativos, quantos já têm login e quantas pessoas do PMO acompanham o Rollup.',
+          title: 'O rollout num relance',
+          body: 'Os números da última planilha do PMO: quantos PMTS estão prontos para a nossa Pré-Solução (WR pendente), de quantos já temos o projeto executivo e quantos falta cobrar. No fim, as tarefas atrasadas em todos os projetos.',
+        },
+        {
+          target: 'home-sheet',
+          title: 'Cada projeto da planilha',
+          body: 'Uma linha por mega projeto da planilha, com a barra do que falta para nós. Dá para agrupar de outro jeito (objetivo, programa, tipo de PMTS, onda). Clique numa linha para ver a fila de Pré-Solução só dela, mês a mês.',
+        },
+        {
+          target: 'home-projects',
+          title: 'Os projetos no Rollup',
+          body: 'Cada projeto do Rollup com os sites por etapa, as tarefas atrasadas, as que esperam revisão e a próxima meta.',
         },
         {
           target: 'nav-menu',

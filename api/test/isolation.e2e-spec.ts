@@ -100,10 +100,12 @@ const PMO_ROUTES = [
   'GET /api/partners/:id',
   'GET /api/pmo/by-site/:siteId',
   'GET /api/pmo/imports',
+  'GET /api/pmo/overview',
   'GET /api/pmo/sites',
   'GET /api/pmo/sites/ids',
   'GET /api/pmo/summary',
   'GET /api/projects',
+  'GET /api/projects/overview',
   'GET /api/projects/:id',
   'GET /api/projects/:id/meeting-report',
   'GET /api/sites',
@@ -263,6 +265,8 @@ describe('Partner and PMO isolation', () => {
         '/catalog/settings',
         '/users',
         '/pmo/imports',
+        '/pmo/overview',
+        '/projects/overview',
       ]) {
         const res = await as.get(url);
         expect([url, res.status]).toEqual([url, 200]);
