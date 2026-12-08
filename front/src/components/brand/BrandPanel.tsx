@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import { tokens } from '@/theme/tokens';
 
+import { EzTechCredit } from './EzTechCredit';
 import { RollupLogo } from './Logo';
 
 /** Outlined slanted shapes from the identity guide ("padrões visuais"), used as a quiet texture. */
@@ -30,7 +31,11 @@ export function BrandPanel({ children }: { children?: ReactNode }) {
         [t.breakpoints.down('md')]: { minHeight: 'auto' },
       })}
     >
-      <RollupLogo size={34} />
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+        <RollupLogo size={34} />
+        {/* On phones the panel is only this top band: the credit sits beside the logo. */}
+        <EzTechCredit logoHeight={34} sx={{ display: { xs: 'flex', md: 'none' } }} />
+      </Box>
       <Box sx={{ maxWidth: 440, display: { xs: 'none', md: 'block' } }}>
         <Typography
           component="p"
@@ -55,12 +60,15 @@ export function BrandPanel({ children }: { children?: ReactNode }) {
       </Box>
       <Box
         sx={{
-          display: { xs: 'none', md: 'block' },
-          fontSize: 12,
-          color: '#6F87A3',
+          display: { xs: 'none', md: 'flex' },
+          alignItems: 'flex-end',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 2.5,
         }}
       >
-        Demanda · Pré-Solução · PPI · Revisão · Cliente
+        <Box sx={{ fontSize: 12, color: '#6F87A3' }}>Demanda · Pré-Solução · PPI · Revisão · Cliente</Box>
+        <EzTechCredit logoHeight={56} />
       </Box>
     </Box>
   );

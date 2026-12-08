@@ -21,6 +21,7 @@ import {
 import { type ReactNode, Suspense, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
+import { EzTechCredit } from '@/components/brand/EzTechCredit';
 import { RollupLogo } from '@/components/brand/Logo';
 import { useAuth } from '@/context/AuthContext';
 import { useThemeMode } from '@/context/ThemeModeContext';
@@ -240,6 +241,7 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
           <LogOut size={18} />
         </IconButton>
       </Box>
+      <EzTechCredit logoHeight={36} sx={{ justifyContent: 'center', borderTop: `1px solid ${tokens.navyLine}`, px: 2, py: 1.5 }} />
       <MyPasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />
     </Box>
   );
