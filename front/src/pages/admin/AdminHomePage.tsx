@@ -229,6 +229,61 @@ function ProjectCard({ p, base }: { p: ProjectOverview; base: string }) {
   );
 }
 
+/** The team in numbers. Loads on its own: a failure here does not take the rest of the page down. */
+function TeamPanel({ base }: { base: string }) {
+  const users = useQuery({
+    queryKey: ['users'],
+    queryFn: () => api.get<UsersResponse>('/users'),
+  });
+  const partners = useQuery({
+    queryKey: ['partners'],
+    queryFn: () => api.get<{ items: PartnerRow[] }>('/partners'),
+  });
+  const failed = [users, partners].find((q) => q.isError);
+  return (
+    <Panel>
+      <PanelHead
+        title="Equipe"
+        actions={
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button component={RouterLink} to={`${base}/parceiros`} variant="outline" size="small">
+              Executores
+            </Button>
+            <Button component={RouterLink} to={`${base}/usuarios`} variant="outline" size="small">
+              Usuários
+            </Button>
+          </Box>
+        }
+      />
+      {failed ? (
+        <ErrorBlock
+          error={failed.error}
+          onRetry={() => {
+            void users.refetch();
+            void partners.refetch();
+          }}
+        />
+      ) : !users.data || !partners.data ? (
+        <LoadingBlock />
+      ) : (
+        <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, fontSize: 13.5 }}>
+          <Between label="Executores ativos" value={formatInt(partners.data.items.filter((p) => p.active).length)} />
+          <Between label="Executores com login" value={formatInt(users.data.summary.partners)} />
+          <Between
+            label="Aguardando 1º acesso"
+            value={
+              <Box component="span" sx={{ color: users.data.summary.pending ? chipTones.yellow.fg : undefined }}>
+                {formatInt(users.data.summary.pending)}
+              </Box>
+            }
+          />
+          <Between label="Usuários PMO" value={formatInt(users.data.summary.pmo)} />
+        </PanelBody>
+      )}
+    </Panel>
+  );
+}
+
 export default function AdminHomePage() {
   const { user } = useAuth();
   const { base } = useArea();
@@ -244,15 +299,7 @@ export default function AdminHomePage() {
     queryKey: ['projects', 'overview'],
     queryFn: () => api.get<ProjectsOverview>('/projects/overview'),
   });
-  const users = useQuery({
-    queryKey: ['users'],
-    queryFn: () => api.get<UsersResponse>('/users'),
-  });
-  const partners = useQuery({
-    queryKey: ['partners'],
-    queryFn: () => api.get<{ items: PartnerRow[] }>('/partners'),
-  });
-  const queries = [sheet, projects, users, partners];
+  const queries = [sheet, projects];
   const failed = queries.find((q) => q.isError);
 
   const heading = (
@@ -269,7 +316,7 @@ export default function AdminHomePage() {
         <ErrorBlock error={failed.error} onRetry={() => queries.forEach((q) => void q.refetch())} />
       </>
     );
-  if (!sheet.data || !projects.data || !users.data || !partners.data)
+  if (!sheet.data || !projects.data)
     return (
       <>
         {heading}
@@ -282,7 +329,9 @@ export default function AdminHomePage() {
   const queue = group ? group.solutionByMonth : s.solutionByMonth;
   const overdue = projects.data.items.reduce((t, p) => t + p.tasks.overdue, 0);
   const solution = s.totals.solution.has + s.totals.solution.ask;
-  const byLabel = GROUP_BY_OPTIONS.find((o) => o.value === by)?.label ?? '';
+  // Labels follow the data on screen: while another grouping loads, the previous one stays named.
+  const byLabel = GROUP_BY_OPTIONS.find((o) => o.value === s.by)?.label ?? '';
+  const switching = sheet.isPlaceholderData;
 
   return (
     <>
@@ -325,9 +374,11 @@ export default function AdminHomePage() {
               </Box>
             }
           />
-          <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <StepsLegend withNone={s.totals.steps.none > 0} />
-            <SheetGroups groups={s.groups} selected={selected} onSelect={setSelected} by={by} />
+          <PanelBody>
+            <Box aria-busy={switching} sx={{ display: 'flex', flexDirection: 'column', gap: 2, opacity: switching ? 0.5 : 1, transition: 'opacity .15s' }}>
+              <StepsLegend withNone={s.totals.steps.none > 0} />
+              <SheetGroups groups={s.groups} selected={selected} onSelect={setSelected} by={s.by} />
+            </Box>
           </PanelBody>
         </Panel>
 
@@ -354,34 +405,7 @@ export default function AdminHomePage() {
               </Typography>
             </PanelBody>
           </Panel>
-          <Panel>
-            <PanelHead
-              title="Equipe"
-              actions={
-                <Box sx={{ display: 'flex', gap: 1 }}>
-                  <Button component={RouterLink} to={`${base}/parceiros`} variant="outline" size="small">
-                    Executores
-                  </Button>
-                  <Button component={RouterLink} to={`${base}/usuarios`} variant="outline" size="small">
-                    Usuários
-                  </Button>
-                </Box>
-              }
-            />
-            <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, fontSize: 13.5 }}>
-              <Between label="Executores ativos" value={formatInt(partners.data.items.filter((p) => p.active).length)} />
-              <Between label="Executores com login" value={formatInt(users.data.summary.partners)} />
-              <Between
-                label="Aguardando 1º acesso"
-                value={
-                  <Box component="span" sx={{ color: users.data.summary.pending ? chipTones.yellow.fg : undefined }}>
-                    {formatInt(users.data.summary.pending)}
-                  </Box>
-                }
-              />
-              <Between label="Usuários PMO" value={formatInt(users.data.summary.pmo)} />
-            </PanelBody>
-          </Panel>
+          <TeamPanel base={base} />
         </TwoCol>
 
         <Box component="section" aria-labelledby="home-projects-title" data-tour="home-projects">

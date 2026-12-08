@@ -48,7 +48,12 @@ const emptySteps = (): StepCounts =>
 
 /** Same name with other accents, case or spaces ("CONCESSÃO" and "CONCESSAO") is one group. */
 export function groupKey(value: string | null): string | null {
-  const v = value?.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  const v = value
+    ?.normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
   return v || null;
 }
 
