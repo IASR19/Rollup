@@ -18,6 +18,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from './modules/auth/guards/permissions.guard';
 import { CatalogModule } from './modules/catalog/catalog.module';
+import { ChatModule } from './modules/chat/chat.module';
 import { CronModule } from './modules/cron/cron.module';
 import { FilesModule } from './modules/files/files.module';
 import { FinanceModule } from './modules/finance/finance.module';
@@ -70,6 +71,7 @@ import { UsersModule } from './modules/users/users.module';
     FinanceModule,
     PmoModule,
     AiReviewsModule,
+    ChatModule,
     AiAdminModule,
     ActivitiesModule,
     IssuesModule,

@@ -80,6 +80,11 @@ export const CommonErrorCodes = {
   FINANCE_MONTH_OPEN: 'FINANCE_MONTH_OPEN',
 
   PMO_NOT_IN_SOLUTION: 'PMO_NOT_IN_SOLUTION',
+
+  CHAT_PENDING: 'CHAT_PENDING',
+  CHAT_DAILY_LIMIT: 'CHAT_DAILY_LIMIT',
+  CHAT_ATTACHMENT_INVALID: 'CHAT_ATTACHMENT_INVALID',
+  CHAT_EMPTY_MESSAGE: 'CHAT_EMPTY_MESSAGE',
 } as const;
 
 export type CommonErrorCode = (typeof CommonErrorCodes)[keyof typeof CommonErrorCodes];

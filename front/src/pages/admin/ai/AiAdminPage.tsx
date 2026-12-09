@@ -10,25 +10,27 @@ const OverviewTab = lazy(() => import('./OverviewTab'));
 const EffectivenessTab = lazy(() => import('./EffectivenessTab'));
 const RankingsTab = lazy(() => import('./RankingsTab'));
 const AiSettingsTab = lazy(() => import('./AiSettingsTab'));
+const ChatTab = lazy(() => import('./ChatTab'));
 
 const TABS = [
   { key: 'visao-geral', label: 'Visão geral' },
   { key: 'efetividade', label: 'Efetividade' },
   { key: 'rankings', label: 'Rankings' },
+  { key: 'chat', label: 'Chat' },
   { key: 'configuracao', label: 'Configuração' },
 ] as const;
 
 /** Filters shared by Efetividade and Rankings: they survive a tab change (page and ranking kind do not). */
 const SHARED_FILTERS = ['tipo', 'mes', 'empresa', 'executor'];
 
-/** Gestão de IA (admin): cost and balance of the AI pre-review, how well it works, and its settings. */
+/** Gestão de IA (superadmin): cost and balance of the AI (pre-review and Rollup Bot), how well it works, and its settings. */
 export default function AiAdminPage() {
   const [params, setParams] = useSearchParams();
   const index = Math.max(0, TABS.findIndex((t) => t.key === params.get('aba')));
   const tab = TABS[index].key;
   return (
     <>
-      <PageHeading eyebrow="Administração" title="Gestão de IA" subtitle="Quanto a pré-revisão custa, quanto ainda dá para gastar e como ela está funcionando." />
+      <PageHeading eyebrow="Administração" title="Gestão de IA" subtitle="Quanto a pré-revisão e o Rollup Bot custam, quanto ainda dá para gastar e como a IA está funcionando." />
       <Tabs
         value={index}
         onChange={(_, v: number) => {
@@ -55,6 +57,7 @@ export default function AiAdminPage() {
           {tab === 'configuracao' && <AiSettingsTab />}
           {tab === 'efetividade' && <EffectivenessTab />}
           {tab === 'rankings' && <RankingsTab />}
+          {tab === 'chat' && <ChatTab />}
         </Suspense>
       </Box>
     </>

@@ -21,11 +21,11 @@ import {
 export const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
 export class StartUploadDto {
-  @IsIn(['INPUT_PACKAGE', 'SUBMISSION', 'REVIEW_ATTACHMENT', 'PREMISES'])
-  purpose: 'INPUT_PACKAGE' | 'SUBMISSION' | 'REVIEW_ATTACHMENT' | 'PREMISES';
+  @IsIn(['INPUT_PACKAGE', 'SUBMISSION', 'REVIEW_ATTACHMENT', 'PREMISES', 'CHAT_ATTACHMENT'])
+  purpose: 'INPUT_PACKAGE' | 'SUBMISSION' | 'REVIEW_ATTACHMENT' | 'PREMISES' | 'CHAT_ATTACHMENT';
 
-  /** Premises document: the project it belongs to. */
-  @ValidateIf((o: StartUploadDto) => o.purpose === 'PREMISES')
+  /** Premises document or Rollup Bot attachment: the project it belongs to. */
+  @ValidateIf((o: StartUploadDto) => o.purpose === 'PREMISES' || o.purpose === 'CHAT_ATTACHMENT')
   @IsUUID()
   projectId?: string;
 
@@ -33,9 +33,9 @@ export class StartUploadDto {
   @IsUUID()
   siteId?: string;
 
-  /** Required except for the input package (narrows the file to one task of the site) and premises. */
+  /** Required except for the input package (narrows the file to one task of the site), premises and chat files. */
   @ValidateIf((o: StartUploadDto) =>
-    o.purpose === 'PREMISES'
+    o.purpose === 'PREMISES' || o.purpose === 'CHAT_ATTACHMENT'
       ? false
       : o.purpose !== 'INPUT_PACKAGE' || (o.activityId !== undefined && o.activityId !== null),
   )

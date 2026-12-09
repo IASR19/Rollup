@@ -14,6 +14,12 @@ import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { withTransaction } from '../../shared/helpers/transaction';
 import { AuditService } from '../audit/audit.service';
 import { CatalogService } from '../catalog/catalog.service';
+import {
+  CHAT_ATTACHMENT_EXTENSIONS,
+  CHAT_MAX_ATTACHMENT_BYTES,
+  isChatAttachmentExtension,
+} from '../chat/chat.rules';
+import { chatProjectAccessible } from '../chat/chat-access';
 import { standardFileName } from '../pipeline/pipeline.rules';
 import { CompleteUploadDto, StartUploadDto } from './dto/file.dto';
 import { FileKind, FileStatus, StoredFile } from './entities/stored-file.entity';
@@ -183,6 +189,22 @@ export class FilesService {
       if (!project.length) throw new ResourceNotFoundException('Projeto');
       projectId = dto.projectId!;
       kind = FileKind.PREMISES;
+    } else if (dto.purpose === 'CHAT_ATTACHMENT') {
+      // Rollup Bot: a print, PDF or spreadsheet sent with a question about a project.
+      if (!isChatAttachmentExtension(ext))
+        throw new BusinessException(
+          CommonErrorCodes.FILE_TYPE_NOT_ALLOWED,
+          `No chat, anexe ${CHAT_ATTACHMENT_EXTENSIONS.join(', ')}.`,
+        );
+      if (dto.size > CHAT_MAX_ATTACHMENT_BYTES)
+        throw new BusinessException(
+          CommonErrorCodes.UPLOAD_INVALID,
+          `Anexos do chat podem ter até ${CHAT_MAX_ATTACHMENT_BYTES / 1024 / 1024} MB.`,
+        );
+      if (!(await chatProjectAccessible(this.ds.manager, user, dto.projectId!)))
+        throw new ResourceNotFoundException('Projeto');
+      projectId = dto.projectId!;
+      kind = FileKind.CHAT_ATTACHMENT;
     } else {
       const a = await this.activityFor(this.ds.manager, dto.activityId!, user);
       if (!a) throw new ResourceNotFoundException('Atividade');
@@ -202,7 +224,9 @@ export class FilesService {
     const key =
       kind === FileKind.PREMISES
         ? `projects/${projectId}/premises/${id}/${safeName(dto.fileName)}`
-        : `sites/${siteId}/${kind.toLowerCase()}/${id}/${safeName(dto.fileName)}`;
+        : kind === FileKind.CHAT_ATTACHMENT
+          ? `projects/${projectId}/chat/${id}/${safeName(dto.fileName)}`
+          : `sites/${siteId}/${kind.toLowerCase()}/${id}/${safeName(dto.fileName)}`;
     const partSize = partSizeFor(dto.size);
     let uploadId: string;
     try {
@@ -239,7 +263,11 @@ export class FilesService {
     const file = await this.repo().findOneBy({ id: fileId });
     if (!file || file.status !== FileStatus.UPLOADING || !file.uploadId)
       throw new ResourceNotFoundException('Envio');
-    if (file.createdBy !== user.id && user.role !== UserRole.ADMIN)
+    // Chat files: only their sender (the conversation is private, admins included).
+    if (
+      file.createdBy !== user.id &&
+      (user.role !== UserRole.ADMIN || file.kind === FileKind.CHAT_ATTACHMENT)
+    )
       throw new ResourceNotFoundException('Envio');
     return file;
   }
@@ -410,6 +438,8 @@ export class FilesService {
    * Partners: only what belongs to their company's work.
    */
   private async canSee(file: StoredFile, user: ClsUser) {
+    // Rollup Bot conversations are private: only the person who sent the file, admins included.
+    if (file.kind === FileKind.CHAT_ATTACHMENT) return file.createdBy === user.id;
     if (seesAll(user.role)) return true;
     if (user.role !== UserRole.PARTNER || !user.partnerId) return false;
     // Premises are internal: never reach a partner.
@@ -456,7 +486,9 @@ export class FilesService {
 
   async remove(fileId: string, user: ClsUser) {
     const file = await this.repo().findOneBy({ id: fileId });
-    if (!file) throw new ResourceNotFoundException('Arquivo');
+    // A chat attachment is not the admin's to manage (it belongs to a private conversation).
+    if (!file || (file.kind === FileKind.CHAT_ATTACHMENT && file.createdBy !== user.id))
+      throw new ResourceNotFoundException('Arquivo');
     // Logical delete only: the object stays in the bucket (spec: nothing is really deleted).
     await this.repo().update(file.id, { deletedAt: new Date(), deletedBy: user.id });
     await this.audit.record('file.delete', 'file', file.id, {

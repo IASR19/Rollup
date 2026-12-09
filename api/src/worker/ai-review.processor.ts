@@ -92,9 +92,20 @@ interface JobRow {
 }
 
 /** Model and prices in force for one analysis, read after the claim. */
-interface AiSettings {
+export interface AiSettings {
   aiModel: string;
   prices: PriceTable;
+}
+
+/** Model and prices set by the admin (`app_settings`); the defaults when there is no row. */
+export async function readAiSettings(ds: DataSource): Promise<AiSettings> {
+  const rows: { ai_model: string | null; ai_prices: PriceTable | null }[] = await ds.query(
+    `SELECT ai_model, ai_prices FROM app_settings WHERE id = 1`,
+  );
+  return {
+    aiModel: rows[0]?.ai_model || DEFAULT_AI_MODEL,
+    prices: rows[0]?.ai_prices ?? DEFAULT_AI_PRICES,
+  };
 }
 
 interface Prepared {
@@ -149,7 +160,7 @@ export function isDeterministicAiError(err: unknown): boolean {
 }
 
 /** For the logs: the kind of error only, never its text (it could quote the document). */
-function describe(err: unknown): string {
+export function describeError(err: unknown): string {
   if (err instanceof AiReviewError) return `AiReviewError:${err.reason}`;
   if (err instanceof Anthropic.APIError) return `${err.name}:${err.status ?? 'network'}`;
   return err instanceof Error ? err.name : 'unknown';
@@ -191,7 +202,7 @@ export class AiReviewProcessor {
     let prepared: Prepared;
     let result: ReviewResult;
     try {
-      settings = await this.readSettings();
+      settings = await readAiSettings(this.ds);
       prepared = await this.prepare(job, settings.aiModel);
       // Waived or timed out during the preparation: do not pay for the AI call.
       if (!(await this.stillMine(job))) return this.discarded(job);
@@ -239,17 +250,6 @@ export class AiReviewProcessor {
     return job;
   }
 
-  /** Model and prices set by the admin (`app_settings`); the defaults when there is no row. */
-  private async readSettings(): Promise<AiSettings> {
-    const rows: { ai_model: string | null; ai_prices: PriceTable | null }[] = await this.ds.query(
-      `SELECT ai_model, ai_prices FROM app_settings WHERE id = 1`,
-    );
-    return {
-      aiModel: rows[0]?.ai_model || DEFAULT_AI_MODEL,
-      prices: rows[0]?.ai_prices ?? DEFAULT_AI_PRICES,
-    };
-  }
-
   /**
    * One ledger entry for one AI call that returned a response. Never fails the review: a failed
    * insert is logged (ids only) and the analysis goes on.
@@ -285,7 +285,7 @@ export class AiReviewProcessor {
         ],
       );
     } catch (err) {
-      this.logger.warn(`AI review ${job.id}: usage entry not recorded (${describe(err)})`);
+      this.logger.warn(`AI review ${job.id}: usage entry not recorded (${describeError(err)})`);
     }
   }
 
@@ -531,7 +531,9 @@ export class AiReviewProcessor {
     try {
       delivery = await this.autoDeliver(job);
     } catch (err) {
-      this.logger.warn(`AI review ${job.id}: automatic delivery check failed (${describe(err)})`);
+      this.logger.warn(
+        `AI review ${job.id}: automatic delivery check failed (${describeError(err)})`,
+      );
       delivery = 'manual';
     }
     const body = (what: string) =>
@@ -553,12 +555,14 @@ export class AiReviewProcessor {
       });
     } catch (err) {
       // Last resort: the notice alone (the flag is only a display detail).
-      this.logger.warn(`AI review ${job.id}: zero-suggestion record failed (${describe(err)})`);
+      this.logger.warn(
+        `AI review ${job.id}: zero-suggestion record failed (${describeError(err)})`,
+      );
       zeroOutbox.length = 0;
       await withTransaction(this.ds, (manager) =>
         this.notifyExecutor(manager, job.activity_id, body, zeroOutbox),
       ).catch((e: unknown) =>
-        this.logger.error(`AI review ${job.id}: executor notice failed (${describe(e)})`),
+        this.logger.error(`AI review ${job.id}: executor notice failed (${describeError(e)})`),
       );
     }
     await this.notifications.flush(zeroOutbox);
@@ -636,7 +640,7 @@ export class AiReviewProcessor {
       return 'delivered';
     } catch (err) {
       const code = errorCodeOf(err);
-      const why = err instanceof AutoDeliveryRefused ? err.message : (code ?? describe(err));
+      const why = err instanceof AutoDeliveryRefused ? err.message : (code ?? describeError(err));
       this.logger.log(`AI review ${job.id}: automatic delivery refused (${why})`);
       return code === 'DELIVERY_NOT_RELEASED' ? 'not_released' : 'manual';
     }
@@ -660,7 +664,7 @@ export class AiReviewProcessor {
       : err instanceof AiReviewError || err instanceof Anthropic.APIError
         ? 'AI_ERROR'
         : 'INTERNAL';
-    this.logger.warn(`AI review ${job.id}: attempt ${job.attempts} failed (${describe(err)})`);
+    this.logger.warn(`AI review ${job.id}: attempt ${job.attempts} failed (${describeError(err)})`);
 
     if (retryable && job.attempts < AI_REVIEW_MAX_ATTEMPTS) {
       const waitMinutes = job.attempts * job.attempts;

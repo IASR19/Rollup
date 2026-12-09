@@ -29,12 +29,12 @@ function extension(name: string): string {
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
 }
 
-function isPdf(data: Buffer): boolean {
+export function isPdf(data: Buffer): boolean {
   return data.subarray(0, 1024).includes('%PDF-');
 }
 
 /** Media type from the bytes (an extension that lies would make the API reject the request). */
-function imageType(data: Buffer): 'image/png' | 'image/jpeg' | null {
+export function imageType(data: Buffer): 'image/png' | 'image/jpeg' | null {
   if (
     data.length >= 8 &&
     data.readUInt32BE(0) === 0x89504e47 &&

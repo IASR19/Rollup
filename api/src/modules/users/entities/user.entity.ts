@@ -3,6 +3,7 @@ import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { UserRole } from '../../../common/types/cls-user';
 import { Partner } from '../../partners/entities/partner.entity';
+import { Project } from '../../projects/entities/project.entities';
 
 @Entity('users')
 @Check('CHK_users_partner_role', `(role = 'PARTNER') = (partner_id IS NOT NULL)`)
@@ -67,4 +68,12 @@ export class User extends BaseEntity {
   /** When the person first saw (or skipped) the guided tour; null = it opens by itself. */
   @Column({ name: 'tutorial_seen_at', type: 'timestamptz', nullable: true })
   tutorialSeenAt: Date | null;
+
+  /** Rollup Bot: the project the chat opens on (the last one picked). */
+  @Column({ name: 'chat_project_id', type: 'uuid', nullable: true })
+  chatProjectId: string | null;
+
+  @ManyToOne(() => Project, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'chat_project_id' })
+  chatProject?: Project | null;
 }

@@ -76,6 +76,14 @@ const PARTNER_ROUTES = [
   // Own money panel and own closings only (scoped in FinanceService).
   'GET /api/finance/me',
   'GET /api/finance/payouts/:id',
+  // Rollup Bot: only the caller's own conversations, about projects they work on (ChatService).
+  'GET /api/chat/projects',
+  'PUT /api/chat/project',
+  'GET /api/chat/projects/:projectId/messages',
+  'POST /api/chat/projects/:projectId/messages',
+  'POST /api/chat/projects/:projectId/read',
+  'POST /api/chat/messages/:id/retry',
+  'GET /api/chat/unread',
 ].sort();
 const PMO_ROUTES = [
   'GET /api/auth/me',

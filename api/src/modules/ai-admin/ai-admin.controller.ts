@@ -51,6 +51,12 @@ export class AiAdminController {
     return this.stats.overview(q.month);
   }
 
+  /** Rollup Bot usage of the month (numbers only). */
+  @Get('chat')
+  chat(@Query() q: OverviewQuery) {
+    return this.stats.chat(q.month);
+  }
+
   @Get('effectiveness')
   effectiveness(@Query() q: EffectivenessQuery) {
     return this.stats.effectiveness(q);

@@ -5,11 +5,14 @@ import {
   AiReviewError,
   AnthropicAiClient,
   type AnthropicLike,
+  CHAT_MAX_TOKENS,
+  type ChatInput,
   createAiClient,
   FakeAiClient,
   REVIEW_DEADLINE_MS,
   type ReviewInput,
 } from './ai-client';
+import { CHAT_SYSTEM_PROMPT } from './chat-prompt';
 import { FINDINGS_JSON_SCHEMA } from './findings-schema';
 import { buildSystemPrompt, reviewInstruction } from './review-prompt';
 
@@ -533,5 +536,93 @@ describe('buildSystemPrompt', () => {
     expect(p.indexOf('# Tema')).toBeGreaterThan(0);
     expect(p.indexOf('# Tema')).toBeLessThan(p.indexOf('# Resposta'));
     expect(p).toContain('um rótulo curto (até 80 caracteres)');
+  });
+});
+
+describe('AnthropicAiClient chat', () => {
+  const chatInput = (over: Partial<ChatInput> = {}): ChatInput => ({
+    model: 'claude-opus-5-5',
+    premises: [{ name: 'Premissas NE.pdf', fileId: 'file_p1', kind: 'pdf' }],
+    turns: [{ role: 'user', text: 'Como preencho o disjuntor?' }],
+    attachments: [],
+    previousAttachments: [],
+    ...over,
+  });
+  const answer = (over: Record<string, unknown> = {}) =>
+    message({
+      content: [
+        { type: 'thinking', thinking: '', signature: 'sig' },
+        { type: 'text', text: 'Pela premissa, ' },
+        { type: 'text', text: 'use 32 A.' },
+      ],
+      ...over,
+    });
+
+  it('asks in text with the chat prompt, adaptive thinking and the premises cached', async () => {
+    const s = stub({ msg: answer() });
+    const result = await new AnthropicAiClient(s.client).chat(chatInput());
+
+    expect(result.text).toBe('Pela premissa, use 32 A.');
+    expect(result.usage.inputTokens).toBe(1000);
+    const params = s.stream.mock.calls[0][0];
+    expect(params).toMatchObject({
+      model: 'claude-opus-5-5',
+      max_tokens: CHAT_MAX_TOKENS,
+      thinking: { type: 'adaptive' },
+      system: CHAT_SYSTEM_PROMPT,
+    });
+    expect(params.output_config.format).toBeUndefined();
+    expect(JSON.stringify(params.messages)).toContain('"cache_control":{"type":"ephemeral"}');
+    // The chat uploads nothing by itself: the processor owns the files.
+    expect(s.upload).not.toHaveBeenCalled();
+  });
+
+  it('a refusal or a cut answer fails with the usage (it was paid for)', async () => {
+    for (const stop_reason of ['refusal', 'max_tokens']) {
+      const s = stub({ msg: answer({ stop_reason }) });
+      const err = await new AnthropicAiClient(s.client).chat(chatInput()).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AiReviewError);
+      expect((err as AiReviewError).usage?.outputTokens).toBe(200);
+    }
+  });
+
+  it('an answer without text fails', async () => {
+    const s = stub({
+      msg: answer({ content: [{ type: 'thinking', thinking: '', signature: 's' }] }),
+    });
+    await expect(new AnthropicAiClient(s.client).chat(chatInput())).rejects.toBeInstanceOf(
+      AiReviewError,
+    );
+  });
+
+  it('past the deadline the call is aborted and fails with TIMEOUT', async () => {
+    const s = stub({ hangStream: true });
+    const err = await new AnthropicAiClient(s.client, REVIEW_DEADLINE_MS, 20)
+      .chat(chatInput())
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AiReviewError);
+    expect((err as AiReviewError).reason).toBe('TIMEOUT');
+  });
+
+  it('uploadFile names a converted spreadsheet .pdf and sets the expiry', async () => {
+    const s = stub({});
+    const file = await new AnthropicAiClient(s.client).uploadFile(
+      'pre.xlsm',
+      Buffer.from('%PDF'),
+      'application/pdf',
+      3600,
+    );
+    expect(file.id).toBe('file_1');
+    const params = s.upload.mock.calls[0][0];
+    expect(params.file.name).toBe('pre.xlsm.pdf');
+    expect(params.expires_in_seconds).toBe(3600);
+    expect(file.expiresAt.getTime()).toBeGreaterThan(Date.now() + 3500 * 1000);
+  });
+
+  it('deleteFile never throws', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const s = stub({ deleteFails: true });
+    await expect(new AnthropicAiClient(s.client).deleteFile('file_x')).resolves.toBeUndefined();
+    expect(s.del).toHaveBeenCalledWith('file_x', {}, expect.anything());
   });
 });

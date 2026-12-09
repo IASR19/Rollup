@@ -86,3 +86,18 @@ export function perDoc(n: number): string {
 export function percent(ratio: number): string {
   return `${Math.round(ratio * 100)}%`;
 }
+
+/** Months from `first` to `last` (YYYY-MM), newest first. */
+export function monthRange(first: string, last: string): string[] {
+  const out: string[] = [];
+  let [y, m] = last.split('-').map(Number);
+  const [fy, fm] = first.split('-').map(Number);
+  while (y > fy || (y === fy && m >= fm)) {
+    out.push(`${y}-${String(m).padStart(2, '0')}`);
+    if (--m === 0) {
+      m = 12;
+      y -= 1;
+    }
+  }
+  return out;
+}

@@ -2,6 +2,7 @@ import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { Activity } from '../../activities/entities/activity.entities';
+import { ChatMessage } from '../../chat/entities/chat-message.entity';
 import { AttachmentField, Project } from '../../projects/entities/project.entities';
 import { Site } from '../../sites/entities/site.entity';
 
@@ -14,6 +15,8 @@ export enum FileKind {
   REVIEW_ATTACHMENT = 'REVIEW_ATTACHMENT',
   /** Premises document of a project (admin), used by the AI pre-review. */
   PREMISES = 'PREMISES',
+  /** Attachment of a Rollup Bot question: seen only by the person who sent it. */
+  CHAT_ATTACHMENT = 'CHAT_ATTACHMENT',
 }
 
 export enum FileStatus {
@@ -29,6 +32,7 @@ export enum FileStatus {
 @Index('IDX_files_site_kind', ['siteId', 'kind'])
 @Index('IDX_files_activity_revision', ['activityId', 'revision'])
 @Index('UQ_files_storage_key', ['storageKey'], { unique: true })
+@Index('IDX_files_chat_message', ['chatMessageId'])
 @Check('CHK_files_size', 'size_bytes > 0')
 @Check(
   'CHK_files_submission',
@@ -36,7 +40,7 @@ export enum FileStatus {
 )
 @Check(
   'CHK_files_scope',
-  `(kind = 'PREMISES' AND project_id IS NOT NULL AND site_id IS NULL) OR (kind <> 'PREMISES' AND site_id IS NOT NULL)`,
+  `(kind IN ('PREMISES', 'CHAT_ATTACHMENT') AND project_id IS NOT NULL AND site_id IS NULL) OR (kind NOT IN ('PREMISES', 'CHAT_ATTACHMENT') AND site_id IS NOT NULL)`,
 )
 export class StoredFile extends BaseEntity {
   @Column({ type: 'enum', enum: FileKind, enumName: 'file_kind' })
@@ -50,7 +54,7 @@ export class StoredFile extends BaseEntity {
   })
   status: FileStatus;
 
-  /** Null only for PREMISES files, which belong to a project instead of a site. */
+  /** Null for PREMISES and CHAT_ATTACHMENT files, which belong to a project instead of a site. */
   @Column({ name: 'site_id', type: 'uuid', nullable: true })
   siteId: string | null;
 
@@ -58,7 +62,7 @@ export class StoredFile extends BaseEntity {
   @JoinColumn({ name: 'site_id' })
   site?: Site | null;
 
-  /** Set only for PREMISES files. */
+  /** Set only for PREMISES and CHAT_ATTACHMENT files. */
   @Column({ name: 'project_id', type: 'uuid', nullable: true })
   projectId: string | null;
 
@@ -88,6 +92,14 @@ export class StoredFile extends BaseEntity {
 
   @Column({ name: 'review_id', type: 'uuid', nullable: true })
   reviewId: string | null;
+
+  /** CHAT_ATTACHMENT: the question it was sent with (null while not sent yet). */
+  @Column({ name: 'chat_message_id', type: 'uuid', nullable: true })
+  chatMessageId: string | null;
+
+  @ManyToOne(() => ChatMessage, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'chat_message_id' })
+  chatMessage?: ChatMessage | null;
 
   /** Partner company that uploaded it (null for the admin). */
   @Column({ name: 'partner_id', type: 'uuid', nullable: true })

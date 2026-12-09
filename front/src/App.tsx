@@ -25,6 +25,7 @@ const BoardPage = lazy(() => import('@/pages/admin/BoardPage'));
 const ActivityPage = lazy(() => import('@/pages/shared/ActivityPage'));
 const FinancePage = lazy(() => import('@/pages/admin/FinancePage'));
 const AiAdminPage = lazy(() => import('@/pages/admin/ai/AiAdminPage'));
+const ChatPage = lazy(() => import('@/pages/shared/ChatPage'));
 const PmoPage = lazy(() => import('@/pages/admin/PmoPage'));
 const PartnerHomePage = lazy(() => import('@/pages/partner/PartnerHomePage'));
 const PartnerDashboardPage = lazy(() => import('@/pages/partner/PartnerDashboardPage'));
@@ -32,7 +33,7 @@ const PartnerDashboardPage = lazy(() => import('@/pages/partner/PartnerDashboard
 /**
  * Route map. UX guards only — every permission is enforced again by the API.
  * /entrar · /acesso/:token (invitation / new password) · /cadastro/:token (shared executor sign-up)
- * /trocar-senha (temporary password) · /admin · /parceiro · /pmo
+ * /trocar-senha (temporary password) · /admin · /parceiro · /pmo · Rollup Bot: /admin/chat, /parceiro/chat
  */
 export function App() {
   return (
@@ -54,6 +55,7 @@ export function App() {
               <Route path="ia" element={<AiAdminPage />} />
             </Route>
             <Route path="pmo" element={<PmoPage />} />
+            <Route path="chat" element={<ChatPage />} />
             <Route path="projetos" element={<ProjectsPage />} />
             <Route path="projetos/:projectId" element={<ProjectLayout />}>
               <Route index element={<SitesTab />} />
@@ -71,6 +73,7 @@ export function App() {
           <Route path="parceiro" element={<AppShell />}>
             <Route index element={<PartnerHomePage />} />
             <Route path="painel" element={<PartnerDashboardPage />} />
+            <Route path="chat" element={<ChatPage />} />
             <Route path="atividades/:activityId" element={<ActivityPage />} />
           </Route>
         </Route>

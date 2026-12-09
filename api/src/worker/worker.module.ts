@@ -9,6 +9,7 @@ import { ActivitiesModule } from '../modules/activities/activities.module';
 import { AiReviewsModule } from '../modules/ai-reviews/ai-reviews.module';
 import { AuditModule } from '../modules/audit/audit.module';
 import { CatalogModule } from '../modules/catalog/catalog.module';
+import { ChatModule } from '../modules/chat/chat.module';
 import { FilesModule } from '../modules/files/files.module';
 import { MailModule } from '../modules/mail/mail.module';
 import { NotificationsModule } from '../modules/notifications/notifications.module';
@@ -16,11 +17,26 @@ import { ProjectsModule } from '../modules/projects/projects.module';
 import { ReviewsModule } from '../modules/reviews/reviews.module';
 import { createAiClient } from './ai-client';
 import { AI_CLIENT, AiReviewProcessor, REPORT_CONVERTER } from './ai-review.processor';
+import { CHAT_CONVERSION_TIMEOUT_MS, CHAT_CONVERTER, ChatProcessor } from './chat.processor';
 import { WorkerDbLogger } from './db-logger';
-import { FakeConverter, LibreOfficeConverter } from './report-converter';
+import {
+  CONVERSION_TIMEOUT_MS,
+  FakeConverter,
+  LibreOfficeConverter,
+  ReportConverter,
+} from './report-converter';
+
+/** REPORT_CONVERTER: libreoffice (default) | fake. */
+function createConverter(config: ConfigService, timeoutMs: number): ReportConverter {
+  const driver = config.get<string>('REPORT_CONVERTER') || 'libreoffice';
+  if (driver === 'fake') return new FakeConverter();
+  if (driver !== 'libreoffice')
+    throw new Error(`Unknown REPORT_CONVERTER "${driver}" (use libreoffice or fake)`);
+  return new LibreOfficeConverter(undefined, undefined, timeoutMs);
+}
 
 /**
- * The analysis service (Railway): no HTTP, only the queue of AI pre-reviews. Reuses the API's
+ * The analysis service (Railway): no HTTP, only the queues of AI pre-reviews and Rollup Bot. Reuses the API's
  * entities, storage, notifications and the pipeline transition (for the automatic delivery).
  * It imports both AiReviewsModule and ActivitiesModule (AiReviewsModule cannot import
  * ActivitiesModule: ActivitiesModule already depends on it).
@@ -51,21 +67,22 @@ import { FakeConverter, LibreOfficeConverter } from './report-converter';
     ProjectsModule,
     AiReviewsModule,
     ActivitiesModule,
+    ChatModule,
   ],
   providers: [
     AiReviewProcessor,
+    ChatProcessor,
     // AI_REVIEW_DRIVER: fake | anthropic (throws without the key) | empty (Claude with a key).
     { provide: AI_CLIENT, useFactory: () => createAiClient(process.env) },
     {
       provide: REPORT_CONVERTER,
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => {
-        const driver = config.get<string>('REPORT_CONVERTER') || 'libreoffice';
-        if (driver === 'fake') return new FakeConverter();
-        if (driver !== 'libreoffice')
-          throw new Error(`Unknown REPORT_CONVERTER "${driver}" (use libreoffice or fake)`);
-        return new LibreOfficeConverter();
-      },
+      useFactory: (config: ConfigService) => createConverter(config, CONVERSION_TIMEOUT_MS),
+    },
+    {
+      provide: CHAT_CONVERTER,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => createConverter(config, CHAT_CONVERSION_TIMEOUT_MS),
     },
   ],
 })

@@ -24,6 +24,8 @@ export enum Permission {
    * never money nor anything secret (signup-link codes). Writes stay ADMIN-only.
    */
   OVERSIGHT_READ = 'oversight.read',
+  /** Rollup Bot: ask the AI about the premises of a project the user works on. */
+  AI_CHAT = 'ai.chat',
 }
 
 export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
@@ -32,6 +34,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
     Permission.SESSION,
     Permission.OWN_PARTNER_READ,
     Permission.ASSIGNED_WORK,
+    Permission.AI_CHAT,
   ]),
   [UserRole.PMO]: new Set([
     Permission.SESSION,

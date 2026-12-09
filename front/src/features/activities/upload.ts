@@ -13,6 +13,8 @@ export type UploadTarget =
   | { purpose: 'REVIEW_ATTACHMENT'; activityId: string }
   /** Huawei premises PDF of the project (admin only; AI pre-review input). */
   | { purpose: 'PREMISES'; projectId: string }
+  /** A file of a Rollup Bot question (only its sender sees it). */
+  | { purpose: 'CHAT_ATTACHMENT'; projectId: string }
   /** Input package: optional attachment field and restriction to one task of the site. */
   | { purpose: 'INPUT_PACKAGE'; siteId: string; fieldId?: string | null; activityId?: string | null };
 
@@ -34,6 +36,7 @@ const RETRIES = 3;
 function targetKey(t: UploadTarget) {
   if (t.purpose === 'INPUT_PACKAGE') return `s:${t.siteId}:${t.activityId ?? '-'}:${t.fieldId ?? '-'}`;
   if (t.purpose === 'PREMISES') return `p:${t.projectId}`;
+  if (t.purpose === 'CHAT_ATTACHMENT') return `c:${t.projectId}`;
   return `${t.purpose === 'SUBMISSION' ? 'a' : 'r'}:${t.activityId}`;
 }
 

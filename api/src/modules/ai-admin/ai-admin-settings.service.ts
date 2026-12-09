@@ -49,6 +49,7 @@ export class AiAdminSettingsService {
       prices: s.aiPrices,
       usdBrlRate: s.usdBrlRate === null ? null : Number(s.usdBrlRate),
       rankingMinDocs: s.aiRankingMinDocs,
+      chatDailyLimit: s.aiChatDailyLimit,
     };
   }
 
@@ -83,6 +84,10 @@ export class AiAdminSettingsService {
       if (dto.rankingMinDocs !== undefined) {
         patch.aiRankingMinDocs = dto.rankingMinDocs;
         fields.push('rankingMinDocs');
+      }
+      if (dto.chatDailyLimit !== undefined) {
+        patch.aiChatDailyLimit = dto.chatDailyLimit;
+        fields.push('chatDailyLimit');
       }
       const next = { ...current, ...patch };
       if (!Object.hasOwn(next.aiPrices, next.aiModel))

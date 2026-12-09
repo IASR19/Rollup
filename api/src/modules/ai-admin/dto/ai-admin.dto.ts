@@ -138,6 +138,13 @@ export class UpdateAiSettingsDto {
   @Min(1)
   @Max(50)
   rankingMinDocs?: number;
+
+  /** Rollup Bot: questions per person per day. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  chatDailyLimit?: number;
 }
 
 export class CreateTopupDto {

@@ -1,0 +1,273 @@
+import { UserRole } from '../src/common/types/cls-user';
+import {
+  createPartner,
+  createProject,
+  http,
+  setupApp,
+  teardown,
+  TestContext,
+  uploadSmall,
+  userSession,
+} from './helpers';
+
+/** Rollup Bot: who may chat about which project, privacy, queue rules, limit, timeout, unread. */
+describe('Rollup Bot chat (e2e)', () => {
+  let ctx: TestContext;
+
+  beforeAll(async () => {
+    ctx = await setupApp();
+  });
+
+  afterAll(async () => {
+    await teardown(ctx);
+  });
+
+  /** A project (with or without premises) with one site assigned to the given executor. */
+  async function projectFor(partnerId: string, prefix: string, premises = true) {
+    const project = await createProject(ctx);
+    const admin = http(ctx.app, ctx.admin);
+    if (premises)
+      expect(
+        (
+          await uploadSmall(
+            ctx,
+            ctx.admin,
+            { purpose: 'PREMISES', projectId: project.id },
+            'premissas.pdf',
+            Buffer.from('%PDF-1.4 premissas'),
+          )
+        ).status,
+      ).toBe(200);
+    await admin
+      .post('/sites/import/commit')
+      .send({
+        projectId: project.id,
+        rows: [{ line: 2, clientCode: `${prefix}-1`, siteCode: `${prefix}001`, uf: 'SP' }],
+      })
+      .expect(200);
+    const [siteId] = (await admin.get(`/sites/ids?projectId=${project.id}`)).body.ids as string[];
+    await admin
+      .post('/sites/bulk')
+      .send({ projectId: project.id, siteIds: [siteId], action: 'ASSIGN_PARTNER', partnerId });
+    return project;
+  }
+
+  async function scenario(prefix: string) {
+    const partner = await createPartner(ctx);
+    const exec = await userSession(ctx, UserRole.PARTNER, partner.id);
+    const project = await projectFor(partner.id, prefix);
+    const noPremises = await projectFor(partner.id, `${prefix}N`, false);
+    return { partner, exec, me: http(ctx.app, exec.session), project, noPremises };
+  }
+
+  async function attach(
+    session: Parameters<typeof uploadSmall>[1],
+    projectId: string,
+    name: string,
+  ) {
+    const res = await uploadSmall(
+      ctx,
+      session,
+      { purpose: 'CHAT_ATTACHMENT', projectId },
+      name,
+      Buffer.from('conteúdo'),
+    );
+    expect(res.status).toBe(200);
+    return res.body.id as string;
+  }
+
+  const sql = (q: string, params: unknown[] = []) => ctx.ds.query(q, params);
+
+  it('lists only projects with premises the person works on; PMO has no chat', async () => {
+    const { me, project, noPremises } = await scenario('CHA');
+    const mine = await me.get('/chat/projects').expect(200);
+    const ids = (mine.body.projects as { id: string }[]).map((p) => p.id);
+    expect(ids).toContain(project.id);
+    expect(ids).not.toContain(noPremises.id);
+    expect(mine.body.selectedProjectId).toBeNull();
+
+    const stranger = await userSession(ctx, UserRole.PARTNER, (await createPartner(ctx)).id);
+    const theirs = await http(ctx.app, stranger.session).get('/chat/projects').expect(200);
+    expect((theirs.body.projects as { id: string }[]).map((p) => p.id)).not.toContain(project.id);
+    await http(ctx.app, stranger.session).get(`/chat/projects/${project.id}/messages`).expect(404);
+
+    const admin = await http(ctx.app, ctx.admin).get('/chat/projects').expect(200);
+    expect((admin.body.projects as { id: string }[]).map((p) => p.id)).toContain(project.id);
+
+    const pmo = await userSession(ctx, UserRole.PMO);
+    await http(ctx.app, pmo.session).get('/chat/projects').expect(403);
+    await http(ctx.app, pmo.session).get('/chat/unread').expect(403);
+  });
+
+  it('remembers the chosen project and refuses one the person cannot chat about', async () => {
+    const { me, project, noPremises } = await scenario('CHB');
+    const saved = await me.put('/chat/project').send({ projectId: project.id }).expect(200);
+    expect(saved.body.selectedProjectId).toBe(project.id);
+    expect((await me.get('/chat/projects').expect(200)).body.selectedProjectId).toBe(project.id);
+    await me.put('/chat/project').send({ projectId: noPremises.id }).expect(404);
+  });
+
+  it('queues a question with its files; nobody else reads the conversation or the files', async () => {
+    const { me, exec, project, noPremises } = await scenario('CHC');
+    const fileId = await attach(exec.session, project.id, 'print.png');
+    // Wrong type and a project without premises are refused at the upload.
+    const exe = await uploadSmall(
+      ctx,
+      exec.session,
+      { purpose: 'CHAT_ATTACHMENT', projectId: project.id },
+      'x.dwg',
+      Buffer.from('x'),
+    );
+    expect(exe.status).toBe(400);
+    const noProj = await uploadSmall(
+      ctx,
+      exec.session,
+      { purpose: 'CHAT_ATTACHMENT', projectId: noPremises.id },
+      'x.png',
+      Buffer.from('x'),
+    );
+    expect(noProj.status).toBe(404);
+
+    await me
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: '   ' })
+      .expect(400)
+      .expect((r) => expect(r.body.errorCode).toBe('CHAT_EMPTY_MESSAGE'));
+    const sent = await me
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: 'Como preencho o disjuntor da BBU?', fileIds: [fileId] })
+      .expect(201);
+    expect(sent.body).toMatchObject({ role: 'USER', status: 'QUEUED' });
+    expect(sent.body.attachments).toEqual([
+      expect.objectContaining({ id: fileId, name: 'print.png', extension: 'png' }),
+    ]);
+
+    // One question at a time per conversation.
+    await me
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: 'E a outra?' })
+      .expect(409)
+      .expect((r) => expect(r.body.errorCode).toBe('CHAT_PENDING'));
+    // The same file cannot go with a second question.
+    await sql(`UPDATE chat_messages SET status = 'FAILED' WHERE id = $1`, [sent.body.id]);
+    await me
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: 'De novo', fileIds: [fileId] })
+      .expect(400)
+      .expect((r) => expect(r.body.errorCode).toBe('CHAT_ATTACHMENT_INVALID'));
+
+    const conv = await me.get(`/chat/projects/${project.id}/messages`).expect(200);
+    expect(conv.body.messages).toHaveLength(1);
+    expect(conv.body.usedToday).toBe(1);
+
+    // The admin sees only its own (empty) conversation and cannot reach the executor's file.
+    const admin = http(ctx.app, ctx.admin);
+    expect(
+      (await admin.get(`/chat/projects/${project.id}/messages`).expect(200)).body.messages,
+    ).toEqual([]);
+    await admin.get(`/files/${fileId}/download`).expect(404);
+    await admin.delete(`/files/${fileId}`).expect(404);
+    await admin.post(`/chat/messages/${sent.body.id}/retry`).expect(404);
+    // An admin's file cannot be sent by the executor either.
+    const adminFile = await attach(ctx.admin, project.id, 'admin.pdf');
+    await me
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: 'Pega o dele', fileIds: [adminFile] })
+      .expect(400);
+    await me.get(`/files/${fileId}/download`).expect(200);
+  });
+
+  it('retries a failed question without spending the daily limit, and stops at the limit', async () => {
+    const { me, project } = await scenario('CHD');
+    await http(ctx.app, ctx.admin)
+      .patch('/ai-admin/settings')
+      .send({ chatDailyLimit: 2 })
+      .expect(200);
+    try {
+      const first = await me
+        .post(`/chat/projects/${project.id}/messages`)
+        .send({ text: 'Primeira' })
+        .expect(201);
+      await me.post(`/chat/messages/${first.body.id}/retry`).expect(400);
+      await sql(
+        `UPDATE chat_messages SET status = 'FAILED', error_code = 'AI_ERROR' WHERE id = $1`,
+        [first.body.id],
+      );
+      const retried = await me.post(`/chat/messages/${first.body.id}/retry`).expect(200);
+      expect(retried.body).toMatchObject({ status: 'QUEUED', errorCode: null });
+      expect((await me.get(`/chat/projects/${project.id}/messages`)).body.usedToday).toBe(1);
+
+      await sql(`UPDATE chat_messages SET status = 'DONE' WHERE id = $1`, [first.body.id]);
+      await me.post(`/chat/projects/${project.id}/messages`).send({ text: 'Segunda' }).expect(201);
+      await sql(
+        `UPDATE chat_messages SET status = 'DONE' WHERE role = 'USER' AND status = 'QUEUED'
+            AND conversation_id IN (SELECT id FROM chat_conversations WHERE project_id = $1)`,
+        [project.id],
+      );
+      // An older failed question cannot go back to the queue (it would be answered out of place).
+      await sql(
+        `UPDATE chat_messages SET status = 'FAILED', error_code = 'AI_ERROR' WHERE id = $1`,
+        [first.body.id],
+      );
+      await me
+        .post(`/chat/messages/${first.body.id}/retry`)
+        .expect(400)
+        .expect((r) => expect(r.body.errorCode).toBe('TRANSITION_NOT_ALLOWED'));
+      await me
+        .post(`/chat/projects/${project.id}/messages`)
+        .send({ text: 'Terceira' })
+        .expect(400)
+        .expect((r) => expect(r.body.errorCode).toBe('CHAT_DAILY_LIMIT'));
+    } finally {
+      await http(ctx.app, ctx.admin)
+        .patch('/ai-admin/settings')
+        .send({ chatDailyLimit: 30 })
+        .expect(200);
+    }
+  });
+
+  it('fails a question waiting too long on read, marks new answers and counts them for the AI management', async () => {
+    const { me, exec, project } = await scenario('CHE');
+    const q = await me
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: 'Oi' })
+      .expect(201);
+    await sql(
+      `UPDATE chat_messages SET requested_at = now() - interval '4 minutes' WHERE id = $1`,
+      [q.body.id],
+    );
+    const conv = await me.get(`/chat/projects/${project.id}/messages`).expect(200);
+    expect(conv.body.pending).toBe(false);
+    expect(conv.body.messages[0]).toMatchObject({ status: 'FAILED', errorCode: 'TIMEOUT' });
+
+    // The analysis service answers (simulated): a BOT row and its cost.
+    await sql(`UPDATE chat_messages SET status = 'DONE', error_code = NULL WHERE id = $1`, [
+      q.body.id,
+    ]);
+    await sql(
+      `INSERT INTO chat_messages (conversation_id, role, text, reply_to_id)
+       SELECT conversation_id, 'BOT', 'Olá! Pelas premissas…', id FROM chat_messages WHERE id = $1`,
+      [q.body.id],
+    );
+    await sql(
+      `INSERT INTO ai_usage_entries (chat_message_id, model, input_tokens, output_tokens, cost_micro_usd)
+       VALUES ($1, 'claude-opus-5-5', 1000, 100, 250000)`,
+      [q.body.id],
+    );
+    expect((await me.get('/chat/unread').expect(200)).body.count).toBe(1);
+    await me.post(`/chat/projects/${project.id}/read`).expect(204);
+    expect((await me.get('/chat/unread').expect(200)).body.count).toBe(0);
+
+    const admin = http(ctx.app, ctx.admin);
+    const chat = await admin.get('/ai-admin/chat').expect(200);
+    expect(chat.body.byPerson).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ userId: exec.id, questions: 1, microUsd: 250000 }),
+      ]),
+    );
+    const overview = await admin.get('/ai-admin/overview').expect(200);
+    expect(overview.body.monthChatMicroUsd).toBeGreaterThanOrEqual(250000);
+    // Numbers only: the text of the conversation never reaches the AI management.
+    expect(JSON.stringify(chat.body)).not.toContain('Oi');
+  });
+});

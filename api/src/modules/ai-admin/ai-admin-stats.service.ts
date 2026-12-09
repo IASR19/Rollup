@@ -75,24 +75,35 @@ export class AiAdminStatsService {
                 ARRAY(SELECT DISTINCT model FROM ai_usage_entries
                        WHERE price_estimated ORDER BY model) AS estimated_models`,
       );
-    const [monthRow]: { spent: string; calls: number; reviews: number; estimated: number }[] =
+    const [monthRow]: {
+      spent: string;
+      calls: number;
+      reviews: number;
+      estimated: number;
+      chat_spent: string;
+      chat_questions: number;
+    }[] = await this.ds.query(
+      `SELECT coalesce(sum(e.cost_micro_usd), 0) AS spent, count(*)::int AS calls,
+              count(DISTINCT e.ai_review_id)::int AS reviews,
+              count(*) FILTER (WHERE e.price_estimated)::int AS estimated,
+              coalesce(sum(e.cost_micro_usd) FILTER (WHERE e.chat_message_id IS NOT NULL), 0) AS chat_spent,
+              count(DISTINCT e.chat_message_id)::int AS chat_questions
+         FROM ai_usage_entries e WHERE ${range}`,
+      params,
+    );
+    const daily: { date: string; micro_usd: string; chat_micro_usd: string }[] =
       await this.ds.query(
-        `SELECT coalesce(sum(e.cost_micro_usd), 0) AS spent, count(*)::int AS calls,
-                count(DISTINCT e.ai_review_id)::int AS reviews,
-                count(*) FILTER (WHERE e.price_estimated)::int AS estimated
-           FROM ai_usage_entries e WHERE ${range}`,
-        params,
-      );
-    const daily: { date: string; micro_usd: string }[] = await this.ds.query(
-      `WITH e AS (
-         SELECT (e.created_at AT TIME ZONE '${TZ}')::date AS day, e.cost_micro_usd
+        `WITH e AS (
+         SELECT (e.created_at AT TIME ZONE '${TZ}')::date AS day, e.cost_micro_usd,
+                e.chat_message_id IS NOT NULL AS chat
            FROM ai_usage_entries e WHERE ${range})
-       SELECT to_char(d, 'YYYY-MM-DD') AS date, coalesce(sum(e.cost_micro_usd), 0) AS micro_usd
+       SELECT to_char(d, 'YYYY-MM-DD') AS date, coalesce(sum(e.cost_micro_usd), 0) AS micro_usd,
+              coalesce(sum(e.cost_micro_usd) FILTER (WHERE e.chat), 0) AS chat_micro_usd
          FROM generate_series($1::date, $2::date, interval '1 day') d
          LEFT JOIN e ON e.day = d::date
         GROUP BY d ORDER BY d`,
-      params,
-    );
+        params,
+      );
     const byType: { type_id: string; type_name: string; micro_usd: string; reviews: number }[] =
       await this.ds.query(
         `SELECT dt.id AS type_id, dt.name AS type_name, sum(e.cost_micro_usd) AS micro_usd,
@@ -111,6 +122,7 @@ export class AiAdminStatsService {
     const spentTotal = Number(totals.spent);
     const balance = topups - spentTotal;
     const monthSpent = Number(monthRow.spent);
+    const monthChat = Number(monthRow.chat_spent);
     // Only the current month has pending work: for another month today's queue means nothing.
     const isCurrent = m === current;
     const pending = isCurrent ? await this.pending(win.to) : null;
@@ -133,6 +145,9 @@ export class AiAdminStatsService {
       monthSpentMicroUsd: monthSpent,
       monthCalls: monthRow.calls,
       monthReviews: monthRow.reviews,
+      /** Part of the month's spend that went to the Rollup Bot, and the questions it answered. */
+      monthChatMicroUsd: monthChat,
+      monthChatQuestions: monthRow.chat_questions,
       pendingProjection: {
         valueMicroUsd: pendingValue,
         docs: pending?.docs ?? 0,
@@ -140,6 +155,8 @@ export class AiAdminStatsService {
       },
       paceProjection: {
         valueMicroUsd: paceValue,
+        /** The Rollup Bot's part of the pace projection. */
+        chatMicroUsd: paceProjectionMicroUsd(monthChat, win.elapsedDays, win.daysInMonth),
         elapsedDays: win.elapsedDays,
         daysInMonth: win.daysInMonth,
       },
@@ -148,13 +165,87 @@ export class AiAdminStatsService {
         : null,
       estimatedEntries: monthRow.estimated,
       unpricedModels: totals.estimated_models.filter((model) => !Object.hasOwn(prices, model)),
-      dailySpend: daily.map((d) => ({ date: d.date, microUsd: Number(d.micro_usd) })),
+      dailySpend: daily.map((d) => ({
+        date: d.date,
+        microUsd: Number(d.micro_usd),
+        chatMicroUsd: Number(d.chat_micro_usd),
+      })),
       byType: byType.map((t) => ({
         typeId: t.type_id,
         typeName: t.type_name,
         microUsd: Number(t.micro_usd),
         reviews: t.reviews,
       })),
+    };
+  }
+
+  /**
+   * Rollup Bot in the month: questions asked (by `created_at`), what they cost (ledger entries of
+   * the month), per person and per project. Numbers only: the conversations stay private.
+   */
+  async chat(month?: string) {
+    const today = todaySaoPaulo();
+    const m = month ?? today.slice(0, 7);
+    const win = monthWindow(m, today);
+    const params = [win.from, win.to];
+    const inMonth = (col: string) => `${col} >= ${dayStart(1)} AND ${col} < ${dayAfter(2)}`;
+    const rows: {
+      user_id: string;
+      user_name: string;
+      role: string;
+      project_id: string;
+      project_name: string;
+      questions: number;
+      micro_usd: string;
+    }[] = await this.ds.query(
+      `WITH q AS (
+         SELECT c.user_id, c.project_id, count(*)::int AS questions
+           FROM chat_messages m JOIN chat_conversations c ON c.id = m.conversation_id
+          WHERE m.role = 'USER' AND m.deleted_at IS NULL AND ${inMonth('m.created_at')}
+          GROUP BY c.user_id, c.project_id),
+       cost AS (
+         SELECT c.user_id, c.project_id, sum(e.cost_micro_usd) AS micro_usd
+           FROM ai_usage_entries e
+           JOIN chat_messages m ON m.id = e.chat_message_id
+           JOIN chat_conversations c ON c.id = m.conversation_id
+          WHERE ${inMonth('e.created_at')}
+          GROUP BY c.user_id, c.project_id)
+       SELECT u.id AS user_id, u.name AS user_name, u.role, p.id AS project_id, p.name AS project_name,
+              coalesce(q.questions, 0)::int AS questions, coalesce(cost.micro_usd, 0) AS micro_usd
+         FROM q FULL JOIN cost USING (user_id, project_id)
+         JOIN users u ON u.id = coalesce(q.user_id, cost.user_id)
+         JOIN projects p ON p.id = coalesce(q.project_id, cost.project_id)`,
+      params,
+    );
+    const sum = <K extends string>(
+      key: (r: (typeof rows)[number]) => K,
+      label: (r: (typeof rows)[number]) => Record<string, unknown>,
+    ) => {
+      const map = new Map<K, Record<string, unknown> & { questions: number; microUsd: number }>();
+      for (const r of rows) {
+        const k = key(r);
+        const cur = map.get(k) ?? { ...label(r), questions: 0, microUsd: 0 };
+        cur.questions += r.questions;
+        cur.microUsd += Number(r.micro_usd);
+        map.set(k, cur);
+      }
+      return [...map.values()].sort((a, b) => b.microUsd - a.microUsd || b.questions - a.questions);
+    };
+    const questions = rows.reduce((n, r) => n + r.questions, 0);
+    const microUsd = rows.reduce((n, r) => n + Number(r.micro_usd), 0);
+    return {
+      month: m,
+      questions,
+      microUsd,
+      avgMicroUsd: questions ? Math.round(microUsd / questions) : null,
+      byPerson: sum(
+        (r) => r.user_id,
+        (r) => ({ userId: r.user_id, name: r.user_name, role: r.role }),
+      ),
+      byProject: sum(
+        (r) => r.project_id,
+        (r) => ({ projectId: r.project_id, name: r.project_name }),
+      ),
     };
   }
 

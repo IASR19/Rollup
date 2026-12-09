@@ -4,11 +4,12 @@ import { api } from '@/shared/api/client';
 
 import type { CompanyRow, PartnerRow } from '@/features/admin/types';
 
-import type { AiFilterValues, AiOverview, AiSettings, AiTopic, AiTopupList, EffectivenessResult, PriceTable, RankingKind, RankingResult } from './types';
+import type { AiChatStats, AiFilterValues, AiOverview, AiSettings, AiTopic, AiTopupList, EffectivenessResult, PriceTable, RankingKind, RankingResult } from './types';
 
 export const aiAdminKeys = {
   all: ['ai-admin'] as const,
   overview: (month: string) => ['ai-admin', 'overview', month] as const,
+  chat: (month: string) => ['ai-admin', 'chat', month] as const,
   settings: ['ai-admin', 'settings'] as const,
   topups: ['ai-admin', 'topups'] as const,
   topics: ['ai-admin', 'topics'] as const,
@@ -19,6 +20,14 @@ export function useAiOverview(month: string) {
   return useQuery({
     queryKey: aiAdminKeys.overview(month),
     queryFn: () => api.get<AiOverview>('/ai-admin/overview', { month }),
+  });
+}
+
+/** Rollup Bot's numbers in the month (`month` empty = the current one). */
+export function useAiChatStats(month: string) {
+  return useQuery({
+    queryKey: aiAdminKeys.chat(month),
+    queryFn: () => api.get<AiChatStats>('/ai-admin/chat', { month }),
   });
 }
 
@@ -62,7 +71,7 @@ function useRefresh() {
   return () => qc.invalidateQueries({ queryKey: aiAdminKeys.all });
 }
 
-export type SettingsPatch = Partial<{ model: string; prices: PriceTable; usdBrlRate: number | null; rankingMinDocs: number }>;
+export type SettingsPatch = Partial<{ model: string; prices: PriceTable; usdBrlRate: number | null; rankingMinDocs: number; chatDailyLimit: number }>;
 
 export function useUpdateAiSettings() {
   const refresh = useRefresh();

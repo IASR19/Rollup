@@ -1,5 +1,6 @@
 import { Box, Drawer, IconButton, useMediaQuery, useTheme } from '@mui/material';
 import {
+  Bot,
   Building2,
   ChartColumnBig,
   Columns3,
@@ -27,6 +28,7 @@ import { RollupLogo } from '@/components/brand/Logo';
 import { useAuth } from '@/context/AuthContext';
 import { useThemeMode } from '@/context/ThemeModeContext';
 import { MyPasswordDialog } from '@/features/account/MyPasswordDialog';
+import { useChatUnread } from '@/features/chat/queries';
 import { navTarget, TOUR_BUTTON } from '@/features/tour/tour';
 import { TourProvider, useTour } from '@/features/tour/TourContext';
 import { ROLE_LABEL } from '@/lib/roles';
@@ -68,6 +70,11 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           to: '/admin/pmo',
           label: 'Painel PMO',
           icon: <ChartColumnBig {...iconProps} />,
+        },
+        {
+          to: '/admin/chat',
+          label: 'Chat com IA',
+          icon: <Bot {...iconProps} />,
         },
       ],
     },
@@ -117,22 +124,34 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           label: 'Meu painel',
           icon: <Gauge {...iconProps} />,
         },
+        {
+          to: '/parceiro/chat',
+          label: 'Chat com IA',
+          icon: <Bot {...iconProps} />,
+        },
       ],
     },
   ],
   PMO: [],
 };
-// The PMO reads the admin pages under /pmo, all but Financeiro and Gestão de IA (no money for the PMO).
+// The PMO reads the admin pages under /pmo, all but Financeiro and Gestão de IA (no money for the
+// PMO) and the Rollup Bot (admins and executors only).
+const NOT_FOR_PMO = ['/admin/financeiro', '/admin/ia', '/admin/chat'];
 NAV.PMO = NAV.ADMIN.map((group) => ({
   title: group.title === 'Administração' ? 'Consulta' : group.title,
-  items: group.items.filter((item) => item.to !== '/admin/financeiro' && item.to !== '/admin/ia').map((item) => ({ ...item, to: item.to.replace(/^\/admin/, '/pmo') })),
+  items: group.items.filter((item) => !NOT_FOR_PMO.includes(item.to)).map((item) => ({ ...item, to: item.to.replace(/^\/admin/, '/pmo') })),
 }));
+
+const isChat = (to: string) => to.endsWith('/chat');
 
 function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const tour = useTour();
+  // A new answer not seen yet: a mark on "Chat com IA" (checked every minute).
+  const unread = useChatUnread(user?.role === 'ADMIN' || user?.role === 'PARTNER');
+  const unseen = unread.data?.count ?? 0;
   if (!user) return null;
   // Gestão de IA is the superadmin's alone.
   const groups = user.superAdmin
@@ -173,6 +192,28 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
               <Box key={item.to} component={NavLink} to={item.to} end={item.end} onClick={onNavigate} data-tour={navTarget(item.to)} sx={NAV_ITEM}>
                 {item.icon}
                 {item.label}
+                {isChat(item.to) && unseen > 0 && (
+                  <Box
+                    component="span"
+                    aria-label={unseen === 1 ? '1 conversa com resposta nova' : `${unseen} conversas com resposta nova`}
+                    sx={{
+                      ml: 'auto',
+                      minWidth: 20,
+                      height: 20,
+                      px: 0.75,
+                      borderRadius: '10px',
+                      background: tokens.accent,
+                      color: tokens.accentInk,
+                      fontSize: 11.5,
+                      fontWeight: 800,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {unseen}
+                  </Box>
+                )}
               </Box>
             ))}
           </Box>

@@ -45,6 +45,7 @@ export default function AiSettingsTab() {
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 3, alignItems: 'start' }}>
         <RatePanel settings={s} />
         <MinDocsPanel settings={s} />
+        <ChatLimitPanel settings={s} />
       </Box>
       <TopupsPanel />
       <TopicsPanel />
@@ -199,6 +200,41 @@ function MinDocsPanel({ settings }: { settings: AiSettings }) {
           <Box>
             <Button variant="cta" startIcon={isPending ? <CircularProgress size={14} color="inherit" /> : <Save />} disabled={isPending || invalid || n === settings.rankingMinDocs} onClick={() => save({ rankingMinDocs: n }, 'Mínimo atualizado.')}>
               Salvar mínimo
+            </Button>
+          </Box>
+        </Stack>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function ChatLimitPanel({ settings }: { settings: AiSettings }) {
+  const { save, isPending, isError, error } = useSave();
+  const [text, setText] = useState(String(settings.chatDailyLimit));
+  const n = /^\d+$/.test(text.trim()) ? Number(text) : NaN;
+  const invalid = !(n >= 1 && n <= 500);
+  return (
+    <Panel>
+      <PanelHead title="Limite do Rollup Bot" subtitle="Perguntas por pessoa por dia (admins também). Tentar de novo uma pergunta que falhou não conta outra vez." />
+      <PanelBody>
+        <Stack gap={1.5}>
+          {isError && <Note tone="red">{errorMessage(error)}</Note>}
+          <TextInput
+            label="Perguntas por dia"
+            inputMode="numeric"
+            autoComplete="off"
+            value={text}
+            onValueChange={setText}
+            error={invalid ? 'Informe um número de 1 a 500.' : null}
+          />
+          <Box>
+            <Button
+              variant="cta"
+              startIcon={isPending ? <CircularProgress size={14} color="inherit" /> : <Save />}
+              disabled={isPending || invalid || n === settings.chatDailyLimit}
+              onClick={() => save({ chatDailyLimit: n }, 'Limite do chat atualizado.')}
+            >
+              Salvar limite
             </Button>
           </Box>
         </Stack>

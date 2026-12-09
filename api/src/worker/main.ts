@@ -5,20 +5,24 @@ import { NestFactory } from '@nestjs/core';
 
 import { AiClient, FakeAiClient } from './ai-client';
 import { AI_CLIENT, AiReviewProcessor, REPORT_CONVERTER } from './ai-review.processor';
+import { ChatProcessor } from './chat.processor';
 import { FakeConverter, ReportConverter } from './report-converter';
 import { WorkerModule } from './worker.module';
 
 const DEFAULT_POLL_SECONDS = 10;
+/** Rollup Bot is interactive: its queue is looked at more often. */
+const DEFAULT_CHAT_POLL_SECONDS = 2;
 
-function pollMs(): number {
-  const seconds = Number(process.env.WORKER_POLL_SECONDS);
-  return (Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_POLL_SECONDS) * 1000;
+function pollMs(name: string, fallback: number): number {
+  const seconds = Number(process.env[name]);
+  return (Number.isFinite(seconds) && seconds > 0 ? seconds : fallback) * 1000;
 }
 
 /**
- * Analysis service (AI pre-review). Processes the queue until it is empty, then waits
- * WORKER_POLL_SECONDS. Each pass also fails stale requests (timeout), inside `processNext`.
- * SIGTERM/SIGINT end the loop after the analysis in progress. In production (NODE_ENV=production)
+ * Analysis service: two independent loops in one process, the AI pre-review (WORKER_POLL_SECONDS)
+ * and Rollup Bot (CHAT_POLL_SECONDS), so a question never waits behind a long review. Each loop
+ * processes its queue until it is empty, then waits; each pass also fails stale requests (timeout).
+ * SIGTERM/SIGINT end both loops after the work in progress. In production (NODE_ENV=production)
  * it refuses to start with the fake AI client or the fake converter.
  */
 async function bootstrap() {
@@ -26,16 +30,16 @@ async function bootstrap() {
   const app = await NestFactory.createApplicationContext(WorkerModule, {
     logger: ['error', 'warn', 'log'],
   });
-  const processor = app.get(AiReviewProcessor);
-  const interval = pollMs();
+  const reviews = app.get(AiReviewProcessor);
+  const chat = app.get(ChatProcessor);
 
   let stopping = false;
-  let wake: (() => void) | null = null;
+  const wakers = new Set<() => void>();
   const stop = (signal: string) => {
     if (stopping) return;
-    logger.log(`${signal}: stopping after the analysis in progress`);
+    logger.log(`${signal}: stopping after the work in progress`);
     stopping = true;
-    wake?.();
+    for (const wake of wakers) wake();
   };
   process.on('SIGTERM', () => stop('SIGTERM'));
   process.on('SIGINT', () => stop('SIGINT'));
@@ -60,25 +64,38 @@ async function bootstrap() {
     process.exit(1);
   }
 
-  logger.log(`analysis service started (poll every ${interval / 1000}s)`);
-  while (!stopping) {
-    let outcome: Awaited<ReturnType<AiReviewProcessor['processNext']>> = 'idle';
-    try {
-      outcome = await processor.processNext();
-    } catch (err) {
-      // Database or similar: logged without details (no document content), retried next poll.
-      logger.error(`queue pass failed: ${err instanceof Error ? err.name : 'unknown error'}`);
+  /** Runs `step` until it reports `idle`, then waits `interval`; until stopped. */
+  const loop = async (name: string, step: () => Promise<string>, interval: number) => {
+    while (!stopping) {
+      let outcome = 'idle';
+      try {
+        outcome = await step();
+      } catch (err) {
+        // Database or similar: logged without details (no document content), retried next poll.
+        logger.error(`${name} pass failed: ${err instanceof Error ? err.name : 'unknown error'}`);
+      }
+      if (outcome !== 'idle' || stopping) continue;
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          wakers.delete(wake);
+          resolve();
+        };
+        const timer = setTimeout(wake, interval);
+        wakers.add(wake);
+      });
     }
-    if (outcome !== 'idle' || stopping) continue;
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, interval);
-      wake = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-    });
-    wake = null;
-  }
+  };
+
+  const reviewInterval = pollMs('WORKER_POLL_SECONDS', DEFAULT_POLL_SECONDS);
+  const chatInterval = pollMs('CHAT_POLL_SECONDS', DEFAULT_CHAT_POLL_SECONDS);
+  logger.log(
+    `analysis service started (reviews every ${reviewInterval / 1000}s, chat every ${chatInterval / 1000}s)`,
+  );
+  await Promise.all([
+    loop('queue', () => reviews.processNext(), reviewInterval),
+    loop('chat queue', () => chat.processNext(), chatInterval),
+  ]);
 
   await app.close();
   logger.log('analysis service stopped');

@@ -7,6 +7,7 @@ import type {
 import { Logger } from '@nestjs/common';
 
 import { type TokenUsage, type UsagePart } from '../modules/ai-admin/ai-admin.rules';
+import { buildChatMessages, CHAT_SYSTEM_PROMPT, type ChatRequestInput } from './chat-prompt';
 import {
   AiReviewError,
   FINDINGS_JSON_SCHEMA,
@@ -48,8 +49,35 @@ export interface ReviewResult {
   parts: UsagePart[];
 }
 
+export interface ChatInput extends ChatRequestInput {
+  model: string;
+}
+
+export interface ChatResult {
+  text: string;
+  model: string;
+  usage: TokenUsage;
+  parts: UsagePart[];
+}
+
+export interface UploadedFile {
+  id: string;
+  expiresAt: Date;
+}
+
 export interface AiClient {
   review(input: ReviewInput): Promise<ReviewResult>;
+  /** One Rollup Bot answer; the files are already uploaded (`uploadFile`). */
+  chat(input: ChatInput): Promise<ChatResult>;
+  /** Files API upload that expires by itself after `ttlSeconds`. */
+  uploadFile(
+    name: string,
+    data: Buffer,
+    mediaType: string,
+    ttlSeconds: number,
+  ): Promise<UploadedFile>;
+  /** Best effort: never throws (a file not deleted still expires). */
+  deleteFile(id: string): Promise<void>;
 }
 
 export const REVIEW_MAX_TOKENS = 64000;
@@ -63,6 +91,13 @@ const FILE_TTL_SECONDS = 6 * 60 * 60;
  * until the response headers arrive, not the streamed body.
  */
 export const REVIEW_DEADLINE_MS = 17 * 60 * 1000;
+export const CHAT_MAX_TOKENS = 8000;
+/**
+ * Deadline of one chat answer (the call only; the uploads have their own timeout): it leaves room
+ * for the uploads and the writes inside the 3 minutes a question may wait (`CHAT_TIMEOUT_MINUTES`).
+ */
+export const CHAT_DEADLINE_MS = 150 * 1000;
+const UPLOAD_TIMEOUT_MS = 60_000;
 /** One SDK retry per call (429/5xx/connection); the worker itself retries the review 3 times. */
 const REQUEST_OPTIONS = { maxRetries: 1 } as const;
 const DELETE_OPTIONS = { maxRetries: 1, timeout: 30_000 } as const;
@@ -146,6 +181,7 @@ export class AnthropicAiClient implements AiClient {
   constructor(
     private readonly client: AnthropicLike,
     private readonly deadlineMs = REVIEW_DEADLINE_MS,
+    private readonly chatDeadlineMs = CHAT_DEADLINE_MS,
   ) {}
 
   /**
@@ -173,6 +209,89 @@ export class AnthropicAiClient implements AiClient {
     } finally {
       clearTimeout(timer);
       run.catch(() => undefined); // settled later when the deadline won the race
+    }
+  }
+
+  async uploadFile(
+    name: string,
+    data: Buffer,
+    mediaType: string,
+    ttlSeconds: number,
+  ): Promise<UploadedFile> {
+    const fileName =
+      mediaType === 'application/pdf' && !/\.pdf$/i.test(name) ? `${name}.pdf` : name;
+    const file = await this.client.files.upload(
+      {
+        file: await toFile(data, uploadName(fileName), { type: mediaType }),
+        expires_in_seconds: ttlSeconds,
+      },
+      { ...REQUEST_OPTIONS, timeout: UPLOAD_TIMEOUT_MS },
+    );
+    return { id: file.id, expiresAt: new Date(Date.now() + ttlSeconds * 1000) };
+  }
+
+  async deleteFile(id: string): Promise<void> {
+    try {
+      await this.client.files.delete(id, {}, DELETE_OPTIONS);
+    } catch {
+      this.logger.warn('chat: an uploaded file was not deleted (it expires)');
+    }
+  }
+
+  /**
+   * One Rollup Bot answer: plain text, adaptive thinking, the premises cached. Streams to
+   * `finalMessage()` under `CHAT_DEADLINE_MS` (aborted → `AiReviewError('TIMEOUT')`). Refusal and
+   * max_tokens → `AiReviewError` with the usage; API errors propagate as the SDK's typed errors.
+   */
+  async chat(input: ChatInput): Promise<ChatResult> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.chatDeadlineMs);
+    try {
+      const stream = this.client.beta.messages.stream(
+        {
+          model: input.model,
+          max_tokens: CHAT_MAX_TOKENS,
+          betas: [FALLBACK_BETA],
+          fallbacks: 'default',
+          thinking: { type: 'adaptive' },
+          output_config: { effort: 'medium' },
+          system: CHAT_SYSTEM_PROMPT,
+          messages: buildChatMessages(input),
+        },
+        { ...REQUEST_OPTIONS, signal: controller.signal },
+      );
+      const message = await stream.finalMessage();
+      const usage = tokens(message.usage);
+      const parts = usageParts(message.usage, input.model);
+      this.logger.log(
+        `chat response ${message.id}: model=${message.model} stop=${message.stop_reason} ` +
+          `in=${usage.inputTokens} cw=${usage.cacheWriteTokens} cr=${usage.cacheReadTokens} ` +
+          `out=${usage.outputTokens}`,
+      );
+      if (message.stop_reason === 'refusal')
+        throw new AiReviewError('REFUSAL', 'Model declined', usage, message.model, parts);
+      if (message.stop_reason === 'max_tokens')
+        throw new AiReviewError('MAX_TOKENS', 'Answer hit max_tokens', usage, message.model, parts);
+      // After a fallback mid-answer the fallback model continues the declined model's text.
+      const text = message.content
+        .flatMap((b) => (b.type === 'text' ? [b.text] : []))
+        .join('')
+        .trim();
+      if (message.stop_reason !== 'end_turn' || !text)
+        throw new AiReviewError(
+          'STOP_REASON',
+          `Unexpected stop reason: ${message.stop_reason}`,
+          usage,
+          message.model,
+          parts,
+        );
+      return { text, model: message.model, usage, parts };
+    } catch (err) {
+      if (controller.signal.aborted)
+        throw new AiReviewError('TIMEOUT', `Chat answer exceeded ${this.chatDeadlineMs} ms`);
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -327,7 +446,52 @@ export class AnthropicAiClient implements AiClient {
  * `AiReviewError`, to exercise the worker's retries.
  */
 export class FakeAiClient implements AiClient {
+  /** Ids handed out by `uploadFile` and the ones deleted since (tests read them). */
+  readonly uploaded: string[] = [];
+  readonly deleted: string[] = [];
+  /** Every chat request received (tests read them). */
+  readonly chats: ChatInput[] = [];
+
   constructor(public failures = 0) {}
+
+  uploadFile(
+    _name: string,
+    _data: Buffer,
+    _type: string,
+    ttlSeconds: number,
+  ): Promise<UploadedFile> {
+    const id = `fake-file-${this.uploaded.length + 1}`;
+    this.uploaded.push(id);
+    return Promise.resolve({ id, expiresAt: new Date(Date.now() + ttlSeconds * 1000) });
+  }
+
+  deleteFile(id: string): Promise<void> {
+    this.deleted.push(id);
+    return Promise.resolve();
+  }
+
+  /** A fixed answer citing the first premise; a question with `FALHAR_CHAT` fails (paid). */
+  chat(input: ChatInput): Promise<ChatResult> {
+    this.chats.push(input);
+    const usage = { inputTokens: 1200, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 80 };
+    const question = input.turns[input.turns.length - 1]?.text ?? '';
+    if (question.toUpperCase().includes('FALHAR_CHAT'))
+      return Promise.reject(
+        new AiReviewError('STOP_REASON', 'Simulated chat failure', usage, input.model, []),
+      );
+    const premise = input.premises[0]?.name ?? 'premissas';
+    const files = input.attachments.length
+      ? ` Recebi ${input.attachments.length === 1 ? '1 anexo' : `${input.attachments.length} anexos`}.`
+      : '';
+    return Promise.resolve({
+      text:
+        `Pelas premissas do projeto, a **BBU** usa disjuntor de 25 ou 32 A (${premise}, seção 4).${files}\n\n` +
+        '- Confira o modelo no pacote de entrada\n- Se não achar, fale com a equipe Rollup.',
+      model: input.model,
+      usage,
+      parts: [],
+    });
+  }
 
   review(input: ReviewInput): Promise<ReviewResult> {
     if (this.failures > 0) {

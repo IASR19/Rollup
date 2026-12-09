@@ -83,6 +83,7 @@ export class Holiday {
 @Check('CHK_app_settings_singleton', 'id = 1')
 @Check('CHK_app_settings_warning_days', 'deadline_warning_days BETWEEN 0 AND 30')
 @Check('CHK_app_settings_ranking_min', 'ai_ranking_min_docs BETWEEN 1 AND 50')
+@Check('CHK_app_settings_chat_limit', 'ai_chat_daily_limit BETWEEN 1 AND 500')
 export class AppSetting {
   @PrimaryColumn({ type: 'int', default: 1 })
   id: number;
@@ -120,6 +121,10 @@ export class AppSetting {
 
   @Column({ name: 'ai_ranking_min_docs', type: 'int', default: 3 })
   aiRankingMinDocs: number;
+
+  /** Rollup Bot: questions a person may ask per day (São Paulo day). */
+  @Column({ name: 'ai_chat_daily_limit', type: 'int', default: 30 })
+  aiChatDailyLimit: number;
 
   @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
   updatedAt: Date;

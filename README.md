@@ -110,6 +110,7 @@ LibreOffice para converter a Pré-Solução em PDF e a Vercel não comporta isso
 | `AI_REVIEW_DRIVER` | `anthropic` |
 | `REPORT_CONVERTER` | `libreoffice` (já é o padrão do `Dockerfile.worker`) |
 | `WORKER_POLL_SECONDS` | opcional (padrão 10) |
+| `CHAT_POLL_SECONDS` | opcional (padrão 2): fila do Rollup Bot |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `1500` (tempo para terminar a análise em andamento num deploy) |
 
 **`ANTHROPIC_API_KEY` vai só no serviço de análise da Railway, nunca na Vercel.** A API da Vercel não chama a IA.
@@ -124,8 +125,8 @@ Localmente o padrão é `AI_REVIEW_DRIVER=fake` e `REPORT_CONVERTER=fake` (sem c
 
 ## Gestão de IA
 
-Fica em **Administração → Gestão de IA** (`/admin/ia`), só para o admin. Tem quatro abas: Visão geral (saldo, gasto do mês e
-projeções), Efetividade, Rankings e Configuração.
+Fica em **Administração → Gestão de IA** (`/admin/ia`), só para o superadmin. Tem cinco abas: Visão geral (saldo, gasto do mês e
+projeções, separando pré-revisão e chat), Efetividade, Rankings, Chat (uso e custo do Rollup Bot, só números) e Configuração.
 
 O que o admin precisa cadastrar, em **Configuração**:
 
@@ -142,3 +143,21 @@ lê o modelo a cada análise, sem novo deploy.
 A **pré-revisão da IA agora é ligada por tipo de atividade**, em **Cadastros (Catálogo)**: cada tipo tem a área "Pré-revisão da
 IA" (extensões aceitas, abas do relatório e descrição do documento). Marcar ou desmarcar um tipo mostra antes quantos projetos e
 tarefas são afetados. As regras estão em `docs/DECISOES.md` (I91 a I102).
+
+## Rollup Bot (chat com IA)
+
+Item **Chat com IA** no menu do admin e do executor (o PMO não vê). A pessoa escolhe o projeto (a escolha fica salva e troca pela
+setinha no topo) e conversa com o Rollup Bot, que responde **só com base nas premissas do projeto** (os PDFs de premissas da
+Configuração do projeto, os mesmos da pré-revisão). Pode mandar foto/print (PNG, JPG), PDF ou planilha (XLSX, XLSM), até 5 por
+mensagem. Um print solto recebe a explicação de como descobrir o valor; um documento completo pode receber a resposta direta.
+
+- Quem responde é o **mesmo serviço de análise da Railway**, num laço próprio que consulta a fila a cada `CHAT_POLL_SECONDS`
+  (padrão 2): uma pergunta nunca espera atrás de uma pré-revisão. Não há variável nova obrigatória.
+- Cada pergunta tem até **3 minutos**; passou disso ela falha e a pessoa pode **Tentar de novo**.
+- As conversas são **particulares**: nem o admin lê a de outra pessoa. A Gestão de IA mostra só perguntas e custo, por pessoa e
+  por projeto. O chat gasta do **mesmo saldo** da pré-revisão.
+- **Limite diário** de perguntas por pessoa (padrão 30, inclusive admins), em Gestão de IA → Configuração.
+- As premissas ficam guardadas na Anthropic por até 6 horas e são reaproveitadas entre as perguntas (com cache de prompt, as
+  seguintes saem bem mais baratas); os anexos são apagados de lá logo depois de cada resposta.
+
+As regras estão em `docs/DECISOES.md` (I104).
