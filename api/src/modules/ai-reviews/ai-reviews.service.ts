@@ -15,12 +15,6 @@ import { NotificationsService, Outbox } from '../notifications/notifications.ser
 import { ActivityState, AiReviewStatus, revisionLabel } from '../pipeline/pipeline.rules';
 import { AiFindingView, AiReviewView, WaiveAiReviewDto } from './dto/ai-review.dto';
 
-/** Deliverables analysed by the AI pre-review (deliverable type code → file extensions read). */
-export const AI_REVIEW_EXTENSIONS: Readonly<Record<string, readonly string[]>> = {
-  'PRE-SOLUCAO': ['xlsm', 'xlsx'],
-  PPI: ['pdf'],
-};
-
 /** A request still queued or processing after this long is failed (TIMEOUT) on the next read. */
 export const AI_REVIEW_TIMEOUT_MINUTES = 30;
 
@@ -30,10 +24,6 @@ const RETRY_STATES: readonly ActivityState[] = [
   ActivityState.TODO,
   ActivityState.IN_PROGRESS,
 ];
-
-const CODES_SQL = Object.keys(AI_REVIEW_EXTENSIONS)
-  .map((c) => `'${c}'`)
-  .join(',');
 
 /** Outputs of a previous analysis, cleared when the row goes back to the queue. */
 const CLEAR_OUTPUTS_SQL = `summary = NULL, scope_partial = false, scope_snapshot = NULL, model = NULL,
@@ -51,6 +41,8 @@ interface TaskRow {
   partner_id: string | null;
   revision: number;
   code: string;
+  /** File extensions the activity type's pre-review reads (`deliverable_types.ai_file_extensions`). */
+  extensions: string[];
   required: boolean;
 }
 
@@ -76,12 +68,12 @@ export class AiReviewsService {
   /**
    * Whether the task needs the pre-review before delivering (aliases: `a` activities,
    * `pd` project_deliverables, `dt` deliverable_types). Only before the first delivery, with the
-   * flag on in the project's pipeline, premises uploaded and an analysed deliverable type.
+   * flag on in the project's pipeline, premises uploaded and an analysed (AI capable) activity type.
    */
   static readonly isRequiredSql = `(pd.ai_review_enabled AND a.first_delivered_at IS NULL
       AND a.project_id IN (SELECT fp.project_id FROM files fp WHERE fp.kind = 'PREMISES'
                              AND fp.status = 'READY' AND fp.deleted_at IS NULL)
-      AND dt.code IN (${CODES_SQL}))`;
+      AND dt.ai_review_capable)`;
 
   constructor(
     @InjectDataSource() private readonly ds: DataSource,
@@ -97,6 +89,7 @@ export class AiReviewsService {
       where.push(`a.partner_id = $${params.push(user.partnerId)}`, 'pr.active = true');
     const rows: TaskRow[] = await manager.query(
       `SELECT a.id, a.state, a.project_id, a.partner_id, a.revision, dt.code,
+              dt.ai_file_extensions AS extensions,
               ${AiReviewsService.isRequiredSql} AS required
          FROM activities a
          JOIN sites s ON s.id = a.site_id AND s.deleted_at IS NULL
@@ -116,8 +109,11 @@ export class AiReviewsService {
    * upload started first may finish last) with an analysed extension (also read by
    * the analysis service: the automatic delivery only happens if it is still the analysed file).
    */
-  async eligibleFile(manager: EntityManager, task: Pick<TaskRow, 'id' | 'revision' | 'code'>) {
-    const extensions = AI_REVIEW_EXTENSIONS[task.code] ?? [];
+  async eligibleFile(
+    manager: EntityManager,
+    task: Pick<TaskRow, 'id' | 'revision' | 'extensions'>,
+  ) {
+    const extensions = task.extensions ?? [];
     if (!extensions.length) return null;
     const rows: { id: string; display_name: string }[] = await manager.query(
       `SELECT f.id, f.display_name FROM files f
@@ -264,7 +260,7 @@ export class AiReviewsService {
       if (!file)
         throw new BusinessException(
           CommonErrorCodes.AI_REVIEW_FILE_MISSING,
-          `Envie o arquivo da revisão atual (${(AI_REVIEW_EXTENSIONS[t.code] ?? []).map((e) => `.${e}`).join(' ou ')}) antes de pedir a pré-revisão da IA.`,
+          `Envie o arquivo da revisão atual (${t.extensions.map((e) => `.${e}`).join(' ou ')}) antes de pedir a pré-revisão da IA.`,
         );
       let reviewId: string;
       if (existing && reopen) {
@@ -273,20 +269,22 @@ export class AiReviewsService {
               SET status = 'QUEUED', file_id = $2, revision = $3, attempts = 0, error_code = NULL,
                   requested_by = $4, requested_at = now(), started_at = NULL, finished_at = NULL,
                   locked_until = NULL, next_attempt_at = NULL, ${CLEAR_OUTPUTS_SQL},
+                  partner_id = $5, company_id = (SELECT company_id FROM partners WHERE id = $5),
                   updated_at = now(), updated_by = $4
             WHERE id = $1`,
-          [existing.id, file.id, t.revision, user.id],
+          [existing.id, file.id, t.revision, user.id, t.partner_id],
         );
         await clearFindings(manager, existing.id);
         reviewId = existing.id;
       } else {
         const rows: { id: string }[] = await manager.query(
           `INSERT INTO ai_reviews (activity_id, file_id, revision, status, attempts, requested_by, requested_at,
-                                   created_by, updated_by)
-           VALUES ($1, $2, $3, 'QUEUED', 0, $4, now(), $4, $4)
+                                   partner_id, company_id, created_by, updated_by)
+           VALUES ($1, $2, $3, 'QUEUED', 0, $4, now(), $5,
+                   (SELECT company_id FROM partners WHERE id = $5), $4, $4)
            ON CONFLICT (activity_id) DO NOTHING
            RETURNING id`,
-          [id, file.id, t.revision, user.id],
+          [id, file.id, t.revision, user.id, t.partner_id],
         );
         if (!rows[0]) throw alreadyUsed();
         reviewId = rows[0].id;
@@ -377,11 +375,13 @@ export class AiReviewsService {
         const file = await this.eligibleFile(manager, t);
         const rows: { id: string }[] = await manager.query(
           `INSERT INTO ai_reviews (activity_id, file_id, revision, status, attempts, requested_by, requested_at,
-                                   finished_at, waived_by, waived_reason, created_by, updated_by)
-           VALUES ($1, $2, $3, 'WAIVED', 0, $4, now(), now(), $4, $5, $4, $4)
+                                   finished_at, waived_by, waived_reason, partner_id, company_id,
+                                   created_by, updated_by)
+           VALUES ($1, $2, $3, 'WAIVED', 0, $4, now(), now(), $4, $5, $6,
+                   (SELECT company_id FROM partners WHERE id = $6), $4, $4)
            ON CONFLICT (activity_id) DO NOTHING
            RETURNING id`,
-          [id, file?.id ?? null, t.revision, user.id, dto.reason],
+          [id, file?.id ?? null, t.revision, user.id, dto.reason, t.partner_id],
         );
         if (!rows[0]) throw alreadyUsed();
         reviewId = rows[0].id;

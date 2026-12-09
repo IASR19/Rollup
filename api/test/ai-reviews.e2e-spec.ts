@@ -32,18 +32,21 @@ describe('AI pre-review (e2e)', () => {
    * A project with the AI pre-review on for the Pré-Solução (and premises, unless told otherwise),
    * one site assigned to a new executor, the Pré-Solução started by the executor.
    */
-  async function scenario(prefix: string, opts: { premises?: boolean } = {}) {
+  async function scenario(prefix: string, opts: { premises?: boolean; typeId?: string } = {}) {
     const project = await createProject(ctx);
     const admin = http(ctx.app, ctx.admin);
     const detail = await admin.get(`/projects/${project.id}`).expect(200);
     await admin
       .put(`/projects/${project.id}/pipeline`)
       .send({
-        items: (detail.body.pipeline as any[]).map((s, i) => ({
-          deliverableTypeId: s.deliverableTypeId,
-          slaBusinessDays: s.slaBusinessDays,
-          ...(i === 0 && { aiReviewEnabled: true }),
-        })),
+        // `typeId`: a pipeline with that single document (born on when the type is analysed).
+        items: opts.typeId
+          ? [{ deliverableTypeId: opts.typeId, slaBusinessDays: 3 }]
+          : (detail.body.pipeline as any[]).map((s, i) => ({
+              deliverableTypeId: s.deliverableTypeId,
+              slaBusinessDays: s.slaBusinessDays,
+              ...(i === 0 && { aiReviewEnabled: true }),
+            })),
       })
       .expect(200);
     if (opts.premises !== false) {
@@ -77,13 +80,13 @@ describe('AI pre-review (e2e)', () => {
       .send({ projectId: project.id, siteIds: [siteId], action: 'PACKAGE_READY' });
     const site = await admin.get(`/sites/${siteId}`).expect(200);
     const [first] = site.body.activities as { id: string; deliverableCode: string }[];
-    expect(first.deliverableCode).toBe('PRE-SOLUCAO');
+    expect(first.deliverableCode).toBe(opts.typeId ? 'LAUDO' : 'PRE-SOLUCAO');
     const me = http(ctx.app, exec.session);
     await me
       .post(`/activities/${first.id}/transitions`)
       .send({ action: 'START', expectedState: 'TODO' })
       .expect(200);
-    return { project, admin, exec, me, activityId: first.id };
+    return { project, admin, exec, me, activityId: first.id, partner };
   }
 
   async function submit(session: Session, activityId: string, name: string) {
@@ -188,7 +191,57 @@ describe('AI pre-review (e2e)', () => {
     const res = await me.post(`/activities/${activityId}/ai-review`).send({});
     expect(res.status).toBe(400);
     expect(res.body.errorCode).toBe('AI_REVIEW_FILE_MISSING');
+    expect(res.body.message).toContain('.xlsm ou .xlsx');
     expect(await rowsOf(activityId)).toHaveLength(0);
+  });
+
+  /** A new activity type analysed by the AI (the AI fields come in through SQL until the catalog form). */
+  async function laudoType() {
+    const created = await http(ctx.app, ctx.admin)
+      .post('/catalog/deliverable-types')
+      .send({ code: 'LAUDO', name: 'Laudo' })
+      .expect(201);
+    await ctx.ds.query(
+      `UPDATE deliverable_types SET ai_review_capable = true, ai_file_extensions = '{pdf}',
+              ai_document_description = 'Laudo técnico em PDF.' WHERE id = $1`,
+      [created.body.id],
+    );
+    return created.body.id as string;
+  }
+
+  it('a new capable activity type (LAUDO, pdf) goes through the pre-review', async () => {
+    const typeId = await laudoType();
+    const { me, exec, activityId } = await scenario('LAU', { typeId });
+    await submit(exec.session, activityId, 'laudo.pdf');
+    const blocked = await deliver(me, activityId);
+    expect(blocked.status).toBe(400);
+    expect(blocked.body.errorCode).toBe('AI_REVIEW_REQUIRED');
+    const res = await me.post(`/activities/${activityId}/ai-review`).send({});
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ required: true, status: 'QUEUED' });
+  });
+
+  it('the review records the executor and the company at request time', async () => {
+    const { me, exec, activityId, partner } = await scenario('SNP');
+    const [a, b] = await Promise.all(
+      ['A', 'B'].map(async (n) => {
+        const rows = await ctx.ds.query(`INSERT INTO companies (name) VALUES ($1) RETURNING id`, [
+          `Empresa SNP ${n}`,
+        ]);
+        return rows[0].id as string;
+      }),
+    );
+    await ctx.ds.query(`UPDATE partners SET company_id = $2 WHERE id = $1`, [partner.id, a]);
+    await submit(exec.session, activityId, 'solucao.xlsm');
+    await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+    const [row] = await rowsOf(activityId);
+    expect(row.partner_id).toBe(partner.id);
+    expect(row.company_id).toBe(a);
+    // Moving the executor to another company afterwards does not change the row.
+    await ctx.ds.query(`UPDATE partners SET company_id = $2 WHERE id = $1`, [partner.id, b]);
+    const [after] = await rowsOf(activityId);
+    expect(after.company_id).toBe(a);
+    expect(after.partner_id).toBe(partner.id);
   });
 
   it('a project without premises does not require the pre-review', async () => {

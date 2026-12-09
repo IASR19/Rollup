@@ -307,6 +307,12 @@ describe('Partner and PMO isolation', () => {
         '/finance/payouts',
         '/finance/export',
         '/signup-links',
+        '/ai-admin/overview',
+        '/ai-admin/effectiveness',
+        '/ai-admin/rankings?kind=topics',
+        '/ai-admin/settings',
+        '/ai-admin/topups',
+        '/ai-admin/topics',
       ])
         expect([url, (await as.get(url)).status]).toEqual([url, 403]);
       const writes = inventory(ctx).filter(

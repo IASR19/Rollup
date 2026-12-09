@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { PipelineItem } from '../types';
 import { buildReport, deadlineText, type MeetingActivity, type MeetingData, type MeetingSite, progressLabel } from './report';
 
-const step = (id: string, name: string, position: number): PipelineItem => ({ id, deliverableTypeId: `dt-${id}`, code: id, name, position, slaBusinessDays: 5 });
+const step = (id: string, name: string, position: number): PipelineItem => ({ id, deliverableTypeId: `dt-${id}`, code: id, name, position, slaBusinessDays: 5, aiReviewCapable: false });
 const pipeline = [step('s1', 'Pré-Solução', 1), step('s2', 'PPI', 2)];
 const targets = [{ id: 't1', month: '2027-01' }];
 

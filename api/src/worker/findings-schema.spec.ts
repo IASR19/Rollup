@@ -10,6 +10,7 @@ function finding(over: Record<string, unknown> = {}) {
   return {
     severity: 'RECOMMENDED',
     section: '2. Solução BBU',
+    topic: 'Placa da banda base incorreta',
     location: 'aba DIAGRAMA DE RF E BBU, página 7',
     problem: 'Placa do N3500 está como UBBPg2.',
     premise: 'N3500 usa UBBPg3b.',
@@ -39,6 +40,12 @@ function checkObjects(node: unknown, path = '$'): void {
 describe('FINDINGS_JSON_SCHEMA', () => {
   it('closes and requires every object', () => {
     checkObjects(FINDINGS_JSON_SCHEMA);
+  });
+
+  it('requires a topic string on every finding', () => {
+    const item = (FINDINGS_JSON_SCHEMA.properties.findings as any).items;
+    expect(item.properties.topic.type).toBe('string');
+    expect(item.required).toContain('topic');
   });
 
   it('lists the two severities', () => {
@@ -71,6 +78,8 @@ describe('parseFindings', () => {
     ['no summary', { findings: [] }],
     ['findings not a list', { summary: 'x', findings: {} }],
     ['finding not an object', { summary: 'x', findings: ['a'] }],
+    ['missing topic', { summary: 'x', findings: [finding({ topic: undefined })] }],
+    ['topic of the wrong type', { summary: 'x', findings: [finding({ topic: 3 })] }],
     ['missing problem', { summary: 'x', findings: [finding({ problem: undefined })] }],
     ['premise of the wrong type', { summary: 'x', findings: [finding({ premise: 3 })] }],
     ['every finding blank', { summary: 'x', findings: [finding({ problem: '   ' })] }],
@@ -123,6 +132,15 @@ describe('parseFindings', () => {
       severity: 'IMPORTANT',
       section: 'Escopo da tarefa',
     });
+  });
+
+  it('a blank topic falls back to the section; a long topic is cut to 80 characters', () => {
+    const parsed = parseFindings({
+      summary: 'x',
+      findings: [finding({ topic: '   ' }), finding({ topic: 'T'.repeat(200) })],
+    });
+    expect(parsed.findings[0].topic).toBe('2. Solução BBU');
+    expect(parsed.findings[1].topic).toHaveLength(80);
   });
 
   it('keeps at most 60 findings', () => {

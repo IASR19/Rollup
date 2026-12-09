@@ -68,7 +68,9 @@ export interface PipelineItem {
   slaBusinessDays: number;
   /** Paid to the executor per client-approved document, in cents (admin only; 0 = not set). */
   priceCents?: number;
-  /** AI pre-review of this document (only meaningful for PRE-SOLUCAO and PPI). */
+  /** The document type can have the AI pre-review (set in the Catálogo). */
+  aiReviewCapable: boolean;
+  /** AI pre-review of this document in this project. */
   aiReviewEnabled?: boolean;
 }
 
@@ -89,8 +91,6 @@ export interface ProjectSummary {
 }
 
 export interface ProjectDetail extends ProjectSummary {
-  /** Report sheets the AI pre-review reads; a trailing * matches by prefix. */
-  aiReportSheets?: string[];
   pipeline: PipelineItem[];
   targets: { id: string; month: string; siteCount: number }[];
   rejectionCategories: { id: string; label: string; active: boolean }[];
@@ -205,6 +205,10 @@ export interface CatalogItem {
 
 export interface DeliverableTypeItem extends CatalogItem {
   code: string;
+  aiReviewCapable: boolean;
+  aiFileExtensions: string[];
+  aiReportSheets: string[];
+  aiDocumentDescription: string | null;
 }
 
 export function revisionLabel(revision: number) {

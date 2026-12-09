@@ -86,6 +86,22 @@ describe('LibreOfficeConverter exit-code mapping', () => {
     await expect(convertWithExit(code)).rejects.toBeInstanceOf(FileUnreadableError);
   });
 
+  it('an empty sheet list is passed to the script as "[]"', async () => {
+    const out = join(dir, 'args.json');
+    const script = join(dir, 'args.js');
+    await fs.writeFile(
+      script,
+      `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(out)}, process.argv[4]);` +
+        `fs.writeFileSync(process.argv[3], '%PDF-1.4');`,
+    );
+    const pdf = await new LibreOfficeConverter(process.execPath, script, 20000).toPdf(
+      Buffer.from('x'),
+      [],
+    );
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(await fs.readFile(out, 'utf8')).toBe('[]');
+  });
+
   it('exit 4 -> plain Error (infrastructure)', async () => {
     const err: unknown = await convertWithExit(4).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);

@@ -2,8 +2,11 @@
 """Converts the report sheets of a spreadsheet into a PDF with headless LibreOffice (UNO).
 
 Usage: convert_report.py <input> <output.pdf> <json-list-of-sheet-patterns>
-Exit codes: 0 ok, 3 no sheet matched, 4 environment failure (no uno/soffice), 1 any other failure.
-Macros never run; sheets are hidden, never removed (removing would recalculate formulas to #REF!).
+An empty list exports the sheets that are visible in the file; otherwise only the matching sheets are
+exported, hidden or not, through the PDF filter's Selection (hiding sheets at run time does not change
+what the PDF filter exports).
+Exit codes: 0 ok, 3 the list is not empty and no sheet matched, 4 environment failure (no uno/soffice), 1 any other failure.
+Macros never run; no sheet is changed or removed (removing would recalculate formulas to #REF!).
 Nothing from the document is printed.
 """
 import json
@@ -76,19 +79,19 @@ def main():
         )
         if doc is None:
             return 1
-        sheets = doc.Sheets
-        names = list(sheets.ElementNames)
-        keep = [n for n in names if matches_sheet(n, patterns)]
-        if not keep:
-            return 3
-        # LibreOffice refuses to hide the last visible sheet: show the kept ones first.
-        for n in names:
-            if n in keep:
-                sheets.getByName(n).IsVisible = True
-        for n in names:
-            if n not in keep:
-                sheets.getByName(n).IsVisible = False
-        doc.storeToURL(dst.as_uri(), (prop("FilterName", "calc_pdf_Export"),))
+        export = [prop("FilterName", "calc_pdf_Export")]
+        if patterns:
+            sheets = doc.Sheets
+            keep = [n for n in sheets.ElementNames if matches_sheet(n, patterns)]
+            if not keep:
+                return 3
+            # Each kept sheet as a whole; its print area and page breaks still apply.
+            ranges = doc.createInstance("com.sun.star.sheet.SheetCellRanges")
+            for n in keep:
+                ranges.addRangeAddress(sheets.getByName(n).getRangeAddress(), False)
+            data = uno.Any("[]com.sun.star.beans.PropertyValue", (prop("Selection", ranges),))
+            export.append(prop("FilterData", data))
+        doc.storeToURL(dst.as_uri(), tuple(export))
         return 0 if dst.exists() else 1
     except Exception:
         return 1

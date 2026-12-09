@@ -1,3 +1,5 @@
+import { cleanTopic, type TokenUsage, type UsagePart } from '../modules/ai-admin/ai-admin.rules';
+
 /** Why an AI review could not be used. The worker retries it (Task 7); it never reaches the user. */
 export type AiReviewErrorReason =
   'REFUSAL' | 'MAX_TOKENS' | 'STOP_REASON' | 'INVALID_OUTPUT' | 'TIMEOUT';
@@ -6,6 +8,11 @@ export class AiReviewError extends Error {
   constructor(
     readonly reason: AiReviewErrorReason,
     message: string,
+    /** Tokens and model of the response, when one arrived (not on TIMEOUT). */
+    readonly usage?: TokenUsage,
+    readonly model?: string,
+    /** The same tokens per attempt, each with its model (a fallback mid-answer has two). */
+    readonly parts?: UsagePart[],
   ) {
     super(message);
     this.name = 'AiReviewError';
@@ -18,6 +25,8 @@ export interface ParsedFinding {
   severity: FindingSeverity;
   /** Section of the premises ("2. Solução BBU"…) or `SCOPE_SECTION`. */
   section: string;
+  /** Short, site-independent label of the kind of error (max `TOPIC_MAX`). */
+  topic: string;
   /** Sheet/page of the document. */
   location: string;
   problem: string;
@@ -64,6 +73,11 @@ export const FINDINGS_JSON_SCHEMA = {
             type: 'string',
             description: `Seção das premissas, como escrita nelas (ex.: "2. Solução BBU"), ou "${SCOPE_SECTION}".`,
           },
+          topic: {
+            type: 'string',
+            description:
+              'Rótulo curto (até 80 caracteres) do tipo de erro, válido para qualquer site; sem sigla, código, endereço ou nomes. Reaproveite um tema já usado quando for o mesmo erro.',
+          },
           location: {
             type: 'string',
             description:
@@ -77,7 +91,7 @@ export const FINDINGS_JSON_SCHEMA = {
           },
           suggestion: { type: 'string', description: 'Como corrigir, de forma objetiva.' },
         },
-        required: ['severity', 'section', 'location', 'problem', 'premise', 'suggestion'],
+        required: ['severity', 'section', 'topic', 'location', 'problem', 'premise', 'suggestion'],
         additionalProperties: false,
       },
     },
@@ -124,6 +138,7 @@ export function parseFindings(raw: unknown): ParsedReview {
     if (f.premise !== null && typeof f.premise !== 'string') invalid(`finding ${i}: premise`);
 
     let section = text(f.section, 'section', i);
+    const topic = text(f.topic, 'topic', i);
     const location = text(f.location, 'location', i);
     const problem = text(f.problem, 'problem', i);
     const suggestion = text(f.suggestion, 'suggestion', i);
@@ -136,6 +151,7 @@ export function parseFindings(raw: unknown): ParsedReview {
     return {
       severity: isScope ? 'IMPORTANT' : (f.severity as FindingSeverity),
       section: fit(section, SECTION_MAX),
+      topic: cleanTopic(topic, section),
       location: fit(location, LOCATION_MAX),
       problem,
       premise,

@@ -3,6 +3,7 @@ import {
   Building2,
   ChartColumnBig,
   Columns3,
+  Cpu,
   FolderKanban,
   Gauge,
   GraduationCap,
@@ -89,6 +90,11 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           icon: <Wallet {...iconProps} />,
         },
         {
+          to: '/admin/ia',
+          label: 'Gestão de IA',
+          icon: <Cpu {...iconProps} />,
+        },
+        {
           to: '/admin/cadastros',
           label: 'Cadastros',
           icon: <SlidersHorizontal {...iconProps} />,
@@ -116,10 +122,10 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
   ],
   PMO: [],
 };
-// The PMO reads the admin pages under /pmo, all but Financeiro (no money for the PMO).
+// The PMO reads the admin pages under /pmo, all but Financeiro and Gestão de IA (no money for the PMO).
 NAV.PMO = NAV.ADMIN.map((group) => ({
   title: group.title === 'Administração' ? 'Consulta' : group.title,
-  items: group.items.filter((item) => item.to !== '/admin/financeiro').map((item) => ({ ...item, to: item.to.replace(/^\/admin/, '/pmo') })),
+  items: group.items.filter((item) => item.to !== '/admin/financeiro' && item.to !== '/admin/ia').map((item) => ({ ...item, to: item.to.replace(/^\/admin/, '/pmo') })),
 }));
 
 function SideNav({ onNavigate }: { onNavigate?: () => void }) {

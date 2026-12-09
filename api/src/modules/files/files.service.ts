@@ -12,7 +12,6 @@ import {
 } from '../../common/exceptions';
 import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { withTransaction } from '../../shared/helpers/transaction';
-import { AI_REVIEW_EXTENSIONS } from '../ai-reviews/ai-reviews.service';
 import { AuditService } from '../audit/audit.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { standardFileName } from '../pipeline/pipeline.rules';
@@ -387,11 +386,11 @@ export class FilesService {
          UPDATE project_deliverables pd SET ai_review_enabled = true, updated_at = now()
            FROM deliverable_types dt
           WHERE dt.id = pd.deliverable_type_id AND pd.project_id = $1
-            AND dt.code = ANY($2) AND pd.ai_review_enabled = false
+            AND dt.ai_review_capable AND pd.ai_review_enabled = false
           RETURNING pd.id
        )
        SELECT id FROM u`,
-      [file.projectId, Object.keys(AI_REVIEW_EXTENSIONS)],
+      [file.projectId],
     );
     return updated.length;
   }

@@ -51,16 +51,6 @@ export class Project extends BaseEntity {
 
   @Column({ type: 'text', nullable: true })
   notes: string | null;
-
-  /** Report sheets the AI pre-review analyses (`*` at the end = prefix, case-insensitive). */
-  @Column({
-    name: 'ai_report_sheets',
-    type: 'text',
-    array: true,
-    default: () =>
-      `'{Capa,SetUp,Energia,GABINETE*,"Tabela de Carregamento","DIAGRAMA DE RF E BBU*"}'`,
-  })
-  aiReportSheets: string[];
 }
 
 /** Ordered pipeline of deliverables of a project, with the SLA of each one. */
@@ -188,6 +178,12 @@ export class ChecklistItem extends BaseEntity {
   @Column({ type: 'boolean', default: true })
   active: boolean;
 }
+
+/** Pipeline of a project created without one: the two documents of the pre-solution flow. */
+export const DEFAULT_PIPELINE: readonly { code: string; slaBusinessDays: number }[] = [
+  { code: 'PRE-SOLUCAO', slaBusinessDays: 5 },
+  { code: 'PPI', slaBusinessDays: 10 },
+];
 
 export const DEFAULT_REJECTION_CATEGORIES = [
   'Energia',

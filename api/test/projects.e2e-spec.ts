@@ -102,11 +102,10 @@ describe('Projects and catalog (e2e)', () => {
     const holidays = await http(ctx.app, ctx.admin).get('/catalog/holidays');
     expect(holidays.body.items.length).toBeGreaterThanOrEqual(30);
   });
-  it('stores aiReviewEnabled per pipeline item and aiReportSheets per project', async () => {
+  it('stores aiReviewEnabled per pipeline item', async () => {
     const project = await createProject(ctx);
     const admin = http(ctx.app, ctx.admin);
     const detail0 = await admin.get(`/projects/${project.id}`).expect(200);
-    expect(detail0.body.aiReportSheets).toContain('Capa');
     // Pré-Solução and PPI are born on (spec §6.1; harmless without premises).
     expect(detail0.body.pipeline.map((s: any) => [s.code, s.aiReviewEnabled])).toEqual([
       ['PRE-SOLUCAO', true],
@@ -127,19 +126,35 @@ describe('Projects and catalog (e2e)', () => {
     const keep = items.map(({ aiReviewEnabled: _a, ...rest }: any) => rest);
     const again = await admin.put(`/projects/${project.id}/pipeline`).send({ items: keep });
     expect(again.body.pipeline.map((s: any) => s.aiReviewEnabled)).toEqual([true, false]);
+  });
 
-    const patch = await admin
-      .patch(`/projects/${project.id}`)
-      .send({ aiReportSheets: ['Capa', 'GABINETE*'] })
+  it('returns aiReviewCapable per pipeline item', async () => {
+    const admin = http(ctx.app, ctx.admin);
+    const project = await createProject(ctx);
+    const types = (await admin.get('/catalog/deliverable-types')).body.items;
+    const tssr = types.find((t: any) => t.code === 'TSSR');
+    const put = await admin
+      .put(`/projects/${project.id}/pipeline`)
+      .send({
+        items: [
+          { deliverableTypeId: tssr.id, slaBusinessDays: 3 },
+          ...project.pipeline.map((p) => ({
+            deliverableTypeId: p.deliverableTypeId,
+            slaBusinessDays: 5,
+          })),
+        ],
+      })
       .expect(200);
-    expect(patch.body.aiReportSheets).toEqual(['Capa', 'GABINETE*']);
-    expect((await admin.get(`/projects/${project.id}`)).body.aiReportSheets).toEqual([
-      'Capa',
-      'GABINETE*',
+    expect(put.body.pipeline.map((s: any) => [s.code, s.aiReviewCapable])).toEqual([
+      ['TSSR', false],
+      ['PRE-SOLUCAO', true],
+      ['PPI', true],
     ]);
-
-    const empty = await admin.patch(`/projects/${project.id}`).send({ aiReportSheets: [] });
-    expect(empty.status).toBe(400);
-    expect(empty.body.errorCode).toBe('VALIDATION_FAILED');
+    const got = await admin.get(`/projects/${project.id}`).expect(200);
+    expect(got.body.pipeline.map((s: any) => [s.code, s.aiReviewCapable])).toEqual([
+      ['TSSR', false],
+      ['PRE-SOLUCAO', true],
+      ['PPI', true],
+    ]);
   });
 });

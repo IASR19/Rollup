@@ -117,4 +117,25 @@ Conferência depois de subir: o log de início mostra `AI client: anthropic; rep
 sobe: o deploy falha em vez de gastar a única pré-revisão de cada executor com um resultado inventado.
 
 Localmente o padrão é `AI_REVIEW_DRIVER=fake` e `REPORT_CONVERTER=fake` (sem custo): `cd api && npm run start:worker`. Veja
-`api/env.example`. A decisão de cada regra está em `docs/DECISOES.md` (I80 a I90).
+`api/env.example`. A decisão de cada regra está em `docs/DECISOES.md` (I80 a I102).
+
+## Gestão de IA
+
+Fica em **Administração → Gestão de IA** (`/admin/ia`), só para o admin. Tem quatro abas: Visão geral (saldo, gasto do mês e
+projeções), Efetividade, Rankings e Configuração.
+
+O que o admin precisa cadastrar, em **Configuração**:
+
+- **A recarga inicial** (data e valor em US$). O saldo é "recargas menos gasto"; sem recarga o saldo aparece negativo.
+- **A cotação do dólar**, se quiser ver o saldo também em R$ (opcional).
+
+O gasto é **estimado**: o sistema soma o custo de cada chamada que voltou com resposta, pela tabela de preços da Configuração.
+Chamadas sem resposta (prazo estourado, erro de rede) não são contadas, então o total pode ficar um pouco abaixo do Console da
+Anthropic.
+
+O **modelo** da IA também é trocado na Configuração. A troca vale para as análises que ainda não começaram; o serviço da Railway
+lê o modelo a cada análise, sem novo deploy.
+
+A **pré-revisão da IA agora é ligada por tipo de atividade**, em **Cadastros (Catálogo)**: cada tipo tem a área "Pré-revisão da
+IA" (extensões aceitas, abas do relatório e descrição do documento). Marcar ou desmarcar um tipo mostra antes quantos projetos e
+tarefas são afetados. As regras estão em `docs/DECISOES.md` (I91 a I102).

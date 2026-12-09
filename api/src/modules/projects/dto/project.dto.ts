@@ -186,17 +186,6 @@ export class UpdateProjectDto {
   @IsString()
   @MaxLength(4000)
   notes?: string | null;
-
-  /** Report sheets the AI pre-review analyses (`*` at the end = prefix). */
-  @IsOptional()
-  @IsArray()
-  @ArrayMinSize(1, { message: 'Informe ao menos uma aba do relatório.' })
-  @ArrayMaxSize(30)
-  @Transform(({ value }) => (Array.isArray(value) ? value.map((v) => trim({ value: v })) : value))
-  @IsString({ each: true })
-  @MinLength(1, { each: true, message: 'Nome de aba vazio.' })
-  @MaxLength(80, { each: true })
-  aiReportSheets?: string[];
 }
 
 export class TargetDto {

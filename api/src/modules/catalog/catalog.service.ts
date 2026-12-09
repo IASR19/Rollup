@@ -1,10 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 
 import { CommonErrorCodes } from '../../common/constants/error-codes';
-import { ConflictException, ResourceNotFoundException } from '../../common/exceptions';
-import { isUniqueViolation } from '../../shared/helpers/transaction';
+import {
+  ConflictException,
+  ResourceNotFoundException,
+  ValidationException,
+} from '../../common/exceptions';
+import { isUniqueViolation, withTransaction } from '../../shared/helpers/transaction';
 import { AuditService } from '../audit/audit.service';
 import {
   DeliverableTypeDto,
@@ -22,7 +26,16 @@ const typeView = (t: DeliverableType) => ({
   code: t.code,
   name: t.name,
   active: t.active,
+  aiReviewCapable: t.aiReviewCapable,
+  aiFileExtensions: t.aiFileExtensions,
+  aiReportSheets: t.aiReportSheets,
+  aiDocumentDescription: t.aiDocumentDescription,
 });
+
+/** Rows of `project_deliverables` of a type whose project has ready premises. */
+const WITH_PREMISES = `project_id IN (SELECT fp.project_id FROM files fp WHERE fp.kind = 'PREMISES'
+                             AND fp.status = 'READY' AND fp.deleted_at IS NULL
+                             AND fp.project_id IS NOT NULL)`;
 
 @Injectable()
 export class CatalogService {
@@ -34,6 +47,7 @@ export class CatalogService {
     @InjectRepository(Holiday) private readonly holidays: Repository<Holiday>,
     @InjectRepository(AppSetting) private readonly settingsRepo: Repository<AppSetting>,
     private readonly audit: AuditService,
+    @InjectDataSource() private readonly ds: DataSource,
   ) {}
 
   // --- scopes ---
@@ -77,9 +91,10 @@ export class CatalogService {
   }
 
   async createDeliverableType(dto: DeliverableTypeDto) {
+    const ai = this.aiState(dto);
     try {
       const t = await this.types.save(
-        this.types.create({ code: dto.code, name: dto.name, active: true }),
+        this.types.create({ code: dto.code, name: dto.name, active: true, ...ai }),
       );
       await this.audit.record('deliverable_type.create', 'deliverable_type', t.id, {
         code: t.code,
@@ -91,15 +106,89 @@ export class CatalogService {
   }
 
   async updateDeliverableType(id: string, dto: UpdateDeliverableTypeDto) {
-    if (!(await this.types.existsBy({ id }))) throw new ResourceNotFoundException('Documento');
+    const current = await this.types.findOneBy({ id });
+    if (!current) throw new ResourceNotFoundException('Documento');
     const patch: Partial<DeliverableType> = {};
     if (dto.name !== undefined) patch.name = dto.name;
     if (dto.active !== undefined) patch.active = dto.active;
-    if (Object.keys(patch).length) await this.types.update(id, patch);
-    await this.audit.record('deliverable_type.update', 'deliverable_type', id, {
-      fields: Object.keys(patch),
+    if (dto.aiReviewCapable !== undefined) patch.aiReviewCapable = dto.aiReviewCapable;
+    if (dto.aiFileExtensions !== undefined) patch.aiFileExtensions = dto.aiFileExtensions;
+    if (dto.aiReportSheets !== undefined) patch.aiReportSheets = dto.aiReportSheets;
+    if (dto.aiDocumentDescription !== undefined)
+      patch.aiDocumentDescription = dto.aiDocumentDescription?.trim() || null;
+    // Validates the resulting state, so the user gets the friendly message (not a DB error).
+    this.aiState({ ...current, ...patch });
+
+    await withTransaction(this.ds, async (manager) => {
+      if (Object.keys(patch).length) await manager.getRepository(DeliverableType).update(id, patch);
+      let changed = 0;
+      if (
+        patch.aiReviewCapable !== undefined &&
+        patch.aiReviewCapable !== current.aiReviewCapable
+      ) {
+        // Turning on follows the "born on" rule (premises ready); turning off clears every project.
+        const res: [unknown[], number] = await manager.query(
+          patch.aiReviewCapable
+            ? `UPDATE project_deliverables SET ai_review_enabled = true
+                WHERE deliverable_type_id = $1 AND NOT ai_review_enabled AND ${WITH_PREMISES}`
+            : `UPDATE project_deliverables SET ai_review_enabled = false
+                WHERE deliverable_type_id = $1 AND ai_review_enabled`,
+          [id],
+        );
+        changed = res[1];
+      }
+      await this.audit.record(
+        'deliverable_type.update',
+        'deliverable_type',
+        id,
+        { fields: Object.keys(patch), aiProjectsChanged: changed },
+        manager,
+      );
+      return changed;
     });
     return typeView(await this.types.findOneByOrFail({ id }));
+  }
+
+  /** Projects and open tasks that start requiring the pre-review if the type is turned on. */
+  async aiImpact(id: string) {
+    if (!(await this.types.existsBy({ id }))) throw new ResourceNotFoundException('Documento');
+    const [row]: { projects: number; open_tasks: number }[] = await this.ds.query(
+      `SELECT (SELECT count(DISTINCT pd.project_id) FROM project_deliverables pd
+                WHERE pd.deliverable_type_id = $1 AND pd.${WITH_PREMISES})::int AS projects,
+              (SELECT count(*) FROM activities a
+                 JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
+                WHERE pd.deliverable_type_id = $1 AND pd.${WITH_PREMISES}
+                  AND a.first_delivered_at IS NULL AND a.deleted_at IS NULL
+                  AND a.state NOT IN ('NOT_APPLICABLE', 'PRE_COMPLETED'))::int AS open_tasks`,
+      [id],
+    );
+    return { projects: row.projects, openTasks: row.open_tasks };
+  }
+
+  /** The AI fields of a type; a capable type needs an extension and a description. */
+  private aiState(
+    s: Partial<
+      Pick<
+        DeliverableType,
+        'aiReviewCapable' | 'aiFileExtensions' | 'aiReportSheets' | 'aiDocumentDescription'
+      >
+    >,
+  ) {
+    const state = {
+      aiReviewCapable: s.aiReviewCapable ?? false,
+      aiFileExtensions: s.aiFileExtensions ?? [],
+      aiReportSheets: s.aiReportSheets ?? [],
+      aiDocumentDescription: s.aiDocumentDescription?.trim() || null,
+    };
+    if (state.aiReviewCapable) {
+      const errors: Record<string, string[]> = {};
+      if (!state.aiFileExtensions.length)
+        errors.aiFileExtensions = ['Escolha ao menos uma extensão.'];
+      if (!state.aiDocumentDescription)
+        errors.aiDocumentDescription = ['Explique o documento para a IA.'];
+      if (Object.keys(errors).length) throw new ValidationException(errors);
+    }
+    return state;
   }
 
   // --- holidays ---

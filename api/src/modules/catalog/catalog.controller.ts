@@ -68,6 +68,12 @@ export class CatalogController {
     return this.catalog.updateDeliverableType(id, dto);
   }
 
+  /** How many projects and open tasks start requiring the pre-review if the type is turned on. */
+  @Get('deliverable-types/:id/ai-impact')
+  aiImpact(@Param('id', ParseUUIDPipe) id: string) {
+    return this.catalog.aiImpact(id);
+  }
+
   @Get('holidays')
   @RequirePermissions(Permission.OVERSIGHT_READ)
   holidays() {

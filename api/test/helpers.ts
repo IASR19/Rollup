@@ -67,6 +67,18 @@ async function resetSchema() {
   // Reference data (scopes, deliverable types, holidays, settings) comes from a data migration.
   const runner = sync.createQueryRunner();
   await new CatalogDefaults1796621754959().up(runner);
+  // The AiAdmin migration (not run here) makes the two original documents analysed by the AI.
+  await runner.query(
+    `UPDATE deliverable_types SET ai_review_capable = true, ai_file_extensions = '{xlsm,xlsx}',
+            ai_report_sheets = '{Capa,SetUp,Energia,GABINETE*,"Tabela de Carregamento","DIAGRAMA DE RF E BBU*"}',
+            ai_document_description = 'Planilha de pré-solução do site.'
+      WHERE code = 'PRE-SOLUCAO'`,
+  );
+  await runner.query(
+    `UPDATE deliverable_types SET ai_review_capable = true, ai_file_extensions = '{pdf}',
+            ai_document_description = 'PPI do site em PDF.'
+      WHERE code = 'PPI'`,
+  );
   await runner.release();
   await sync.destroy();
 }

@@ -8,11 +8,12 @@ import {
   createAiClient,
   FakeAiClient,
   REVIEW_DEADLINE_MS,
-  REVIEW_MODEL,
   type ReviewInput,
 } from './ai-client';
 import { FINDINGS_JSON_SCHEMA } from './findings-schema';
-import { REVIEW_SYSTEM_PROMPT, reviewInstruction } from './review-prompt';
+import { buildSystemPrompt, reviewInstruction } from './review-prompt';
+
+const DESCRIPTION = 'Relatório X feito em planilha, convertido em PDF.';
 
 const REVIEW = {
   summary: 'Uma divergência de escopo.',
@@ -20,6 +21,7 @@ const REVIEW = {
     {
       severity: 'IMPORTANT',
       section: 'Escopo da tarefa',
+      topic: 'Tecnologia da capa diverge da tarefa',
       location: 'aba Capa, página 1',
       problem: 'A tarefa pede N3500; a capa diz L2600.',
       premise: null,
@@ -41,6 +43,9 @@ function input(over: Partial<ReviewInput> = {}): ReviewInput {
       { name: 'setor1.jpg', kind: 'image', mediaType: 'image/jpeg', data: Buffer.from('jpg') },
     ],
     scopeSheet: 'Sigla: UTU\nUF: MG',
+    model: 'claude-opus-5-5',
+    documentDescription: DESCRIPTION,
+    topics: [],
     ...over,
   };
 }
@@ -138,8 +143,8 @@ describe('AnthropicAiClient', () => {
     expect(out).toEqual({
       parsed: REVIEW,
       model: 'claude-opus-5-5',
-      inputTokens: 1000,
-      outputTokens: 200,
+      usage: { inputTokens: 1000, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 200 },
+      parts: [],
     });
 
     // 1 document + 2 premises + 2 attachments
@@ -163,7 +168,7 @@ describe('AnthropicAiClient', () => {
 
     const params = s.stream.mock.calls[0][0];
     expect(params).toMatchObject({
-      model: REVIEW_MODEL,
+      model: 'claude-opus-5-5',
       max_tokens: 64000,
       thinking: { type: 'adaptive' },
       output_config: {
@@ -172,9 +177,8 @@ describe('AnthropicAiClient', () => {
       },
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      system: REVIEW_SYSTEM_PROMPT,
+      system: buildSystemPrompt(DESCRIPTION),
     });
-    expect(REVIEW_MODEL).toBe('claude-opus-5-5');
     await expectAllDeleted(s);
   });
 
@@ -212,6 +216,64 @@ describe('AnthropicAiClient', () => {
     expect(last.text).toContain('Pré-Solução');
   });
 
+  it('passes the per-request model to the SDK', async () => {
+    const s = stub({});
+    await new AnthropicAiClient(s.client).review(input({ model: 'claude-sonnet-5-5' }));
+    expect(s.stream.mock.calls[0][0].model).toBe('claude-sonnet-5-5');
+  });
+
+  it('reports the four token counts separately, summed per iteration', async () => {
+    const s = stub({
+      msg: message({
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          iterations: [
+            {
+              type: 'message',
+              input_tokens: 100,
+              output_tokens: 10,
+              cache_creation_input_tokens: 20,
+              cache_read_input_tokens: 30,
+            },
+            {
+              type: 'message',
+              input_tokens: 1,
+              output_tokens: 2,
+              cache_creation_input_tokens: null,
+              cache_read_input_tokens: 4,
+            },
+          ],
+        },
+      }),
+    });
+    const out = await new AnthropicAiClient(s.client).review(input());
+    expect(out.usage).toEqual({
+      inputTokens: 101,
+      cacheWriteTokens: 20,
+      cacheReadTokens: 34,
+      outputTokens: 12,
+    });
+  });
+
+  it('lists the existing topics in the message, or says none yet', async () => {
+    const s = stub({});
+    await new AnthropicAiClient(s.client).review(input({ topics: ['Tema A', 'Tema B'] }));
+    const texts = (s.stream.mock.calls[0][0].messages[0].content as any[])
+      .filter((b) => b.type === 'text')
+      .map((b) => b.text as string);
+    expect(texts).toContain('Temas já usados:\n<temas>\n- Tema A\n- Tema B\n</temas>');
+
+    const s2 = stub({});
+    await new AnthropicAiClient(s2.client).review(input());
+    const texts2 = (s2.stream.mock.calls[0][0].messages[0].content as any[])
+      .filter((b) => b.type === 'text')
+      .map((b) => b.text as string);
+    expect(texts2).toContain('Temas já usados: nenhum ainda.');
+    // before the closing instruction
+    expect(texts2[texts2.length - 2]).toBe('Temas já usados: nenhum ainda.');
+  });
+
   it('refusal -> AiReviewError, and the uploaded files are deleted', async () => {
     const s = stub({
       msg: message({
@@ -223,6 +285,13 @@ describe('AnthropicAiClient', () => {
     const err = await new AnthropicAiClient(s.client).review(input()).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AiReviewError);
     expect((err as AiReviewError).reason).toBe('REFUSAL');
+    expect((err as AiReviewError).model).toBe('claude-opus-5-5');
+    expect((err as AiReviewError).usage).toEqual({
+      inputTokens: 1000,
+      cacheWriteTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 200,
+    });
     await expectAllDeleted(s);
     expect(s.del).toHaveBeenCalledTimes(5);
   });
@@ -241,14 +310,17 @@ describe('AnthropicAiClient', () => {
     const err = await new AnthropicAiClient(s.client).review(input()).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AiReviewError);
     expect((err as AiReviewError).reason).toBe('INVALID_OUTPUT');
+    expect((err as AiReviewError).usage?.outputTokens).toBe(200);
+    expect((err as AiReviewError).model).toBe('claude-opus-5-5');
   });
 
   it('JSON outside the schema -> AiReviewError', async () => {
     const bad = { summary: 'x', findings: [{ ...REVIEW.findings[0], severity: 'CRITICAL' }] };
     const s = stub({ msg: message({ content: [{ type: 'text', text: JSON.stringify(bad) }] }) });
-    await expect(new AnthropicAiClient(s.client).review(input())).rejects.toBeInstanceOf(
-      AiReviewError,
-    );
+    const err = await new AnthropicAiClient(s.client).review(input()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AiReviewError);
+    expect((err as AiReviewError).reason).toBe('INVALID_OUTPUT');
+    expect((err as AiReviewError).usage?.inputTokens).toBe(1000);
   });
 
   it('API errors pass through as the SDK typed errors, and files are still deleted', async () => {
@@ -283,6 +355,7 @@ describe('AnthropicAiClient', () => {
     const err = await new AnthropicAiClient(s.client, 30).review(input()).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AiReviewError);
     expect((err as AiReviewError).reason).toBe('TIMEOUT');
+    expect((err as AiReviewError).usage).toBeUndefined();
     expect(s.stream.mock.calls[0][1]!.signal!.aborted).toBe(true);
     await new Promise((r) => setImmediate(r));
     await expectAllDeleted(s);
@@ -344,8 +417,23 @@ describe('AnthropicAiClient', () => {
     const out = await new AnthropicAiClient(s.client).review(input());
     expect(out.parsed).toEqual(REVIEW);
     expect(out.model).toBe('claude-opus-4-8');
-    expect(out.inputTokens).toBe(2000);
-    expect(out.outputTokens).toBe(160);
+    expect(out.usage).toEqual({
+      inputTokens: 1900,
+      cacheWriteTokens: 0,
+      cacheReadTokens: 100,
+      outputTokens: 160,
+    });
+    // Each attempt keeps its model: the declined one ran on the requested model.
+    expect(out.parts).toEqual([
+      {
+        model: input().model,
+        usage: { inputTokens: 1000, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 10 },
+      },
+      {
+        model: 'claude-opus-4-8',
+        usage: { inputTokens: 900, cacheWriteTokens: 0, cacheReadTokens: 100, outputTokens: 150 },
+      },
+    ]);
   });
 });
 
@@ -355,7 +443,22 @@ describe('FakeAiClient', () => {
       input({ document: { name: 'UTU_SEM_SUGESTOES.xlsm', pdf: Buffer.from('x') } }),
     );
     expect(out.parsed.findings).toEqual([]);
-    expect(out.model).toBe('fake');
+    expect(out.model).toBe('claude-opus-5-5');
+    expect(out.usage).toEqual({
+      inputTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+    });
+  });
+
+  it('echoes the requested model and fixed topics', async () => {
+    const out = await new FakeAiClient().review(input({ model: 'claude-sonnet-5-5' }));
+    expect(out.model).toBe('claude-sonnet-5-5');
+    expect(out.parsed.findings.map((f) => f.topic)).toEqual([
+      'Tecnologia da capa diverge da tarefa',
+      'Bayface futuro sem legenda',
+    ]);
   });
 
   it('two fixed suggestions otherwise, one of them in the task scope section (IMPORTANT)', async () => {
@@ -400,7 +503,9 @@ describe('createAiClient', () => {
   });
 });
 
-describe('REVIEW_SYSTEM_PROMPT', () => {
+const REVIEW_SYSTEM_PROMPT = buildSystemPrompt(DESCRIPTION);
+
+describe('buildSystemPrompt', () => {
   it('covers the two scope layers (§6.5) and the fixed rules', () => {
     expect(REVIEW_SYSTEM_PROMPT).toContain('Escopo da tarefa');
     expect(REVIEW_SYSTEM_PROMPT).toMatch(/confirm\w* com o escopo vigente/);
@@ -418,5 +523,15 @@ describe('REVIEW_SYSTEM_PROMPT', () => {
     );
     expect(REVIEW_SYSTEM_PROMPT).not.toMatch(/não faça a camada 1/);
     expect(reviewInstruction('PPI', 'x.pdf')).toContain('só a identificação e o tipo de escopo');
+  });
+
+  it('puts the description in "# O documento", the topic section before "# Resposta"', () => {
+    const p = buildSystemPrompt(DESCRIPTION);
+    expect(p).toContain(`# O documento\n\n${DESCRIPTION}`);
+    expect(p).not.toContain('# Os documentos');
+    expect(p).not.toContain('Pré-Solução: relatório feito no Excel');
+    expect(p.indexOf('# Tema')).toBeGreaterThan(0);
+    expect(p.indexOf('# Tema')).toBeLessThan(p.indexOf('# Resposta'));
+    expect(p).toContain('um rótulo curto (até 80 caracteres)');
   });
 });

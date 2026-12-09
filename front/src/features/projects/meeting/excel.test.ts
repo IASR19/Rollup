@@ -4,7 +4,7 @@ import { excel } from '../workbook';
 import { buildWorkbook, fileBase } from './excel';
 import { buildReport, type MeetingData } from './report';
 
-const pipeline = [{ id: 's1', deliverableTypeId: 'd1', code: 'PRE', name: 'Pré-Solução', position: 1, slaBusinessDays: 5 }];
+const pipeline = [{ id: 's1', deliverableTypeId: 'd1', code: 'PRE', name: 'Pré-Solução', position: 1, slaBusinessDays: 5, aiReviewCapable: false }];
 const data: MeetingData = {
   today: '2026-04-01',
   sites: [{ id: 'a', siteCode: 'CEAU01', clientCode: 'P-1', name: 'Centro', uf: 'CE', city: 'Fortaleza', targetId: null, pmoStage: null, pmoNextStep: null }],

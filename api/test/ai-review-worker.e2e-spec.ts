@@ -5,11 +5,14 @@ process.env.REPORT_CONVERTER = 'fake';
 import Anthropic from '@anthropic-ai/sdk';
 import { Test, TestingModule } from '@nestjs/testing';
 import { randomUUID } from 'crypto';
-import { QueryFailedError } from 'typeorm';
+import { DataSource, QueryFailedError } from 'typeorm';
 
 import { UserRole } from '../src/common/types/cls-user';
+import { normalizeTopicName } from '../src/modules/ai-admin/ai-admin.rules';
+import { topTopicNames } from '../src/modules/ai-reviews/ai-topics';
 import { AuditService } from '../src/modules/audit/audit.service';
-import { AiReviewError, FakeAiClient } from '../src/worker/ai-client';
+import { STORAGE_DRIVER, StorageDriver } from '../src/modules/files/storage/storage.driver';
+import { AiReviewError, FakeAiClient, ReviewResult } from '../src/worker/ai-client';
 import { AI_CLIENT, AiReviewProcessor, REPORT_CONVERTER } from '../src/worker/ai-review.processor';
 import { FakeConverter, FileUnreadableError } from '../src/worker/report-converter';
 import { WorkerModule } from '../src/worker/worker.module';
@@ -172,7 +175,7 @@ describe('AI pre-review worker (e2e)', () => {
       error_code: null,
       file_id: fileId,
       auto_delivered: true,
-      model: 'fake',
+      model: 'claude-opus-5-5',
       input_tokens: 0,
       output_tokens: 0,
       locked_until: null,
@@ -582,6 +585,245 @@ describe('AI pre-review worker (e2e)', () => {
     expect(done[0].body).toBe(
       'CHK001 · Pré-Solução (REV00): Nenhuma sugestão. Entregue quando puder.',
     );
+  });
+
+  describe('model, cost entries, topics and conversion by type', () => {
+    const OPUS = { inputMicroUsd: 4_000_000, outputMicroUsd: 20_000_000 };
+    const usage = {
+      inputTokens: 1_000_000,
+      cacheWriteTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 100_000,
+    };
+
+    afterEach(async () => {
+      await ctx.ds.query(`UPDATE app_settings SET ai_model = 'claude-opus-5-5' WHERE id = 1`);
+      await ctx.ds.query(
+        `UPDATE deliverable_types SET ai_report_sheets = '{Capa,SetUp,Energia,GABINETE*,"Tabela de Carregamento","DIAGRAMA DE RF E BBU*"}',
+                ai_file_extensions = '{xlsm,xlsx}', ai_review_capable = true WHERE code = 'PRE-SOLUCAO'`,
+      );
+    });
+
+    async function entriesOf(activityId: string): Promise<any[]> {
+      return ctx.ds.query(
+        `SELECT e.* FROM ai_usage_entries e JOIN ai_reviews r ON r.id = e.ai_review_id
+          WHERE r.activity_id = $1 ORDER BY e.created_at`,
+        [activityId],
+      );
+    }
+
+    it('a finished analysis records one cost entry with the configured model', async () => {
+      const { me, activityId } = await scenario('USG', 'USG_SEM_SUGESTOES.xlsm');
+      await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+      jest.spyOn(ai, 'review').mockImplementationOnce(async (input) => ({
+        ...(await new FakeAiClient().review(input)),
+        usage,
+      }));
+
+      expect(await processor.processNext()).toBe('done');
+
+      const rows = await entriesOf(activityId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        model: 'claude-opus-5-5',
+        input_tokens: 1_000_000,
+        output_tokens: 100_000,
+        price_estimated: false,
+      });
+      expect(Number(rows[0].cost_micro_usd)).toBe(OPUS.inputMicroUsd + 2_000_000);
+      expect((await reviewOf(activityId)).model).toBe('claude-opus-5-5');
+    });
+
+    it('the model of app_settings is read at each analysis and sent to the AI', async () => {
+      const seen: string[] = [];
+      const spy = jest.spyOn(ai, 'review').mockImplementation(async (input) => {
+        seen.push(input.model);
+        return new FakeAiClient().review(input);
+      });
+      const first = await scenario('MD1', 'MD1_SEM_SUGESTOES.xlsm');
+      await first.me.post(`/activities/${first.activityId}/ai-review`).send({}).expect(201);
+      await processor.processNext();
+      await ctx.ds.query(`UPDATE app_settings SET ai_model = 'claude-sonnet-5-5' WHERE id = 1`);
+      const second = await scenario('MD2', 'MD2_SEM_SUGESTOES.xlsm');
+      await second.me.post(`/activities/${second.activityId}/ai-review`).send({}).expect(201);
+      await processor.processNext();
+
+      expect(seen).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5']);
+      expect((await reviewOf(second.activityId)).model).toBe('claude-sonnet-5-5');
+      const [entry] = await entriesOf(second.activityId);
+      expect(entry.model).toBe('claude-sonnet-5-5');
+      spy.mockRestore();
+    });
+
+    it('a model without a price is billed at the configured one and flagged as estimated', async () => {
+      const { me, activityId } = await scenario('EST', 'EST_SEM_SUGESTOES.xlsm');
+      await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+      jest.spyOn(ai, 'review').mockImplementationOnce(async (input) => ({
+        ...(await new FakeAiClient().review(input)),
+        model: 'claude-opus-5',
+        usage,
+      }));
+
+      await processor.processNext();
+
+      const [entry] = await entriesOf(activityId);
+      expect(entry).toMatchObject({ model: 'claude-opus-5', price_estimated: true });
+      expect(Number(entry.cost_micro_usd)).toBe(6_000_000);
+      expect((await reviewOf(activityId)).model).toBe('claude-opus-5');
+    });
+
+    it('a fallback mid-answer bills each attempt at its own model', async () => {
+      const { me, activityId } = await scenario('FBK', 'FBK_SEM_SUGESTOES.xlsm');
+      await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+      const half = { ...usage, outputTokens: 0 };
+      jest.spyOn(ai, 'review').mockImplementationOnce(async (input) => ({
+        ...(await new FakeAiClient().review(input)),
+        model: 'claude-sonnet-5-5',
+        usage: { ...usage, inputTokens: 2_000_000 },
+        parts: [
+          { model: 'claude-opus-5-5', usage: half },
+          { model: 'claude-sonnet-5-5', usage },
+        ],
+      }));
+
+      await processor.processNext();
+
+      const [entry] = await entriesOf(activityId);
+      expect(entry).toMatchObject({ model: 'claude-sonnet-5-5', price_estimated: false });
+      // Opus: 1 M input × 4,00. Sonnet: 1 M input × 2,00 + 0,1 M output × 10,00.
+      expect(Number(entry.cost_micro_usd)).toBe(4_000_000 + 2_000_000 + 1_000_000);
+    });
+
+    it('a refusal that came with tokens is billed; a timeout without usage is not', async () => {
+      const { me, activityId } = await scenario('REF', 'solucao.xlsm');
+      await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+      jest
+        .spyOn(ai, 'review')
+        .mockRejectedValueOnce(new AiReviewError('REFUSAL', 'refused', usage, 'claude-opus-5-5'));
+      expect(await processor.processNext()).toBe('failed');
+      expect((await reviewOf(activityId)).status).toBe('FAILED');
+      const rows = await entriesOf(activityId);
+      expect(rows).toHaveLength(1);
+      expect(Number(rows[0].cost_micro_usd)).toBe(6_000_000);
+
+      const other = await scenario('TMO', 'solucao.xlsm');
+      await other.me.post(`/activities/${other.activityId}/ai-review`).send({}).expect(201);
+      jest.spyOn(ai, 'review').mockRejectedValueOnce(new AiReviewError('TIMEOUT', 'timed out'));
+      expect(await processor.processNext()).toBe('retry');
+      expect(await entriesOf(other.activityId)).toHaveLength(0);
+    });
+
+    it('a failing ledger insert does not fail the analysis', async () => {
+      const { me, activityId } = await scenario('LGF', 'LGF_SEM_SUGESTOES.xlsm');
+      await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+      const workerDs = worker.get(DataSource);
+      const realQuery = workerDs.query.bind(workerDs);
+      jest
+        .spyOn(workerDs, 'query')
+        .mockImplementation((q: string, params?: unknown[]) =>
+          q.includes('INSERT INTO ai_usage_entries')
+            ? Promise.reject(new Error('ledger down'))
+            : realQuery(q, params),
+        );
+
+      expect(await processor.processNext()).toBe('done');
+      jest.restoreAllMocks();
+      expect((await reviewOf(activityId)).status).toBe('DONE');
+      expect(await entriesOf(activityId)).toHaveLength(0);
+    });
+
+    it('findings keep their topic; the same topic in another case reuses it', async () => {
+      const a = await scenario('TP1', 'solucao.xlsm');
+      await a.me.post(`/activities/${a.activityId}/ai-review`).send({}).expect(201);
+      await processor.processNext();
+      const b = await scenario('TP2', 'solucao.xlsm');
+      await b.me.post(`/activities/${b.activityId}/ai-review`).send({}).expect(201);
+      jest.spyOn(ai, 'review').mockImplementationOnce(async (input): Promise<ReviewResult> => {
+        const r = await new FakeAiClient().review(input);
+        r.parsed.findings[0].topic = r.parsed.findings[0].topic.toUpperCase();
+        return r;
+      });
+      await processor.processNext();
+
+      const topicsOf = async (activityId: string) =>
+        ctx.ds.query(
+          `SELECT f.position, f.topic_id, t.name FROM ai_review_findings f
+             JOIN ai_reviews r ON r.id = f.ai_review_id
+             LEFT JOIN ai_finding_topics t ON t.id = f.topic_id
+            WHERE r.activity_id = $1 ORDER BY f.position`,
+          [activityId],
+        );
+      const first = await topicsOf(a.activityId);
+      const second = await topicsOf(b.activityId);
+      expect(first[0].topic_id).not.toBeNull();
+      expect(first[1].topic_id).not.toBeNull();
+      expect(first[0].topic_id).not.toBe(first[1].topic_id);
+      expect(second[0].topic_id).toBe(first[0].topic_id);
+      expect(second[0].name).toBe('Tecnologia da capa diverge da tarefa');
+      const same = await ctx.ds.query(
+        `SELECT id FROM ai_finding_topics WHERE normalized_name = $1`,
+        [normalizeTopicName('Tecnologia da capa diverge da tarefa')],
+      );
+      expect(same).toHaveLength(1);
+      expect(await topTopicNames(ctx.ds.manager)).toContain('Tecnologia da capa diverge da tarefa');
+    });
+
+    it('a spreadsheet type without configured sheets: the converter gets []', async () => {
+      await ctx.ds.query(
+        `UPDATE deliverable_types SET ai_report_sheets = '{}' WHERE code = 'PRE-SOLUCAO'`,
+      );
+      const { me, activityId } = await scenario('SHT', 'SHT_SEM_SUGESTOES.xlsm');
+      await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+      const toPdf = jest.spyOn(converter, 'toPdf');
+
+      await processor.processNext();
+
+      expect(toPdf).toHaveBeenCalledTimes(1);
+      expect(toPdf.mock.calls[0][1]).toEqual([]);
+    });
+
+    it.each([
+      ['turned off', `ai_review_capable = false`],
+      ['no longer accepting the file type', `ai_file_extensions = '{pdf}'`],
+    ])('a queued analysis of a type %s fails before any download or AI call', async (_, set) => {
+      const { me, activityId } = await scenario(
+        `OFF${randomUUID().slice(0, 3).toUpperCase()}`,
+        'OFF_SEM_SUGESTOES.xlsm',
+      );
+      await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+      await ctx.ds.query(`UPDATE deliverable_types SET ${set} WHERE code = 'PRE-SOLUCAO'`);
+      const review = jest.spyOn(ai, 'review');
+      const toPdf = jest.spyOn(converter, 'toPdf');
+
+      expect(await processor.processNext()).toBe('failed');
+
+      expect(await reviewOf(activityId)).toMatchObject({
+        status: 'FAILED',
+        error_code: 'FILE_UNREADABLE',
+      });
+      expect(review).not.toHaveBeenCalled();
+      expect(toPdf).not.toHaveBeenCalled();
+      expect(await entriesOf(activityId)).toHaveLength(0);
+    });
+
+    it('a pdf type with a pdf file: the converter is not called', async () => {
+      await ctx.ds.query(
+        `UPDATE deliverable_types SET ai_file_extensions = '{pdf}' WHERE code = 'PRE-SOLUCAO'`,
+      );
+      const { me, activityId } = await scenario('PDF', 'PDF_SEM_SUGESTOES.pdf');
+      await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+      const toPdf = jest.spyOn(converter, 'toPdf');
+      const storage: StorageDriver = worker.get(STORAGE_DRIVER);
+      const real = storage.getObject.bind(storage);
+      jest
+        .spyOn(storage, 'getObject')
+        .mockImplementation(async (key: string) =>
+          key.includes('.pdf') ? Buffer.from('%PDF-1.4 doc') : real(key),
+        );
+
+      expect(await processor.processNext()).toBe('done');
+      expect(toPdf).not.toHaveBeenCalled();
+    });
   });
 
   it('nothing in the queue: idle', async () => {

@@ -1,0 +1,40 @@
+import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
+
+import { ImmutableEntity } from '../../../common/entities/base.entity';
+import { AiReview } from '../../ai-reviews/entities/ai-review.entity';
+
+/** Cost ledger of the AI: one row per call; `created_at` is the date of the entry. */
+@Entity('ai_usage_entries')
+@Index('IDX_ai_usage_entries_review', ['aiReviewId'])
+@Index('IDX_ai_usage_entries_created', ['createdAt'])
+export class AiUsageEntry extends ImmutableEntity {
+  @Column({ name: 'ai_review_id', type: 'uuid' })
+  aiReviewId: string;
+
+  @ManyToOne(() => AiReview, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'ai_review_id' })
+  aiReview?: AiReview;
+
+  @Column({ type: 'varchar', length: 60 })
+  model: string;
+
+  @Column({ name: 'input_tokens', type: 'int', default: 0 })
+  inputTokens: number;
+
+  @Column({ name: 'cache_write_tokens', type: 'int', default: 0 })
+  cacheWriteTokens: number;
+
+  @Column({ name: 'cache_read_tokens', type: 'int', default: 0 })
+  cacheReadTokens: number;
+
+  @Column({ name: 'output_tokens', type: 'int', default: 0 })
+  outputTokens: number;
+
+  /** bigint comes back as string. */
+  @Column({ name: 'cost_micro_usd', type: 'bigint' })
+  costMicroUsd: string;
+
+  /** True when the model had no price and Opus 5.5's was used. */
+  @Column({ name: 'price_estimated', type: 'boolean', default: false })
+  priceEstimated: boolean;
+}

@@ -9,7 +9,6 @@ import {
   ResourceNotFoundException,
 } from '../../common/exceptions';
 import { isUniqueViolation, withTransaction } from '../../shared/helpers/transaction';
-import { AI_REVIEW_EXTENSIONS } from '../ai-reviews/ai-reviews.service';
 import { AuditService } from '../audit/audit.service';
 import { DeliverableType } from '../catalog/entities/catalog.entities';
 import {
@@ -22,6 +21,7 @@ import {
 import {
   AttachmentField,
   ChecklistItem,
+  DEFAULT_PIPELINE,
   DEFAULT_REJECTION_CATEGORIES,
   Project,
   ProjectDeliverable,
@@ -54,7 +54,6 @@ function projectView(p: Project) {
     active: p.active,
     dependencyTrigger: p.dependencyTrigger,
     notes: p.notes,
-    aiReportSheets: p.aiReportSheets,
     createdAt: p.createdAt,
   };
 }
@@ -143,6 +142,7 @@ export class ProjectsService {
       slaBusinessDays: r.slaBusinessDays,
       priceCents: r.priceCents,
       aiReviewEnabled: r.aiReviewEnabled,
+      aiReviewCapable: r.deliverableType!.aiReviewCapable,
     }));
   }
 
@@ -202,7 +202,6 @@ export class ProjectsService {
       'active',
       'dependencyTrigger',
       'notes',
-      'aiReportSheets',
     ] as const) {
       if (dto[key] !== undefined) (patch as Record<string, unknown>)[key] = dto[key];
     }
@@ -255,13 +254,13 @@ export class ProjectsService {
   private async defaultPipeline(manager: EntityManager): Promise<PipelineItemDto[]> {
     const types = await manager
       .getRepository(DeliverableType)
-      .find({ where: { code: In(['PRE-SOLUCAO', 'PPI']) } });
+      .find({ where: { code: In(DEFAULT_PIPELINE.map((d) => d.code)) } });
     const byCode = new Map(types.map((t) => [t.code, t.id]));
     const items: PipelineItemDto[] = [];
-    if (byCode.get('PRE-SOLUCAO'))
-      items.push({ deliverableTypeId: byCode.get('PRE-SOLUCAO')!, slaBusinessDays: 5 });
-    if (byCode.get('PPI'))
-      items.push({ deliverableTypeId: byCode.get('PPI')!, slaBusinessDays: 10 });
+    for (const d of DEFAULT_PIPELINE) {
+      const deliverableTypeId = byCode.get(d.code);
+      if (deliverableTypeId) items.push({ deliverableTypeId, slaBusinessDays: d.slaBusinessDays });
+    }
     if (!items.length)
       throw new BusinessException(
         CommonErrorCodes.VALIDATION_FAILED,
@@ -320,14 +319,12 @@ export class ProjectsService {
           position: 1000 + i,
           slaBusinessDays: item.slaBusinessDays,
           priceCents: item.priceCents ?? 0,
-          // Born on for the analysed documents (spec §6.1); harmless without premises (the gate
+          // Born on for the AI capable activity types (spec §6.1); harmless without premises (the gate
           // also requires them).
           aiReviewEnabled:
             item.aiReviewEnabled ??
-            Object.hasOwn(
-              AI_REVIEW_EXTENSIONS,
-              types.find((t) => t.id === item.deliverableTypeId)?.code ?? '',
-            ),
+            types.find((t) => t.id === item.deliverableTypeId)?.aiReviewCapable ??
+            false,
         });
     }
     await manager.query(

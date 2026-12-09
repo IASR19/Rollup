@@ -4,13 +4,15 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { useArea } from '@/context/area';
+import { parseSheetList } from '@/features/ai-review/format';
 import { useDeliverableTypes, useScopes } from '@/features/projects/queries';
 import type { CatalogItem, DeliverableTypeItem } from '@/features/projects/types';
 import { formatDay } from '@/lib/format';
 import { api, ApiError, errorMessage } from '@/shared/api/client';
+import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { type Column, DataTable } from '@/shared/ui/DataTable';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
-import { CheckLine, fieldError, TextInput } from '@/shared/ui/Fields';
+import { CheckLine, fieldError, TextArea, TextInput } from '@/shared/ui/Fields';
 import { FormDialog } from '@/shared/ui/FormDialog';
 import { ActionBar, Between, PageHeading, Panel, PanelBody, PanelHead, TwoCol } from '@/shared/ui/Layout';
 import { ErrorBlock, LoadingBlock } from '@/shared/ui/States';
@@ -19,56 +21,146 @@ import { tokens } from '@/theme/tokens';
 
 type Editing = { kind: 'scope'; item: CatalogItem | null } | { kind: 'type'; item: DeliverableTypeItem | null };
 
+const AI_EXTENSIONS = ['pdf', 'xlsx', 'xlsm'] as const;
+
 function CatalogDialog({ editing, onClose }: { editing: Editing; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const item = editing.item;
+  const typeItem = editing.kind === 'type' ? editing.item : null;
   const [name, setName] = useState(item?.name ?? '');
   const [code, setCode] = useState(editing.kind === 'type' ? (editing.item?.code ?? '') : '');
   const [active, setActive] = useState(item?.active ?? true);
+  const [aiCapable, setAiCapable] = useState(typeItem?.aiReviewCapable ?? false);
+  const [aiExtensions, setAiExtensions] = useState<string[]>(typeItem?.aiFileExtensions ?? []);
+  const [aiSheets, setAiSheets] = useState((typeItem?.aiReportSheets ?? []).join('\n'));
+  const [aiDescription, setAiDescription] = useState(typeItem?.aiDocumentDescription ?? '');
+  const [confirm, setConfirm] = useState<'on' | 'off' | null>(null);
+  const [impact, setImpact] = useState<{ projects: number; openTasks: number } | null>(null);
   const base = editing.kind === 'scope' ? '/catalog/scopes' : '/catalog/deliverable-types';
+  const aiBody = () => ({
+    aiReviewCapable: aiCapable,
+    aiFileExtensions: aiExtensions,
+    aiReportSheets: parseSheetList(aiSheets),
+    aiDocumentDescription: aiDescription.trim() || null,
+  });
   const save = useMutation({
     mutationFn: () => {
-      if (item) return api.patch(`${base}/${item.id}`, { name, active });
-      return api.post(base, editing.kind === 'scope' ? { name } : { name, code });
+      if (item) return api.patch(`${base}/${item.id}`, editing.kind === 'type' ? { name, active, ...aiBody() } : { name, active });
+      return api.post(base, editing.kind === 'scope' ? { name } : { name, code, ...aiBody() });
     },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['catalog'] });
       await qc.invalidateQueries({ queryKey: ['lookups'] });
+      if (editing.kind === 'type') {
+        // The AI capability changes the projects' AI toggles and the pending projection.
+        await qc.invalidateQueries({ queryKey: ['ai-admin'] });
+        await qc.invalidateQueries({ queryKey: ['projects'] });
+      }
       toast('Cadastro salvo.');
       onClose();
+    },
+    onSettled: () => setConfirm(null),
+  });
+  // Turning the capability on needs the impact first; off only needs the warning.
+  const submit = useMutation({
+    mutationFn: async () => {
+      if (typeItem && aiCapable !== typeItem.aiReviewCapable) {
+        if (aiCapable) setImpact(await api.get<{ projects: number; openTasks: number }>(`/catalog/deliverable-types/${typeItem.id}/ai-impact`));
+        setConfirm(aiCapable ? 'on' : 'off');
+        return;
+      }
+      save.mutate();
     },
   });
   const fe = save.error instanceof ApiError ? save.error.fieldErrors : undefined;
   const label = editing.kind === 'scope' ? 'escopo' : 'tipo de documento';
+  const toggleExt = (ext: string, on: boolean) => setAiExtensions((list) => (on ? [...new Set([...list, ext])] : list.filter((e) => e !== ext)));
   return (
-    <FormDialog
-      title={item ? `Editar ${label}` : `Novo ${label}`}
-      onClose={onClose}
-      onSubmit={() => save.mutate()}
-      busy={save.isPending}
-      error={save.isError && !fe ? save.error : null}
-      submitLabel="Salvar"
-      submitDisabled={!name || (editing.kind === 'type' && !item && !code)}
-      maxWidth={480}
-    >
-      {editing.kind === 'type' && (
-        <TextInput
-          label="Código"
-          value={code}
-          onValueChange={(v) => setCode(v.toUpperCase())}
-          error={fieldError(fe, 'code')}
-          help={item ? 'O código não muda: ele está no nome dos arquivos já enviados.' : 'Vai no nome padrão dos arquivos (SIGLA_CÓDIGO_REV00).'}
-          disabled={Boolean(item)}
-        />
-      )}
-      <TextInput label="Nome" value={name} onValueChange={setName} error={fieldError(fe, 'name')} autoFocus />
-      {item && (
-        <CheckLine checked={active} onChange={setActive}>
-          Ativo (inativos deixam de aparecer para novos projetos e importações)
-        </CheckLine>
-      )}
-    </FormDialog>
+    <>
+      <FormDialog
+        title={item ? `Editar ${label}` : `Novo ${label}`}
+        onClose={onClose}
+        onSubmit={() => submit.mutate()}
+        busy={save.isPending || submit.isPending}
+        error={(save.isError && !fe ? save.error : null) ?? (submit.isError ? submit.error : null)}
+        submitLabel="Salvar"
+        submitDisabled={!name || (editing.kind === 'type' && !item && !code)}
+        maxWidth={editing.kind === 'type' ? 560 : 480}
+      >
+        {editing.kind === 'type' && (
+          <TextInput
+            label="Código"
+            value={code}
+            onValueChange={(v) => setCode(v.toUpperCase())}
+            error={fieldError(fe, 'code')}
+            help={item ? 'O código não muda: ele está no nome dos arquivos já enviados.' : 'Vai no nome padrão dos arquivos (SIGLA_CÓDIGO_REV00).'}
+            disabled={Boolean(item)}
+          />
+        )}
+        <TextInput label="Nome" value={name} onValueChange={setName} error={fieldError(fe, 'name')} autoFocus />
+        {item && (
+          <CheckLine checked={active} onChange={setActive}>
+            Ativo (inativos deixam de aparecer para novos projetos e importações)
+          </CheckLine>
+        )}
+        {editing.kind === 'type' && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75, pt: 1.5, borderTop: `1px solid ${tokens.lineSoft}` }}>
+            <Box sx={{ fontSize: 13, fontWeight: 700, color: tokens.ink }}>Pré-revisão da IA</Box>
+            <CheckLine checked={aiCapable} onChange={setAiCapable}>
+              Pode ter pré-revisão da IA
+            </CheckLine>
+            {aiCapable && (
+              <>
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                  <Box sx={{ fontSize: 13, fontWeight: 600, color: tokens.label }}>Extensões lidas pela IA</Box>
+                  <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
+                    {AI_EXTENSIONS.map((ext) => (
+                      <CheckLine key={ext} checked={aiExtensions.includes(ext)} onChange={(v) => toggleExt(ext, v)}>
+                        {ext}
+                      </CheckLine>
+                    ))}
+                  </Box>
+                  {fieldError(fe, 'aiFileExtensions') && (
+                    <Box role="alert" sx={{ fontSize: 12.5, color: tokens.danger }}>
+                      {fieldError(fe, 'aiFileExtensions')}
+                    </Box>
+                  )}
+                </Box>
+                <TextArea
+                  label="Abas do relatório (planilhas)"
+                  help="* no fim = começa com. Vazio = todas as abas visíveis."
+                  rows={4}
+                  value={aiSheets}
+                  onValueChange={setAiSheets}
+                  error={fieldError(fe, 'aiReportSheets')}
+                />
+                <TextArea
+                  label="Como a IA deve ler este documento"
+                  rows={4}
+                  value={aiDescription}
+                  onValueChange={setAiDescription}
+                  error={fieldError(fe, 'aiDocumentDescription')}
+                />
+              </>
+            )}
+          </Box>
+        )}
+      </FormDialog>
+      <ConfirmDialog
+        open={confirm !== null}
+        title="Alterar a pré-revisão da IA"
+        confirmLabel="Continuar"
+        busy={save.isPending}
+        error={save.isError && !fe ? save.error : null}
+        onConfirm={() => save.mutate()}
+        onClose={() => setConfirm(null)}
+      >
+        {confirm === 'on'
+          ? `A pré-revisão passa a ser exigida em ${impact?.projects ?? 0} projeto(s) com premissas — ${impact?.openTasks ?? 0} tarefa(s) ainda não entregue(s). Continuar?`
+          : 'A pré-revisão deixa de ser exigida para este tipo em todos os projetos. As análises já feitas continuam guardadas. Continuar?'}
+      </ConfirmDialog>
+    </>
   );
 }
 

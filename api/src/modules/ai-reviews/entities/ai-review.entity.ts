@@ -3,6 +3,8 @@ import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { Activity } from '../../activities/entities/activity.entities';
 import { StoredFile } from '../../files/entities/stored-file.entity';
+import { Company } from '../../partners/entities/company.entity';
+import { Partner } from '../../partners/entities/partner.entity';
 import { AiReviewStatus } from '../../pipeline/pipeline.rules';
 import { User } from '../../users/entities/user.entity';
 
@@ -20,6 +22,8 @@ export const AI_REVIEW_STATUSES: AiReviewStatus[] = [
  */
 @Entity('ai_reviews')
 @Index('UQ_ai_reviews_activity', ['activityId'], { unique: true })
+@Index('IDX_ai_reviews_partner', ['partnerId'])
+@Index('IDX_ai_reviews_company', ['companyId'])
 export class AiReview extends BaseEntity {
   @Column({ name: 'activity_id', type: 'uuid' })
   activityId: string;
@@ -105,4 +109,19 @@ export class AiReview extends BaseEntity {
 
   @Column({ name: 'waived_reason', type: 'text', nullable: true })
   waivedReason: string | null;
+
+  /** Executor of the activity when the review was requested (for the ranking). */
+  @Column({ name: 'partner_id', type: 'uuid', nullable: true })
+  partnerId: string | null;
+
+  @ManyToOne(() => Partner, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'partner_id' })
+  partner?: Partner | null;
+
+  @Column({ name: 'company_id', type: 'uuid', nullable: true })
+  companyId: string | null;
+
+  @ManyToOne(() => Company, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'company_id' })
+  company?: Company | null;
 }

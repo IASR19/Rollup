@@ -6,13 +6,14 @@ import type {
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { Logger } from '@nestjs/common';
 
+import { type TokenUsage, type UsagePart } from '../modules/ai-admin/ai-admin.rules';
 import {
   AiReviewError,
   FINDINGS_JSON_SCHEMA,
   type ParsedReview,
   parseFindings,
 } from './findings-schema';
-import { REVIEW_SYSTEM_PROMPT, reviewInstruction } from './review-prompt';
+import { buildSystemPrompt, reviewInstruction } from './review-prompt';
 
 export { AiReviewError } from './findings-schema';
 
@@ -31,20 +32,26 @@ export interface ReviewInput {
   premises: { name: string; pdf: Buffer }[];
   attachments: ReviewAttachment[];
   scopeSheet: string;
+  /** Model id of this request (chosen by the admin). */
+  model: string;
+  /** Description of the document type, put in the system prompt. */
+  documentDescription: string;
+  /** Names of the topics already in use, offered for reuse. */
+  topics: string[];
 }
 
 export interface ReviewResult {
   parsed: ParsedReview;
   model: string;
-  inputTokens: number;
-  outputTokens: number;
+  usage: TokenUsage;
+  /** `usage` per attempt with its model; empty when the response has no per-attempt usage. */
+  parts: UsagePart[];
 }
 
 export interface AiClient {
   review(input: ReviewInput): Promise<ReviewResult>;
 }
 
-export const REVIEW_MODEL = 'claude-opus-5-5';
 export const REVIEW_MAX_TOKENS = 64000;
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 /** Safety net only: files are deleted in `finally`; if that fails they still expire. */
@@ -73,28 +80,41 @@ function uploadName(name: string): string {
   return (clean || 'arquivo').slice(-200);
 }
 
-/** All attempts of the call (a declined one included), else the top-level usage. */
-function tokens(usage: BetaUsage): { inputTokens: number; outputTokens: number } {
-  const sampled = (usage.iterations ?? []).filter(
+interface UsageRow {
+  model?: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  cache_creation_input_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+}
+
+/** The attempts of the call (a declined one included), each billed at its own model's price. */
+function attempts(usage: BetaUsage): UsageRow[] {
+  return (usage.iterations ?? []).filter(
     (it) => it.type === 'message' || it.type === 'fallback_message',
-  ) as {
-    input_tokens: number;
-    output_tokens: number;
-    cache_creation_input_tokens?: number | null;
-    cache_read_input_tokens?: number | null;
-  }[];
-  const rows = sampled.length ? sampled : [usage];
+  );
+}
+
+function countsOf(rows: UsageRow[]): TokenUsage {
+  const sum = (pick: (r: UsageRow) => number | null | undefined) =>
+    rows.reduce((n, r) => n + (pick(r) ?? 0), 0);
   return {
-    inputTokens: rows.reduce(
-      (n, r) =>
-        n +
-        r.input_tokens +
-        (r.cache_creation_input_tokens ?? 0) +
-        (r.cache_read_input_tokens ?? 0),
-      0,
-    ),
-    outputTokens: rows.reduce((n, r) => n + r.output_tokens, 0),
+    inputTokens: sum((r) => r.input_tokens),
+    cacheWriteTokens: sum((r) => r.cache_creation_input_tokens),
+    cacheReadTokens: sum((r) => r.cache_read_input_tokens),
+    outputTokens: sum((r) => r.output_tokens),
   };
+}
+
+/** All attempts of the call, else the top-level usage; four counts. */
+function tokens(usage: BetaUsage): TokenUsage {
+  const rows = attempts(usage);
+  return countsOf(rows.length ? rows : [usage]);
+}
+
+/** One part per attempt; an attempt without a model ran on the requested one. */
+function usageParts(usage: BetaUsage, requested: string): UsagePart[] {
+  return attempts(usage).map((r) => ({ model: r.model || requested, usage: countsOf([r]) }));
 }
 
 /**
@@ -215,13 +235,20 @@ export class AnthropicAiClient implements AiClient {
 
       content.push({
         type: 'text',
+        text: input.topics.length
+          ? `Temas já usados:\n<temas>\n${input.topics.map((t) => `- ${t}`).join('\n')}\n</temas>`
+          : 'Temas já usados: nenhum ainda.',
+      });
+
+      content.push({
+        type: 'text',
         text: reviewInstruction(input.deliverableName, input.document.name),
       });
 
       this.logger.log(`AI review request: ${uploaded.length} file(s) uploaded`);
       const stream = this.client.beta.messages.stream(
         {
-          model: REVIEW_MODEL,
+          model: input.model,
           max_tokens: REVIEW_MAX_TOKENS,
           betas: [FALLBACK_BETA],
           fallbacks: 'default',
@@ -230,30 +257,58 @@ export class AnthropicAiClient implements AiClient {
             effort: 'high',
             format: { type: 'json_schema', schema: FINDINGS_JSON_SCHEMA },
           },
-          system: REVIEW_SYSTEM_PROMPT,
+          system: buildSystemPrompt(input.documentDescription),
           messages: [{ role: 'user', content }],
         },
         { ...REQUEST_OPTIONS, signal },
       );
       const message = await stream.finalMessage();
       const usage = tokens(message.usage);
+      const parts = usageParts(message.usage, input.model);
       this.logger.log(
         `AI review response ${message.id}: model=${message.model} stop=${message.stop_reason} ` +
-          `in=${usage.inputTokens} out=${usage.outputTokens}`,
+          `in=${usage.inputTokens} cw=${usage.cacheWriteTokens} cr=${usage.cacheReadTokens} ` +
+          `out=${usage.outputTokens}`,
       );
 
       if (message.stop_reason === 'refusal') {
         const category = message.stop_details?.category ?? 'none';
-        throw new AiReviewError('REFUSAL', `Model declined the review (category: ${category})`);
+        throw new AiReviewError(
+          'REFUSAL',
+          `Model declined the review (category: ${category})`,
+          usage,
+          message.model,
+          parts,
+        );
       }
       if (message.stop_reason === 'max_tokens') {
-        throw new AiReviewError('MAX_TOKENS', 'Model output hit max_tokens');
+        throw new AiReviewError(
+          'MAX_TOKENS',
+          'Model output hit max_tokens',
+          usage,
+          message.model,
+          parts,
+        );
       }
       if (message.stop_reason !== 'end_turn') {
-        throw new AiReviewError('STOP_REASON', `Unexpected stop reason: ${message.stop_reason}`);
+        throw new AiReviewError(
+          'STOP_REASON',
+          `Unexpected stop reason: ${message.stop_reason}`,
+          usage,
+          message.model,
+          parts,
+        );
       }
 
-      return { parsed: parseFindings(answerJson(message)), model: message.model, ...usage };
+      let parsed: ParsedReview;
+      try {
+        parsed = parseFindings(answerJson(message));
+      } catch (err) {
+        if (err instanceof AiReviewError)
+          throw new AiReviewError(err.reason, err.message, usage, message.model, parts);
+        throw err;
+      }
+      return { parsed, model: message.model, usage, parts };
     } finally {
       // Not tied to the deadline's signal: the files must go even after a timeout.
       const results = await Promise.allSettled(
@@ -268,7 +323,7 @@ export class AnthropicAiClient implements AiClient {
 
 /**
  * Local/tests double (spec §9): no suggestions when the document name has `SEM_SUGESTOES`, else two
- * fixed ones (one in the task scope section). `failures` makes the next N calls throw
+ * fixed ones (one in the task scope section), with fixed topics and zero usage. `failures` makes the next N calls throw
  * `AiReviewError`, to exercise the worker's retries.
  */
 export class FakeAiClient implements AiClient {
@@ -290,6 +345,7 @@ export class FakeAiClient implements AiClient {
             {
               severity: 'IMPORTANT',
               section: 'Escopo da tarefa',
+              topic: 'Tecnologia da capa diverge da tarefa',
               location: 'aba Capa, página 1',
               problem: 'A tarefa pede a instalação de N3500; a capa indica L2600.',
               premise: null,
@@ -298,6 +354,7 @@ export class FakeAiClient implements AiClient {
             {
               severity: 'RECOMMENDED',
               section: '2. Solução BBU',
+              topic: 'Bayface futuro sem legenda',
               location: 'aba DIAGRAMA DE RF E BBU, página 6',
               problem: 'O bayface futuro não tem a legenda de existente, a instalar e swap.',
               premise: 'Bayface atual e futuro, com legenda de existente, a instalar e swap.',
@@ -305,7 +362,12 @@ export class FakeAiClient implements AiClient {
             },
           ],
     });
-    return Promise.resolve({ parsed, model: 'fake', inputTokens: 0, outputTokens: 0 });
+    return Promise.resolve({
+      parsed,
+      model: input.model,
+      usage: { inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 },
+      parts: [],
+    });
   }
 }
 

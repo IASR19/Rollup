@@ -21,6 +21,7 @@ export function matchesSheet(sheetName: string, patterns: string[]): boolean {
 }
 
 export interface ReportConverter {
+  /** `sheets` empty: the visible sheets are exported as they are; else only the ones that match. */
   toPdf(xlsx: Buffer, sheets: string[]): Promise<Buffer>;
 }
 

@@ -6,7 +6,18 @@ import { DataSource, EntityManager } from 'typeorm';
 
 import { AppClsStore, ClsUser, UserRole } from '../common/types/cls-user';
 import { ActivitiesService } from '../modules/activities/activities.service';
+import {
+  callCostMicroUsd,
+  DEFAULT_AI_MODEL,
+  DEFAULT_AI_PRICES,
+  normalizeTopicName,
+  PriceTable,
+  SPREADSHEET_EXTENSIONS,
+  TokenUsage,
+  UsagePart,
+} from '../modules/ai-admin/ai-admin.rules';
 import { AiReviewsService } from '../modules/ai-reviews/ai-reviews.service';
+import { resolveTopicIds, topTopicNames } from '../modules/ai-reviews/ai-topics';
 import {
   AiFindingSeverity,
   AiReviewFinding,
@@ -41,8 +52,6 @@ export const AI_REVIEW_LEASE_MINUTES = 25;
 /** History text of the delivery made by the service (spec §6.6). */
 export const AUTO_DELIVERY_REASON = 'Entregue automaticamente: pré-revisão da IA sem sugestões';
 
-/** The deliverable converted from a spreadsheet to PDF; the others are read as they are (PDF). */
-const SPREADSHEET_DELIVERABLE = 'PRE-SOLUCAO';
 /** Input package files worth downloading (the others are ignored by `selectAttachments`). */
 const ATTACHMENT_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'zip'];
 
@@ -73,9 +82,19 @@ interface JobRow {
   tower_owner: string | null;
   scope_detail: string | null;
   scope_name: string | null;
+  ai_review_capable: boolean;
+  ai_file_extensions: string[];
   ai_report_sheets: string[];
+  ai_document_description: string | null;
+  extension: string | null;
   original_name: string | null;
   storage_key: string | null;
+}
+
+/** Model and prices in force for one analysis, read after the claim. */
+interface AiSettings {
+  aiModel: string;
+  prices: PriceTable;
 }
 
 interface Prepared {
@@ -83,6 +102,12 @@ interface Prepared {
   scopeSnapshot: string;
   scopePartial: boolean;
   premisesFileIds: string[];
+}
+
+/** Total prompt tokens (input + cache writes + cache reads), as stored today. */
+function inputTokens(result: ReviewResult): number {
+  const u = result.usage;
+  return u.inputTokens + u.cacheWriteTokens + u.cacheReadTokens;
 }
 
 type DeliveryOutcome = 'delivered' | 'not_released' | 'manual';
@@ -162,16 +187,23 @@ export class AiReviewProcessor {
     if (!job) return 'idle';
     this.logger.log(`AI review ${job.id}: attempt ${job.attempts}`);
 
+    let settings: AiSettings = { aiModel: DEFAULT_AI_MODEL, prices: DEFAULT_AI_PRICES };
     let prepared: Prepared;
     let result: ReviewResult;
     try {
-      prepared = await this.prepare(job);
+      settings = await this.readSettings();
+      prepared = await this.prepare(job, settings.aiModel);
       // Waived or timed out during the preparation: do not pay for the AI call.
       if (!(await this.stillMine(job))) return this.discarded(job);
       result = await this.ai.review(prepared.input);
     } catch (err) {
+      // A response that arrived but could not be used (refusal, cut output) was still paid for.
+      if (err instanceof AiReviewError && err.usage)
+        await this.recordUsage(job, err.model ?? settings.aiModel, err.usage, settings, err.parts);
       return this.fail(job, err);
     }
+    // Paid regardless of the lease: a waived or timed out review is still billed.
+    await this.recordUsage(job, result.model, result.usage, settings, result.parts);
     return this.complete(job, prepared, result);
   }
 
@@ -207,14 +239,64 @@ export class AiReviewProcessor {
     return job;
   }
 
+  /** Model and prices set by the admin (`app_settings`); the defaults when there is no row. */
+  private async readSettings(): Promise<AiSettings> {
+    const rows: { ai_model: string | null; ai_prices: PriceTable | null }[] = await this.ds.query(
+      `SELECT ai_model, ai_prices FROM app_settings WHERE id = 1`,
+    );
+    return {
+      aiModel: rows[0]?.ai_model || DEFAULT_AI_MODEL,
+      prices: rows[0]?.ai_prices ?? DEFAULT_AI_PRICES,
+    };
+  }
+
+  /**
+   * One ledger entry for one AI call that returned a response. Never fails the review: a failed
+   * insert is logged (ids only) and the analysis goes on.
+   */
+  private async recordUsage(
+    job: Job,
+    model: string,
+    usage: TokenUsage,
+    settings: AiSettings,
+    parts: UsagePart[] = [],
+  ): Promise<void> {
+    try {
+      // Each attempt at its own model's price (a fallback mid-answer bills two models).
+      const { cost, estimated } = callCostMicroUsd(
+        parts.length ? parts : [{ model, usage }],
+        settings.aiModel,
+        settings.prices,
+      );
+      await this.ds.query(
+        `INSERT INTO ai_usage_entries
+           (ai_review_id, model, input_tokens, cache_write_tokens, cache_read_tokens,
+            output_tokens, cost_micro_usd, price_estimated)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          job.id,
+          model,
+          usage.inputTokens,
+          usage.cacheWriteTokens,
+          usage.cacheReadTokens,
+          usage.outputTokens,
+          cost,
+          estimated,
+        ],
+      );
+    } catch (err) {
+      this.logger.warn(`AI review ${job.id}: usage entry not recorded (${describe(err)})`);
+    }
+  }
+
   /** Downloads and converts the document, gathers premises, input package and site sheet. */
-  private async prepare(job: Job): Promise<Prepared> {
+  private async prepare(job: Job, model: string): Promise<Prepared> {
     const rows: JobRow[] = await this.ds.query(
       `SELECT a.project_id, a.site_id, dt.code, dt.name AS deliverable_name,
               s.site_code, s.client_code, s.name AS site_name, s.uf, s.city, s.latitude, s.longitude,
               s.tower_owner, s.scope_detail, sc.name AS scope_name,
-              pr.ai_report_sheets,
-              f.original_name, f.storage_key
+              dt.ai_review_capable, dt.ai_file_extensions, dt.ai_report_sheets,
+              dt.ai_document_description, f.extension, f.original_name, f.storage_key
          FROM ai_reviews ar
          JOIN activities a ON a.id = ar.activity_id
          JOIN sites s ON s.id = a.site_id
@@ -230,14 +312,23 @@ export class AiReviewProcessor {
     // The executor deleted the analysed file: they upload another one and ask again.
     if (!row.storage_key || !row.original_name)
       throw new FileUnreadableError('Analysed file is no longer available');
+    // The admin turned the type off or narrowed its extensions after the request: nothing is paid
+    // for. Off, the task no longer waits for the analysis; narrowed, the executor sends another file.
+    const extension = (row.extension ?? '').toLowerCase();
+    if (!row.ai_review_capable)
+      throw new FileUnreadableError('The deliverable type no longer has the AI pre-review');
+    if (!row.ai_file_extensions.includes(extension))
+      throw new FileUnreadableError('The deliverable type no longer accepts this file type');
 
     const raw = await this.storage.getObject(row.storage_key);
     let pdf: Buffer;
-    if (row.code === SPREADSHEET_DELIVERABLE) {
+    if ((SPREADSHEET_EXTENSIONS as readonly string[]).includes(extension)) {
       pdf = await this.converter.toPdf(raw, row.ai_report_sheets);
-    } else {
+    } else if (extension === 'pdf') {
       if (!isPdf(raw)) throw new FileUnreadableError('Analysed file is not a PDF');
       pdf = raw;
+    } else {
+      throw new FileUnreadableError('Analysed file type is not supported');
     }
 
     const premises = await this.files.premisesOf(this.ds.manager, row.project_id);
@@ -270,6 +361,9 @@ export class AiReviewProcessor {
         premises: premisesPdfs,
         attachments,
         scopeSheet: sheet.text,
+        model,
+        documentDescription: row.ai_document_description ?? '',
+        topics: await topTopicNames(this.ds.manager),
       },
       scopeSnapshot: sheet.text,
       scopePartial: sheet.partial,
@@ -349,7 +443,7 @@ export class AiReviewProcessor {
     }
     if (!written) return this.discarded(job);
     this.logger.log(
-      `AI review ${job.id}: done, ${findings.length} finding(s), in=${result.inputTokens} out=${result.outputTokens}`,
+      `AI review ${job.id}: done, ${findings.length} finding(s), in=${inputTokens(result)} out=${result.usage.outputTokens}`,
     );
     await this.notifications.flush(outbox);
     if (findings.length) return 'done';
@@ -378,12 +472,16 @@ export class AiReviewProcessor {
           prepared.scopePartial,
           prepared.premisesFileIds,
           result.model,
-          result.inputTokens,
-          result.outputTokens,
+          inputTokens(result),
+          result.usage.outputTokens,
         ],
       );
       if (!ok) return false;
-      if (findings.length)
+      if (findings.length) {
+        const topicIds = await resolveTopicIds(
+          manager,
+          findings.map((f) => f.topic),
+        );
         await manager.getRepository(AiReviewFinding).insert(
           findings.map((f, i) => ({
             aiReviewId: job.id,
@@ -394,8 +492,10 @@ export class AiReviewProcessor {
             problem: f.problem,
             premise: f.premise,
             suggestion: f.suggestion,
+            topicId: topicIds.get(normalizeTopicName(f.topic)) ?? null,
           })),
         );
+      }
       await this.audit.record(
         'ai_review.done',
         'activity',
@@ -405,8 +505,8 @@ export class AiReviewProcessor {
           attempts: job.attempts,
           findings: findings.length,
           model: result.model,
-          inputTokens: result.inputTokens,
-          outputTokens: result.outputTokens,
+          inputTokens: inputTokens(result),
+          outputTokens: result.usage.outputTokens,
         },
         manager,
       );
@@ -503,9 +603,9 @@ export class AiReviewProcessor {
       partnerId: t.user_partner_id,
     };
     const precondition = async (manager: EntityManager) => {
-      const [a]: { partner_id: string | null; revision: number; code: string }[] =
+      const [a]: { partner_id: string | null; revision: number; extensions: string[] }[] =
         await manager.query(
-          `SELECT a.partner_id, a.revision, dt.code FROM activities a
+          `SELECT a.partner_id, a.revision, dt.ai_file_extensions AS extensions FROM activities a
              JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
             WHERE a.id = $1`,
           [job.activity_id],
@@ -514,7 +614,7 @@ export class AiReviewProcessor {
       const eligible = await this.aiReviews.eligibleFile(manager, {
         id: job.activity_id,
         revision: a.revision,
-        code: a.code,
+        extensions: a.extensions,
       });
       if (eligible?.id !== job.file_id) throw new AutoDeliveryRefused('another file uploaded');
     };
