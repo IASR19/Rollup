@@ -32,9 +32,11 @@ ENV NODE_ENV=production \
 # LibreOffice writes its profile under the system temp dir (one per conversion): no root needed.
 USER node
 
-# tini is PID 1: it forwards SIGTERM to node and reaps the soffice processes left by conversions.
+# tini forwards SIGTERM to node and reaps the soffice processes left by conversions. `-s` registers
+# it as a child subreaper: on Railway the container's PID 1 is the platform's init, not tini, and
+# without `-s` orphaned soffice processes would never be reaped.
 # node runs directly (not through npm), so SIGTERM reaches it: it stops polling, finishes the
 # analysis in progress (≤ ~24 min, lease 25) and exits. On Railway set
 # RAILWAY_DEPLOYMENT_DRAINING_SECONDS=1500 (see README).
-ENTRYPOINT ["/usr/bin/tini", "--"]
+ENTRYPOINT ["/usr/bin/tini", "-s", "--"]
 CMD ["node", "dist/worker/main.js"]

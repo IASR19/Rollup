@@ -89,7 +89,7 @@ LibreOffice para converter a Pré-Solução em PDF e a Vercel não comporta isso
   mas a fila é pequena e uma réplica basta.
 - Tempo de espera do SIGTERM (drain): variável **`RAILWAY_DEPLOYMENT_DRAINING_SECONDS=1500`** (25 minutos). Ao receber SIGTERM
   o serviço para de consultar a fila, termina a análise que está rodando e sai. O pior caso de uma análise é ~24 minutos
-  (conversão até 5 + IA até 17 + gravação; a trava da linha é de 25). A imagem roda `node` direto com o `tini` como PID 1, então o
+  (conversão até 5 + IA até 17 + gravação; a trava da linha é de 25). A imagem roda `node` direto com o `tini -s` (repassa o sinal e recolhe os processos do LibreOffice), então o
   SIGTERM chega ao processo. Se a Railway limitar esse tempo a um valor menor, um deploy no meio de uma análise mata o serviço
   antes do fim: a linha fica em análise até o vigia de 30 minutos marcar `TIMEOUT` e o admin clica em **Tentar de novo**
   (a chance do executor não é gasta).
