@@ -29,11 +29,12 @@ const COLUMNS: Column<EffectivenessItem>[] = [
   },
   { key: 'type', header: 'Tipo de atividade', render: (r) => r.typeName },
   { key: 'rev', header: 'Revisão', render: (r) => revisionLabel(r.revision) },
-  { key: 'who', header: 'Executor', render: (r) => <CellTitle title={r.partnerName ?? '—'} sub={r.companyName ?? 'Sem empresa'} /> },
-  { key: 'date', header: 'Data', render: (r) => formatDateShort(r.finishedAt) },
+  { key: 'who', header: 'Executor', width: 220, render: (r) => <CellTitle title={r.partnerName ?? '—'} sub={r.companyName ?? 'Sem empresa'} /> },
+  { key: 'date', header: 'Data', render: (r) => <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{formatDateShort(r.finishedAt)}</Box> },
   {
     key: 'findings',
-    header: 'Ajustes (importantes / recomendados)',
+    // Short header: the long one squeezed the executor and cost columns.
+    header: 'Ajustes (imp. / rec.)',
     align: 'right',
     render: (r) => (
       <Box component="span" sx={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -41,8 +42,8 @@ const COLUMNS: Column<EffectivenessItem>[] = [
       </Box>
     ),
   },
-  { key: 'auto', header: 'Entregue automaticamente', render: (r) => (r.autoDelivered ? 'Sim' : 'Não') },
-  { key: 'cost', header: 'Custo', align: 'right', render: (r) => <Box component="span" sx={{ fontVariantNumeric: 'tabular-nums' }}>{formatUsd(r.costMicroUsd)}</Box> },
+  { key: 'auto', header: 'Entrega automática', render: (r) => (r.autoDelivered ? 'Sim' : 'Não') },
+  { key: 'cost', header: 'Custo', align: 'right', render: (r) => <Box component="span" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{formatUsd(r.costMicroUsd)}</Box> },
 ];
 
 export default function EffectivenessTab() {
