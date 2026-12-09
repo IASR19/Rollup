@@ -21,17 +21,23 @@ import {
 export const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
 export class StartUploadDto {
-  @IsIn(['INPUT_PACKAGE', 'SUBMISSION', 'REVIEW_ATTACHMENT'])
-  purpose: 'INPUT_PACKAGE' | 'SUBMISSION' | 'REVIEW_ATTACHMENT';
+  @IsIn(['INPUT_PACKAGE', 'SUBMISSION', 'REVIEW_ATTACHMENT', 'PREMISES'])
+  purpose: 'INPUT_PACKAGE' | 'SUBMISSION' | 'REVIEW_ATTACHMENT' | 'PREMISES';
+
+  /** Premises document: the project it belongs to. */
+  @ValidateIf((o: StartUploadDto) => o.purpose === 'PREMISES')
+  @IsUUID()
+  projectId?: string;
 
   @ValidateIf((o: StartUploadDto) => o.purpose === 'INPUT_PACKAGE')
   @IsUUID()
   siteId?: string;
 
-  /** Required except for the input package, where it narrows the file to one task of the site. */
-  @ValidateIf(
-    (o: StartUploadDto) =>
-      o.purpose !== 'INPUT_PACKAGE' || (o.activityId !== undefined && o.activityId !== null),
+  /** Required except for the input package (narrows the file to one task of the site) and premises. */
+  @ValidateIf((o: StartUploadDto) =>
+    o.purpose === 'PREMISES'
+      ? false
+      : o.purpose !== 'INPUT_PACKAGE' || (o.activityId !== undefined && o.activityId !== null),
   )
   @IsUUID()
   activityId?: string | null;

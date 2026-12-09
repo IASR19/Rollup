@@ -58,6 +58,9 @@ const PARTNER_ROUTES = [
   'GET /api/activities/:id',
   'POST /api/activities/:id/transitions',
   'PUT /api/activities/:id/forecast',
+  // AI pre-review of their own task (scoped in AiReviewsService: another company's task is 404).
+  'GET /api/activities/:id/ai-review',
+  'POST /api/activities/:id/ai-review',
   'POST /api/files/uploads',
   'POST /api/files/:id/parts',
   'GET /api/files/:id/parts',
@@ -89,6 +92,8 @@ const PMO_ROUTES = [
   // no prices in the pipeline) nor the signup links (their codes are secret).
   'GET /api/activities',
   'GET /api/activities/:id',
+  // Status only, never the findings.
+  'GET /api/activities/:id/ai-review',
   'GET /api/catalog/deliverable-types',
   'GET /api/catalog/holidays',
   'GET /api/catalog/scopes',
@@ -108,6 +113,7 @@ const PMO_ROUTES = [
   'GET /api/projects/overview',
   'GET /api/projects/:id',
   'GET /api/projects/:id/meeting-report',
+  'GET /api/projects/:id/premises',
   'GET /api/sites',
   'GET /api/sites/:id',
   'GET /api/sites/ids',

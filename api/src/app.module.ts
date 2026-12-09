@@ -11,6 +11,7 @@ import { ClsUserInterceptor } from './common/interceptors/cls-user.interceptor';
 import { CsrfMiddleware } from './common/middleware/csrf.middleware';
 import { createBaseDbOptions } from './config/database.config';
 import { ActivitiesModule } from './modules/activities/activities.module';
+import { AiReviewsModule } from './modules/ai-reviews/ai-reviews.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
@@ -67,6 +68,7 @@ import { UsersModule } from './modules/users/users.module';
     SitesModule,
     FinanceModule,
     PmoModule,
+    AiReviewsModule,
     ActivitiesModule,
     IssuesModule,
   ],

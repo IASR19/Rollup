@@ -1,3 +1,4 @@
+import type { ActivityAiReview } from '@/features/ai-review/types';
 import type { ActivityState } from '@/features/projects/types';
 
 export type TransitionAction = 'START' | 'DELIVER' | 'START_REVIEW' | 'APPROVE' | 'REJECT' | 'SEND_TO_CLIENT' | 'CLIENT_APPROVE' | 'CLIENT_RETURN';
@@ -127,6 +128,8 @@ export interface ActivityDetail extends ActivityCard {
   /** Admin only: the project's attachment fields. */
   attachmentFields: { id: string; name: string }[];
   history: ActivityHistoryItem[];
+  /** AI pre-review gate of the first delivery (details: GET /activities/:id/ai-review). */
+  aiReview: ActivityAiReview;
 }
 
 export interface ActivityList {

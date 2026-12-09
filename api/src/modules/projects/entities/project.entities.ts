@@ -51,6 +51,16 @@ export class Project extends BaseEntity {
 
   @Column({ type: 'text', nullable: true })
   notes: string | null;
+
+  /** Report sheets the AI pre-review analyses (`*` at the end = prefix, case-insensitive). */
+  @Column({
+    name: 'ai_report_sheets',
+    type: 'text',
+    array: true,
+    default: () =>
+      `'{Capa,SetUp,Energia,GABINETE*,"Tabela de Carregamento","DIAGRAMA DE RF E BBU*"}'`,
+  })
+  aiReportSheets: string[];
 }
 
 /** Ordered pipeline of deliverables of a project, with the SLA of each one. */
@@ -83,6 +93,10 @@ export class ProjectDeliverable extends BaseEntity {
   /** Paid to the executor per document approved by the client, in cents (0 = not set). */
   @Column({ name: 'price_cents', type: 'int', default: 0 })
   priceCents: number;
+
+  /** Whether the first delivery of this deliverable requires the AI pre-review. */
+  @Column({ name: 'ai_review_enabled', type: 'boolean', default: false })
+  aiReviewEnabled: boolean;
 }
 
 /** Delivery month agreed with the client (meta). */

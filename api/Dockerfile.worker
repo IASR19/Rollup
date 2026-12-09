@@ -1,0 +1,40 @@
+# Analysis service (AI pre-review worker) — Railway. Build from api/:
+#   docker build -f Dockerfile.worker -t rollup-worker .
+# Headless LibreOffice (Calc, no GUI) + python3-uno convert the Pré-Solução report sheets to PDF
+# (api/worker-tools/convert_report.py); macros never run.
+FROM node:22-bookworm-slim
+
+# The converter needs python3 with uno and soffice on PATH: checked here so a broken image fails
+# the build instead of failing every analysis later.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libreoffice-calc-nogui python3-uno fonts-dejavu fonts-liberation fonts-crosextra-carlito tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && python3 -c "import uno" \
+ && command -v soffice \
+ && test -x /usr/bin/tini
+
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+# Only what the build needs: .env, local storage and node_modules never enter the image.
+COPY tsconfig.json tsconfig.build.json nest-cli.json ./
+COPY src ./src
+COPY worker-tools ./worker-tools
+RUN npm run build && npm prune --omit=dev && npm cache clean --force
+
+ENV NODE_ENV=production \
+    REPORT_CONVERTER=libreoffice \
+    WORKER_POLL_SECONDS=10
+
+# LibreOffice writes its profile under the system temp dir (one per conversion): no root needed.
+USER node
+
+# tini is PID 1: it forwards SIGTERM to node and reaps the soffice processes left by conversions.
+# node runs directly (not through npm), so SIGTERM reaches it: it stops polling, finishes the
+# analysis in progress (≤ ~24 min, lease 25) and exits. On Railway set
+# RAILWAY_DEPLOYMENT_DRAINING_SECONDS=1500 (see README).
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["node", "dist/worker/main.js"]

@@ -12,6 +12,7 @@ import {
 } from '../../common/exceptions';
 import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { withTransaction } from '../../shared/helpers/transaction';
+import { AI_REVIEW_EXTENSIONS } from '../ai-reviews/ai-reviews.service';
 import { AuditService } from '../audit/audit.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { standardFileName } from '../pipeline/pipeline.rules';
@@ -115,7 +116,8 @@ export class FilesService {
         `Tipo de arquivo não aceito. Use: ${settings.allowedExtensions.join(', ')}.`,
       );
 
-    let siteId: string;
+    let siteId: string | null = null;
+    let projectId: string | null = null;
     let activityId: string | null = null;
     let revision: number | null = null;
     let kind: FileKind;
@@ -166,6 +168,22 @@ export class FilesService {
       activityId = a.id;
       revision = a.revision;
       kind = FileKind.REVIEW_ATTACHMENT;
+    } else if (dto.purpose === 'PREMISES') {
+      // Premises of the project (AI pre-review): admin only, PDF only; belongs to the project, not a site.
+      if (user.role !== UserRole.ADMIN)
+        throw new UnauthorizedOperationException('Só o administrador envia as premissas.');
+      if (ext !== 'pdf')
+        throw new BusinessException(
+          CommonErrorCodes.FILE_TYPE_NOT_ALLOWED,
+          'As premissas devem ser um arquivo PDF.',
+        );
+      const project: unknown[] = await this.ds.query(
+        `SELECT 1 FROM projects WHERE id = $1 AND deleted_at IS NULL`,
+        [dto.projectId],
+      );
+      if (!project.length) throw new ResourceNotFoundException('Projeto');
+      projectId = dto.projectId!;
+      kind = FileKind.PREMISES;
     } else {
       const a = await this.activityFor(this.ds.manager, dto.activityId!, user);
       if (!a) throw new ResourceNotFoundException('Atividade');
@@ -182,7 +200,10 @@ export class FilesService {
 
     const id = randomUUID();
     const contentType = dto.contentType || 'application/octet-stream';
-    const key = `sites/${siteId}/${kind.toLowerCase()}/${id}/${safeName(dto.fileName)}`;
+    const key =
+      kind === FileKind.PREMISES
+        ? `projects/${projectId}/premises/${id}/${safeName(dto.fileName)}`
+        : `sites/${siteId}/${kind.toLowerCase()}/${id}/${safeName(dto.fileName)}`;
     const partSize = partSizeFor(dto.size);
     let uploadId: string;
     try {
@@ -195,6 +216,7 @@ export class FilesService {
       kind,
       status: FileStatus.UPLOADING,
       siteId,
+      projectId,
       activityId,
       revision,
       fieldId,
@@ -309,6 +331,10 @@ export class FilesService {
         for (let i = 2; names.has(displayName); i++)
           displayName = base.replace(/(\.[^.]+)$/, `_${i}$1`);
       }
+      const aiReviewTurnedOn =
+        file.kind === FileKind.PREMISES && file.projectId
+          ? await this.turnOnAiReviewOnFirstPremises(manager, file)
+          : undefined;
       await manager.getRepository(StoredFile).update(file.id, {
         status: FileStatus.READY,
         uploadId: null,
@@ -326,11 +352,48 @@ export class FilesService {
           activityId: file.activityId,
           revision: file.revision,
           size: file.sizeBytes,
+          ...(file.kind === FileKind.PREMISES && { projectId: file.projectId }),
+          ...(aiReviewTurnedOn !== undefined && { aiReviewTurnedOn }),
         },
         manager,
       );
     });
     return this.view(await this.repo().findOneByOrFail({ id: file.id }), null);
+  }
+
+  /**
+   * The project's first premises becoming ready turn the AI pre-review on for its PRE-SOLUCAO and
+   * PPI pipeline items (spec §6.1 "nasce ligada"). Only the first one: once the project ever had a
+   * ready premises file, the admin's choice is kept (turned off stays off). Called inside the
+   * completion's transaction, before this file is marked READY. Returns the items turned on, or
+   * undefined when this is not the first premises file.
+   */
+  private async turnOnAiReviewOnFirstPremises(
+    manager: EntityManager,
+    file: StoredFile,
+  ): Promise<number | undefined> {
+    // Serialises concurrent first uploads of the same project.
+    await manager.query(`SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, [file.projectId]);
+    const earlier: unknown[] = await manager.query(
+      `SELECT 1 FROM files
+        WHERE project_id = $1 AND kind = 'PREMISES' AND status = 'READY' AND id <> $2
+        LIMIT 1`,
+      [file.projectId, file.id],
+    );
+    if (earlier.length) return undefined;
+    // In a CTE: a bare UPDATE … RETURNING comes back from TypeORM as [rows, count].
+    const updated: unknown[] = await manager.query(
+      `WITH u AS (
+         UPDATE project_deliverables pd SET ai_review_enabled = true, updated_at = now()
+           FROM deliverable_types dt
+          WHERE dt.id = pd.deliverable_type_id AND pd.project_id = $1
+            AND dt.code = ANY($2) AND pd.ai_review_enabled = false
+          RETURNING pd.id
+       )
+       SELECT id FROM u`,
+      [file.projectId, Object.keys(AI_REVIEW_EXTENSIONS)],
+    );
+    return updated.length;
   }
 
   async abort(fileId: string, user: ClsUser) {
@@ -350,6 +413,8 @@ export class FilesService {
   private async canSee(file: StoredFile, user: ClsUser) {
     if (seesAll(user.role)) return true;
     if (user.role !== UserRole.PARTNER || !user.partnerId) return false;
+    // Premises are internal: never reach a partner.
+    if (file.kind === FileKind.PREMISES) return false;
     if (file.kind === FileKind.INPUT_PACKAGE && !file.activityId) {
       // Site-wide material: any executor with a task on the site.
       const rows: unknown[] = await this.ds.query(
@@ -421,6 +486,7 @@ export class FilesService {
   async list(
     filter: {
       siteId?: string;
+      projectId?: string;
       activityId?: string;
       kind?: FileKind;
       unlinked?: boolean;
@@ -432,6 +498,7 @@ export class FilesService {
     const where = [`f.status = 'READY'`, 'f.deleted_at IS NULL'];
     const params: unknown[] = [];
     if (filter.siteId) where.push(`f.site_id = $${params.push(filter.siteId)}`);
+    if (filter.projectId) where.push(`f.project_id = $${params.push(filter.projectId)}`);
     if (filter.activityId) where.push(`f.activity_id = $${params.push(filter.activityId)}`);
     if (filter.kind) where.push(`f.kind = $${params.push(filter.kind)}`);
     if (filter.unlinked) where.push('f.review_id IS NULL');
@@ -469,6 +536,19 @@ export class FilesService {
           ? { id: r.activity_id as string, deliverableName: r.activity_deliverable as string }
           : null,
     }));
+  }
+
+  /** Ready premises of a project, oldest first (input of the AI pre-review). */
+  async premisesOf(manager: EntityManager, projectId: string): Promise<StoredFile[]> {
+    return this.repo(manager).find({
+      where: { projectId, kind: FileKind.PREMISES, status: FileStatus.READY },
+      order: { createdAt: 'ASC' },
+    });
+  }
+
+  /** Premises as listed on the project screen (admin and PMO). */
+  premisesView(projectId: string) {
+    return this.list({ projectId, kind: FileKind.PREMISES });
   }
 
   async hasSubmission(manager: EntityManager, activityId: string, revision: number) {

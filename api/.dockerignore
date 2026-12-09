@@ -1,0 +1,9 @@
+# Build context of Dockerfile.worker: secrets, local data and generated files stay out.
+node_modules
+dist
+storage
+coverage
+.env
+.env.*
+!env.example
+*.tsbuildinfo

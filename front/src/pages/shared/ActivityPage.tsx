@@ -6,6 +6,8 @@ import { Link as RouterLink, useParams } from 'react-router-dom';
 
 import { useArea } from '@/context/area';
 import { useAuth } from '@/context/AuthContext';
+import { AiReviewPanel } from '@/features/ai-review/AiReviewPanel';
+import { aiReviewBlockMessage, aiReviewBlocksDelivery } from '@/features/ai-review/format';
 import { FileList, UploadBox } from '@/features/activities/FileList';
 import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
 import { activityKeys, useActivity } from '@/features/activities/queries';
@@ -331,19 +333,25 @@ export default function ActivityPage() {
         subtitle={[a.site.name, a.site.city ? `${a.site.city}/${a.site.uf}` : a.site.uf, seesAll ? (a.partner?.name ?? 'Sem executor') : null].filter(Boolean).join(' — ')}
         actions={a.actions.map((act) => {
           const needsFile = act === 'DELIVER' && !a.hasSubmission;
+          const needsReview = act === 'DELIVER' && aiReviewBlocksDelivery(a.aiReview);
           const button = (
             <Button
               key={act}
               variant={act === 'REJECT' || act === 'CLIENT_RETURN' ? 'outline' : 'cta'}
-              disabled={needsFile}
+              disabled={needsFile || needsReview}
               onClick={() => setAction(act)}
               sx={act === 'REJECT' || act === 'CLIENT_RETURN' ? { color: tokens.danger } : undefined}
             >
               {ACTION_LABEL[act]}
             </Button>
           );
-          return needsFile ? (
-            <Tooltip key={act} title={`Envie o arquivo da ${revisionLabel(a.revision)} para entregar.`}>
+          const blocked = needsReview
+            ? aiReviewBlockMessage(a.aiReview.status, a.aiReview.errorCode)
+            : needsFile
+              ? `Envie o arquivo da ${revisionLabel(a.revision)} para entregar.`
+              : null;
+          return blocked ? (
+            <Tooltip key={act} title={blocked}>
               <span>{button}</span>
             </Tooltip>
           ) : (
@@ -395,9 +403,13 @@ export default function ActivityPage() {
               ))}
             </PanelBody>
           </Panel>
+          <AiReviewPanel activity={a} isOwnTask={isOwnTask} canEdit={canEdit} />
           {(a.site.scope || a.site.scopeDetail) && (
             <Panel>
-              <PanelHead title="O que será feito no site" subtitle={[a.site.scope && `Escopo ${a.site.scope}`, a.site.towerOwner && `Detentora ${a.site.towerOwner}`].filter(Boolean).join(' · ') || undefined} />
+              <PanelHead
+                title="O que será feito no site"
+                subtitle={[a.site.scope && `Escopo ${a.site.scope}`, a.site.towerOwner && `Detentora ${a.site.towerOwner}`].filter(Boolean).join(' · ') || undefined}
+              />
               <PanelBody>
                 {a.site.scopeDetail ? <ScopeDetail text={a.site.scopeDetail} /> : <Box sx={{ fontSize: 13.5, color: tokens.muted }}>Sem detalhe do escopo.</Box>}
               </PanelBody>

@@ -11,6 +11,8 @@ import type { FileItem } from './types';
 export type UploadTarget =
   | { purpose: 'SUBMISSION'; activityId: string }
   | { purpose: 'REVIEW_ATTACHMENT'; activityId: string }
+  /** Huawei premises PDF of the project (admin only; AI pre-review input). */
+  | { purpose: 'PREMISES'; projectId: string }
   /** Input package: optional attachment field and restriction to one task of the site. */
   | { purpose: 'INPUT_PACKAGE'; siteId: string; fieldId?: string | null; activityId?: string | null };
 
@@ -31,6 +33,7 @@ const RETRIES = 3;
 
 function targetKey(t: UploadTarget) {
   if (t.purpose === 'INPUT_PACKAGE') return `s:${t.siteId}:${t.activityId ?? '-'}:${t.fieldId ?? '-'}`;
+  if (t.purpose === 'PREMISES') return `p:${t.projectId}`;
   return `${t.purpose === 'SUBMISSION' ? 'a' : 'r'}:${t.activityId}`;
 }
 

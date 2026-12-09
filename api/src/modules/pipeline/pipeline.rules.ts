@@ -140,7 +140,15 @@ export interface TransitionContext {
   hasSubmissionForRevision: boolean;
   /** Delivery released (previous step approved, or released by hand). */
   deliveryReleased: boolean;
+  /** The deliverable needs the AI pre-review before its first delivery. */
+  aiReviewRequired: boolean;
+  /** Status of the AI pre-review for the current revision (null = never requested). */
+  aiReviewStatus: AiReviewStatus | null;
+  /** Why it failed (`FILE_UNREADABLE`: the executor may upload another file and ask again). */
+  aiReviewErrorCode?: string | null;
 }
+
+export type AiReviewStatus = 'QUEUED' | 'PROCESSING' | 'DONE' | 'FAILED' | 'WAIVED';
 
 export interface TransitionInput {
   rejectionCategoryId?: string | null;
@@ -159,7 +167,8 @@ export type TransitionErrorCode =
   | 'PARTNER_NOT_ASSIGNED'
   | 'SUBMISSION_REQUIRED'
   | 'REJECTION_REASON_REQUIRED'
-  | 'DELIVERY_NOT_RELEASED';
+  | 'DELIVERY_NOT_RELEASED'
+  | 'AI_REVIEW_REQUIRED';
 
 /** Whether the predecessor has reached the point that unblocks the next deliverable. */
 export function predecessorSatisfied(
@@ -197,6 +206,18 @@ const TO: Record<TransitionAction, ActivityState> = {
 
 function fail(code: TransitionErrorCode, message: string): TransitionResult {
   return { ok: false, code, message };
+}
+
+/** Why DELIVER waits for the AI pre-review (mirrored in front/src/features/ai-review/format.ts). */
+export function aiReviewBlockMessage(
+  status: AiReviewStatus | null,
+  errorCode?: string | null,
+): string {
+  if (status === 'FAILED')
+    return errorCode === 'FILE_UNREADABLE'
+      ? 'A pré-revisão da IA não conseguiu ler o arquivo. Envie outro arquivo e peça a pré-revisão de novo.'
+      : 'A pré-revisão da IA falhou. Aguarde a equipe Rollup liberar a entrega.';
+  return 'Antes de entregar, peça a pré-revisão da IA e aguarde o resultado.';
 }
 
 function notReleasedMessage(ctx: TransitionContext): string {
@@ -260,6 +281,11 @@ export function evaluateTransition(
       return { ok: true, to: TO[action], revisionIncrement: false };
     case TransitionAction.DELIVER:
       if (!ctx.deliveryReleased) return fail('DELIVERY_NOT_RELEASED', notReleasedMessage(ctx));
+      if (ctx.aiReviewRequired && ctx.aiReviewStatus !== 'DONE' && ctx.aiReviewStatus !== 'WAIVED')
+        return fail(
+          'AI_REVIEW_REQUIRED',
+          aiReviewBlockMessage(ctx.aiReviewStatus, ctx.aiReviewErrorCode),
+        );
       if (!ctx.hasSubmissionForRevision)
         return fail('SUBMISSION_REQUIRED', 'Para entregar, envie o arquivo da revisão atual.');
       return { ok: true, to: TO[action], revisionIncrement: false, reworkSource: null };
@@ -291,8 +317,13 @@ export function actionForMove(from: ActivityState, to: ActivityState): Transitio
 export function availableActions(ctx: TransitionContext, actor: Actor): TransitionAction[] {
   return Object.values(TransitionAction).filter((action) => {
     const res = evaluateTransition(action, ctx, actor, { rejectionCategoryId: 'x', reason: 'x' });
-    // Submission requirement is satisfied by the upload flow itself.
-    return res.ok || (res.code === 'SUBMISSION_REQUIRED' && action === TransitionAction.DELIVER);
+    // DELIVER stays listed while it waits for the file (the upload flow) or the AI pre-review: the
+    // screen shows it disabled with the explanation, and the server still refuses it.
+    return (
+      res.ok ||
+      (action === TransitionAction.DELIVER &&
+        (res.code === 'SUBMISSION_REQUIRED' || res.code === 'AI_REVIEW_REQUIRED'))
+    );
   });
 }
 

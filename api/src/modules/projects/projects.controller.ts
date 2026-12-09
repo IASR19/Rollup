@@ -19,6 +19,7 @@ import {
   RequireAdmin,
   RequirePermissions,
 } from '../auth/decorators/permissions.decorator';
+import { FilesService } from '../files/files.service';
 import {
   CreateProjectDto,
   NamedListDto,
@@ -40,6 +41,7 @@ export class ProjectsController {
     private readonly projects: ProjectsService,
     private readonly meetingReport: MeetingReportService,
     private readonly overviewService: ProjectsOverviewService,
+    private readonly files: FilesService,
   ) {}
 
   @Get()
@@ -60,6 +62,14 @@ export class ProjectsController {
   @RequirePermissions(Permission.OVERSIGHT_READ)
   meetingReportData(@Param('id', ParseUUIDPipe) id: string) {
     return this.meetingReport.build(id);
+  }
+
+  /** Premises PDFs of the project (AI pre-review input). Admin and PMO. */
+  @Get(':id/premises')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
+  async premises(@Param('id', ParseUUIDPipe) id: string) {
+    await this.projects.ensureExists(id);
+    return this.files.premisesView(id);
   }
 
   @Get(':id')

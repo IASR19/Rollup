@@ -49,6 +49,8 @@ describe('Projects and catalog (e2e)', () => {
       .send({ items });
     expect(res.status).toBe(200);
     expect(res.body.pipeline.map((p: any) => p.code)).toEqual(['TSSR', 'PRE-SOLUCAO', 'PPI']);
+    // A new item is born with the AI pre-review on only for the analysed documents.
+    expect(res.body.pipeline.map((p: any) => p.aiReviewEnabled)).toEqual([false, true, true]);
     const states = await ctx.ds.query(
       `SELECT dt.code, a.state FROM activities a JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
         JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
@@ -99,5 +101,45 @@ describe('Projects and catalog (e2e)', () => {
     );
     const holidays = await http(ctx.app, ctx.admin).get('/catalog/holidays');
     expect(holidays.body.items.length).toBeGreaterThanOrEqual(30);
+  });
+  it('stores aiReviewEnabled per pipeline item and aiReportSheets per project', async () => {
+    const project = await createProject(ctx);
+    const admin = http(ctx.app, ctx.admin);
+    const detail0 = await admin.get(`/projects/${project.id}`).expect(200);
+    expect(detail0.body.aiReportSheets).toContain('Capa');
+    // Pré-Solução and PPI are born on (spec §6.1; harmless without premises).
+    expect(detail0.body.pipeline.map((s: any) => [s.code, s.aiReviewEnabled])).toEqual([
+      ['PRE-SOLUCAO', true],
+      ['PPI', true],
+    ]);
+
+    const items = detail0.body.pipeline.map((s: any, i: number) => ({
+      deliverableTypeId: s.deliverableTypeId,
+      slaBusinessDays: s.slaBusinessDays,
+      aiReviewEnabled: i === 0,
+    }));
+    const put = await admin.put(`/projects/${project.id}/pipeline`).send({ items }).expect(200);
+    expect(put.body.pipeline.map((s: any) => s.aiReviewEnabled)).toEqual([true, false]);
+    const got = await admin.get(`/projects/${project.id}`).expect(200);
+    expect(got.body.pipeline.map((s: any) => s.aiReviewEnabled)).toEqual([true, false]);
+
+    // Omitting the flag keeps the current value.
+    const keep = items.map(({ aiReviewEnabled: _a, ...rest }: any) => rest);
+    const again = await admin.put(`/projects/${project.id}/pipeline`).send({ items: keep });
+    expect(again.body.pipeline.map((s: any) => s.aiReviewEnabled)).toEqual([true, false]);
+
+    const patch = await admin
+      .patch(`/projects/${project.id}`)
+      .send({ aiReportSheets: ['Capa', 'GABINETE*'] })
+      .expect(200);
+    expect(patch.body.aiReportSheets).toEqual(['Capa', 'GABINETE*']);
+    expect((await admin.get(`/projects/${project.id}`)).body.aiReportSheets).toEqual([
+      'Capa',
+      'GABINETE*',
+    ]);
+
+    const empty = await admin.patch(`/projects/${project.id}`).send({ aiReportSheets: [] });
+    expect(empty.status).toBe(400);
+    expect(empty.body.errorCode).toBe('VALIDATION_FAILED');
   });
 });

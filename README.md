@@ -74,3 +74,47 @@ E-mail em produção: `MAIL_DRIVER=resend`, `RESEND_API_KEY` e `MAIL_FROM` de um
 
 O roteiro completo de produção (Railway, Vercel Pro, Cloudflare R2, Resend, segredos do GitHub e backup do banco) é escrito na fase 8.
 Resumo da infraestrutura: um projeto na Vercel (front + API), PostgreSQL no Railway, migrations aplicadas pelo GitHub Actions antes de cada deploy.
+
+## Serviço de análise (pré-revisão da IA)
+
+A pré-revisão da IA roda num **serviço separado** (processo Node do mesmo monorepo, `npm run start:worker`), porque precisa do
+LibreOffice para converter a Pré-Solução em PDF e a Vercel não comporta isso. Ele consulta a fila (tabela `ai_reviews`) a cada
+`WORKER_POLL_SECONDS` segundos. Projeto de produção: **um serviço novo na Railway**, ao lado do banco.
+
+**Railway** (Novo serviço → a partir do repositório do GitHub):
+
+- Diretório raiz (Root Directory): `api`
+- Dockerfile: `Dockerfile.worker` (Settings → Build → Dockerfile Path)
+- Réplicas: **1**, por custo. Mais réplicas seriam seguras (cada uma pega uma linha diferente com `FOR UPDATE SKIP LOCKED`),
+  mas a fila é pequena e uma réplica basta.
+- Tempo de espera do SIGTERM (drain): variável **`RAILWAY_DEPLOYMENT_DRAINING_SECONDS=1500`** (25 minutos). Ao receber SIGTERM
+  o serviço para de consultar a fila, termina a análise que está rodando e sai. O pior caso de uma análise é ~24 minutos
+  (conversão até 5 + IA até 17 + gravação; a trava da linha é de 25). A imagem roda `node` direto com o `tini` como PID 1, então o
+  SIGTERM chega ao processo. Se a Railway limitar esse tempo a um valor menor, um deploy no meio de uma análise mata o serviço
+  antes do fim: a linha fica em análise até o vigia de 30 minutos marcar `TIMEOUT` e o admin clica em **Tentar de novo**
+  (a chance do executor não é gasta).
+- Migrations: **continuam pelo GitHub Actions**; o serviço não roda migration.
+
+**Variáveis do serviço:**
+
+| Variável | Valor |
+|---|---|
+| `DATABASE_URL`, `DATABASE_SSL` | as mesmas da API (banco da Railway) |
+| `STORAGE_DRIVER` | `s3`, com as variáveis do R2: `S3_ENDPOINT`, `S3_REGION=auto`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` |
+| `MAIL_DRIVER`, `RESEND_API_KEY`, `MAIL_FROM` | os mesmos da API (o serviço envia o e-mail "pré-revisão concluída") |
+| `APP_URL` | `https://rollup.eztechin.com.br` (links dos e-mails) |
+| `ANTHROPIC_API_KEY` | chave da conta Anthropic |
+| `AI_REVIEW_DRIVER` | `anthropic` |
+| `REPORT_CONVERTER` | `libreoffice` (já é o padrão do `Dockerfile.worker`) |
+| `WORKER_POLL_SECONDS` | opcional (padrão 10) |
+| `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | `1500` (tempo para terminar a análise em andamento num deploy) |
+
+**`ANTHROPIC_API_KEY` vai só no serviço de análise da Railway, nunca na Vercel.** A API da Vercel não chama a IA.
+
+Conferência depois de subir: o log de início mostra `AI client: anthropic; report converter: libreoffice`. Em produção
+(`NODE_ENV=production`, já definido na imagem) o serviço **se recusa a subir** com a IA falsa ou o conversor falso
+(`FAKE AI CLIENT IN PRODUCTION: refusing to start`), e com `AI_REVIEW_DRIVER=anthropic` sem `ANTHROPIC_API_KEY` ele também não
+sobe: o deploy falha em vez de gastar a única pré-revisão de cada executor com um resultado inventado.
+
+Localmente o padrão é `AI_REVIEW_DRIVER=fake` e `REPORT_CONVERTER=fake` (sem custo): `cd api && npm run start:worker`. Veja
+`api/env.example`. A decisão de cada regra está em `docs/DECISOES.md` (I80 a I90).

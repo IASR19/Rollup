@@ -1,0 +1,329 @@
+import Anthropic, { toFile } from '@anthropic-ai/sdk';
+import type {
+  BetaContentBlockParam,
+  BetaMessage,
+  BetaUsage,
+} from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import { Logger } from '@nestjs/common';
+
+import {
+  AiReviewError,
+  FINDINGS_JSON_SCHEMA,
+  type ParsedReview,
+  parseFindings,
+} from './findings-schema';
+import { REVIEW_SYSTEM_PROMPT, reviewInstruction } from './review-prompt';
+
+export { AiReviewError } from './findings-schema';
+
+export interface ReviewAttachment {
+  name: string;
+  kind: 'pdf' | 'image';
+  mediaType: string;
+  data: Buffer;
+}
+
+export interface ReviewInput {
+  /** Pipeline document name ("Pré-Solução", "PPI"). */
+  deliverableName: string;
+  /** `name` = original name of the stored file analysed. */
+  document: { name: string; pdf: Buffer };
+  premises: { name: string; pdf: Buffer }[];
+  attachments: ReviewAttachment[];
+  scopeSheet: string;
+}
+
+export interface ReviewResult {
+  parsed: ParsedReview;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface AiClient {
+  review(input: ReviewInput): Promise<ReviewResult>;
+}
+
+export const REVIEW_MODEL = 'claude-opus-5-5';
+export const REVIEW_MAX_TOKENS = 64000;
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+/** Safety net only: files are deleted in `finally`; if that fails they still expire. */
+const FILE_TTL_SECONDS = 6 * 60 * 60;
+/**
+ * Deadline of a whole review (uploads + generation): with the ≤ 5-min conversion it stays below the
+ * worker's 25-minute lease (`AI_REVIEW_LEASE_MINUTES`), so a row is never re-claimed while its call
+ * is still running (that would pay for two calls). The SDK's own timeout only covers each attempt
+ * until the response headers arrive, not the streamed body.
+ */
+export const REVIEW_DEADLINE_MS = 17 * 60 * 1000;
+/** One SDK retry per call (429/5xx/connection); the worker itself retries the review 3 times. */
+const REQUEST_OPTIONS = { maxRetries: 1 } as const;
+const DELETE_OPTIONS = { maxRetries: 1, timeout: 30_000 } as const;
+
+/** The parts of the SDK client the review uses (injected, so tests can stub it). */
+export interface AnthropicLike {
+  files: Pick<Anthropic['files'], 'upload' | 'delete'>;
+  beta: { messages: Pick<Anthropic['beta']['messages'], 'stream'> };
+}
+
+/** Files API names: 1–255 chars, none of < > : " | ? * \ / or control characters. */
+function uploadName(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  const clean = name.replace(/[<>:"|?*\\/\u0000-\u001f]/g, '_').trim();
+  return (clean || 'arquivo').slice(-200);
+}
+
+/** All attempts of the call (a declined one included), else the top-level usage. */
+function tokens(usage: BetaUsage): { inputTokens: number; outputTokens: number } {
+  const sampled = (usage.iterations ?? []).filter(
+    (it) => it.type === 'message' || it.type === 'fallback_message',
+  ) as {
+    input_tokens: number;
+    output_tokens: number;
+    cache_creation_input_tokens?: number | null;
+    cache_read_input_tokens?: number | null;
+  }[];
+  const rows = sampled.length ? sampled : [usage];
+  return {
+    inputTokens: rows.reduce(
+      (n, r) =>
+        n +
+        r.input_tokens +
+        (r.cache_creation_input_tokens ?? 0) +
+        (r.cache_read_input_tokens ?? 0),
+      0,
+    ),
+    outputTokens: rows.reduce((n, r) => n + r.output_tokens, 0),
+  };
+}
+
+/**
+ * The JSON answer. After a fallback mid-answer the fallback model continues the declined model's
+ * text, so the text blocks are joined; if that does not parse, the last block alone is tried.
+ */
+function answerJson(message: BetaMessage): unknown {
+  const texts = message.content.flatMap((b) => (b.type === 'text' ? [b.text] : []));
+  for (const candidate of [texts.join(''), texts[texts.length - 1]]) {
+    if (candidate === undefined) continue;
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      /* try the next candidate */
+    }
+  }
+  throw new AiReviewError('INVALID_OUTPUT', 'Model output is not valid JSON');
+}
+
+/**
+ * Claude review: uploads the PDFs/images (Files API), asks with the fixed system prompt and the
+ * findings JSON Schema (structured outputs), streams to `finalMessage()`, and deletes every
+ * uploaded file in `finally`. Refusal / max_tokens / unusable output / deadline → `AiReviewError`;
+ * API and network failures propagate as the SDK's typed errors. Logs ids, status and tokens only.
+ */
+export class AnthropicAiClient implements AiClient {
+  private readonly logger = new Logger(AnthropicAiClient.name);
+
+  constructor(
+    private readonly client: AnthropicLike,
+    private readonly deadlineMs = REVIEW_DEADLINE_MS,
+  ) {}
+
+  /**
+   * Runs the review under one overall deadline: when it passes, every request in flight is aborted
+   * (the signal goes to the uploads and the stream) and the review fails with a retryable
+   * `AiReviewError('TIMEOUT')`. The race guarantees the deadline even if a request ignored the
+   * signal; the uploaded files are still deleted when the aborted run settles.
+   */
+  async review(input: ReviewInput): Promise<ReviewResult> {
+    const controller = new AbortController();
+    const timedOut = () => new AiReviewError('TIMEOUT', `AI review exceeded ${this.deadlineMs} ms`);
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(timedOut());
+      }, this.deadlineMs);
+    });
+    const run = this.run(input, controller.signal);
+    try {
+      return await Promise.race([run, deadline]);
+    } catch (err) {
+      if (controller.signal.aborted) throw timedOut();
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      run.catch(() => undefined); // settled later when the deadline won the race
+    }
+  }
+
+  private async run(input: ReviewInput, signal: AbortSignal): Promise<ReviewResult> {
+    const uploaded: string[] = [];
+    const upload = async (name: string, data: Buffer, type: string): Promise<string> => {
+      // The Pré-Solução arrives as "x.xlsm" but its bytes are the converted PDF.
+      const fileName = type === 'application/pdf' && !/\.pdf$/i.test(name) ? `${name}.pdf` : name;
+      const file = await this.client.files.upload(
+        {
+          file: await toFile(data, uploadName(fileName), { type }),
+          expires_in_seconds: FILE_TTL_SECONDS,
+        },
+        { ...REQUEST_OPTIONS, signal },
+      );
+      uploaded.push(file.id);
+      return file.id;
+    };
+
+    try {
+      const content: BetaContentBlockParam[] = [];
+
+      content.push({
+        type: 'text',
+        text: `Premissas do projeto (${input.premises.length} arquivo(s)):`,
+      });
+      for (const p of input.premises) {
+        const id = await upload(p.name, p.pdf, 'application/pdf');
+        content.push({ type: 'document', source: { type: 'file', file_id: id }, title: p.name });
+      }
+
+      content.push({
+        type: 'text',
+        text: input.attachments.length
+          ? `Anexos de entrada do site (${input.attachments.length} arquivo(s)):`
+          : 'Anexos de entrada do site: nenhum PDF ou imagem no pacote.',
+      });
+      for (const a of input.attachments) {
+        const id = await upload(a.name, a.data, a.mediaType);
+        if (a.kind === 'pdf') {
+          content.push({ type: 'document', source: { type: 'file', file_id: id }, title: a.name });
+        } else {
+          content.push({ type: 'text', text: `Imagem: ${a.name}` });
+          content.push({ type: 'image', source: { type: 'file', file_id: id } });
+        }
+      }
+
+      content.push({
+        type: 'text',
+        text: `Ficha do site:\n<ficha_do_site>\n${input.scopeSheet}\n</ficha_do_site>`,
+      });
+
+      const docId = await upload(input.document.name, input.document.pdf, 'application/pdf');
+      content.push({ type: 'text', text: `Documento do executor (${input.deliverableName}):` });
+      content.push({
+        type: 'document',
+        source: { type: 'file', file_id: docId },
+        title: input.document.name,
+      });
+
+      content.push({
+        type: 'text',
+        text: reviewInstruction(input.deliverableName, input.document.name),
+      });
+
+      this.logger.log(`AI review request: ${uploaded.length} file(s) uploaded`);
+      const stream = this.client.beta.messages.stream(
+        {
+          model: REVIEW_MODEL,
+          max_tokens: REVIEW_MAX_TOKENS,
+          betas: [FALLBACK_BETA],
+          fallbacks: 'default',
+          thinking: { type: 'adaptive' },
+          output_config: {
+            effort: 'high',
+            format: { type: 'json_schema', schema: FINDINGS_JSON_SCHEMA },
+          },
+          system: REVIEW_SYSTEM_PROMPT,
+          messages: [{ role: 'user', content }],
+        },
+        { ...REQUEST_OPTIONS, signal },
+      );
+      const message = await stream.finalMessage();
+      const usage = tokens(message.usage);
+      this.logger.log(
+        `AI review response ${message.id}: model=${message.model} stop=${message.stop_reason} ` +
+          `in=${usage.inputTokens} out=${usage.outputTokens}`,
+      );
+
+      if (message.stop_reason === 'refusal') {
+        const category = message.stop_details?.category ?? 'none';
+        throw new AiReviewError('REFUSAL', `Model declined the review (category: ${category})`);
+      }
+      if (message.stop_reason === 'max_tokens') {
+        throw new AiReviewError('MAX_TOKENS', 'Model output hit max_tokens');
+      }
+      if (message.stop_reason !== 'end_turn') {
+        throw new AiReviewError('STOP_REASON', `Unexpected stop reason: ${message.stop_reason}`);
+      }
+
+      return { parsed: parseFindings(answerJson(message)), model: message.model, ...usage };
+    } finally {
+      // Not tied to the deadline's signal: the files must go even after a timeout.
+      const results = await Promise.allSettled(
+        uploaded.map((id) => this.client.files.delete(id, {}, DELETE_OPTIONS)),
+      );
+      const failed = results.filter((r) => r.status === 'rejected').length;
+      if (failed)
+        this.logger.warn(`AI review: ${failed} uploaded file(s) not deleted (they expire)`);
+    }
+  }
+}
+
+/**
+ * Local/tests double (spec §9): no suggestions when the document name has `SEM_SUGESTOES`, else two
+ * fixed ones (one in the task scope section). `failures` makes the next N calls throw
+ * `AiReviewError`, to exercise the worker's retries.
+ */
+export class FakeAiClient implements AiClient {
+  constructor(public failures = 0) {}
+
+  review(input: ReviewInput): Promise<ReviewResult> {
+    if (this.failures > 0) {
+      this.failures -= 1;
+      return Promise.reject(new AiReviewError('INVALID_OUTPUT', 'Simulated AI failure'));
+    }
+    const none = input.document.name.toUpperCase().includes('SEM_SUGESTOES');
+    const parsed = parseFindings({
+      summary: none
+        ? 'Nenhuma sugestão: o documento segue as premissas e o escopo da tarefa.'
+        : 'Duas sugestões: uma divergência de escopo e uma premissa da BBU.',
+      findings: none
+        ? []
+        : [
+            {
+              severity: 'IMPORTANT',
+              section: 'Escopo da tarefa',
+              location: 'aba Capa, página 1',
+              problem: 'A tarefa pede a instalação de N3500; a capa indica L2600.',
+              premise: null,
+              suggestion: 'Confirme com o escopo vigente e, se for o caso, corrija a capa.',
+            },
+            {
+              severity: 'RECOMMENDED',
+              section: '2. Solução BBU',
+              location: 'aba DIAGRAMA DE RF E BBU, página 6',
+              problem: 'O bayface futuro não tem a legenda de existente, a instalar e swap.',
+              premise: 'Bayface atual e futuro, com legenda de existente, a instalar e swap.',
+              suggestion: 'Incluir a legenda no bayface futuro.',
+            },
+          ],
+    });
+    return Promise.resolve({ parsed, model: 'fake', inputTokens: 0, outputTokens: 0 });
+  }
+}
+
+/**
+ * `AI_REVIEW_DRIVER`: `fake` → the fake; `anthropic` → Claude, and a missing `ANTHROPIC_API_KEY`
+ * is an error (never a silent fake: each fake result would use up the executor's only review);
+ * empty → Claude with a key, the fake without one (local development and tests).
+ */
+export function createAiClient(env: Record<string, string | undefined> = process.env): AiClient {
+  const driver = env.AI_REVIEW_DRIVER?.trim() || '';
+  const key = env.ANTHROPIC_API_KEY?.trim();
+  if (driver === 'fake') return new FakeAiClient();
+  if (driver !== '' && driver !== 'anthropic')
+    throw new Error(`Unknown AI_REVIEW_DRIVER "${driver}" (use anthropic or fake)`);
+  if (!key) {
+    if (driver === 'anthropic')
+      throw new Error('AI_REVIEW_DRIVER=anthropic needs ANTHROPIC_API_KEY (it is empty)');
+    return new FakeAiClient();
+  }
+  return new AnthropicAiClient(new Anthropic({ apiKey: key }));
+}

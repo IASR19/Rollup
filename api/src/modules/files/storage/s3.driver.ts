@@ -127,6 +127,14 @@ export class S3StorageDriver implements StorageDriver {
     }
   }
 
+  async getObject(key: string) {
+    const res = await this.client.send(
+      new GetObjectCommand({ Bucket: this.config.bucket, Key: key }),
+    );
+    if (!res.Body) throw new Error('Storage returned an empty body');
+    return Buffer.from(await res.Body.transformToByteArray());
+  }
+
   presignDownload(key: string, fileName: string, contentType: string, expiresSeconds: number) {
     return getSignedUrl(
       this.client,

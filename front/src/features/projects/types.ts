@@ -68,6 +68,8 @@ export interface PipelineItem {
   slaBusinessDays: number;
   /** Paid to the executor per client-approved document, in cents (admin only; 0 = not set). */
   priceCents?: number;
+  /** AI pre-review of this document (only meaningful for PRE-SOLUCAO and PPI). */
+  aiReviewEnabled?: boolean;
 }
 
 export interface ProjectSummary {
@@ -87,6 +89,8 @@ export interface ProjectSummary {
 }
 
 export interface ProjectDetail extends ProjectSummary {
+  /** Report sheets the AI pre-review reads; a trailing * matches by prefix. */
+  aiReportSheets?: string[];
   pipeline: PipelineItem[];
   targets: { id: string; month: string; siteCount: number }[];
   rejectionCategories: { id: string; label: string; active: boolean }[];

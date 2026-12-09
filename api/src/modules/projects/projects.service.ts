@@ -9,6 +9,7 @@ import {
   ResourceNotFoundException,
 } from '../../common/exceptions';
 import { isUniqueViolation, withTransaction } from '../../shared/helpers/transaction';
+import { AI_REVIEW_EXTENSIONS } from '../ai-reviews/ai-reviews.service';
 import { AuditService } from '../audit/audit.service';
 import { DeliverableType } from '../catalog/entities/catalog.entities';
 import {
@@ -53,6 +54,7 @@ function projectView(p: Project) {
     active: p.active,
     dependencyTrigger: p.dependencyTrigger,
     notes: p.notes,
+    aiReportSheets: p.aiReportSheets,
     createdAt: p.createdAt,
   };
 }
@@ -140,6 +142,7 @@ export class ProjectsService {
       position: r.position,
       slaBusinessDays: r.slaBusinessDays,
       priceCents: r.priceCents,
+      aiReviewEnabled: r.aiReviewEnabled,
     }));
   }
 
@@ -199,6 +202,7 @@ export class ProjectsService {
       'active',
       'dependencyTrigger',
       'notes',
+      'aiReportSheets',
     ] as const) {
       if (dto[key] !== undefined) (patch as Record<string, unknown>)[key] = dto[key];
     }
@@ -239,6 +243,7 @@ export class ProjectsService {
             t: i.deliverableTypeId,
             sla: i.slaBusinessDays,
             price: i.priceCents,
+            ai: i.aiReviewEnabled,
           })),
         },
         manager,
@@ -306,6 +311,7 @@ export class ProjectsService {
           position: 1000 + i,
           slaBusinessDays: item.slaBusinessDays,
           ...(item.priceCents !== undefined && { priceCents: item.priceCents }),
+          ...(item.aiReviewEnabled !== undefined && { aiReviewEnabled: item.aiReviewEnabled }),
         });
       else
         await repo.insert({
@@ -314,6 +320,14 @@ export class ProjectsService {
           position: 1000 + i,
           slaBusinessDays: item.slaBusinessDays,
           priceCents: item.priceCents ?? 0,
+          // Born on for the analysed documents (spec §6.1); harmless without premises (the gate
+          // also requires them).
+          aiReviewEnabled:
+            item.aiReviewEnabled ??
+            Object.hasOwn(
+              AI_REVIEW_EXTENSIONS,
+              types.find((t) => t.id === item.deliverableTypeId)?.code ?? '',
+            ),
         });
     }
     await manager.query(

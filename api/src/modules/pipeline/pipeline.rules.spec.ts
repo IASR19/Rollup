@@ -27,6 +27,8 @@ function ctx(over: Partial<TransitionContext> = {}): TransitionContext {
     dependencyTrigger: 'INTERNAL_APPROVAL',
     hasSubmissionForRevision: false,
     deliveryReleased: true,
+    aiReviewRequired: false,
+    aiReviewStatus: null,
     ...over,
   };
 }
@@ -241,6 +243,132 @@ describe('pipeline rules', () => {
         A.APPROVE,
         A.REJECT,
       ]);
+    });
+  });
+
+  describe('AI pre-review gate', () => {
+    const inProgress = (over: Partial<TransitionContext> = {}) =>
+      ctx({ state: S.IN_PROGRESS, hasSubmissionForRevision: true, ...over });
+
+    it.each([null, 'QUEUED', 'PROCESSING', 'FAILED'] as const)(
+      'blocks DELIVER while the AI review is %s',
+      (aiReviewStatus) => {
+        for (const actor of [partner, admin]) {
+          expect(
+            evaluateTransition(
+              A.DELIVER,
+              inProgress({ aiReviewRequired: true, aiReviewStatus }),
+              actor,
+            ),
+          ).toMatchObject({ ok: false, code: 'AI_REVIEW_REQUIRED' });
+        }
+      },
+    );
+
+    it('uses a specific message when the AI review failed', () => {
+      const res = evaluateTransition(
+        A.DELIVER,
+        inProgress({ aiReviewRequired: true, aiReviewStatus: 'FAILED' }),
+        partner,
+      );
+      expect(res).toMatchObject({
+        message: 'A pré-revisão da IA falhou. Aguarde a equipe Rollup liberar a entrega.',
+      });
+      const pending = evaluateTransition(
+        A.DELIVER,
+        inProgress({ aiReviewRequired: true, aiReviewStatus: null }),
+        partner,
+      );
+      expect(pending).toMatchObject({
+        message: 'Antes de entregar, peça a pré-revisão da IA e aguarde o resultado.',
+      });
+    });
+
+    it.each(['DONE', 'WAIVED'] as const)('allows DELIVER when the AI review is %s', (status) => {
+      expect(
+        evaluateTransition(
+          A.DELIVER,
+          inProgress({ aiReviewRequired: true, aiReviewStatus: status }),
+          partner,
+        ),
+      ).toMatchObject({ ok: true });
+    });
+
+    it('allows DELIVER when the AI review is not required', () => {
+      expect(
+        evaluateTransition(
+          A.DELIVER,
+          inProgress({ aiReviewRequired: false, aiReviewStatus: null }),
+          partner,
+        ),
+      ).toMatchObject({ ok: true });
+    });
+
+    it('still lists DELIVER while the gate is pending (shown disabled), but refuses it', () => {
+      for (const aiReviewStatus of [null, 'QUEUED', 'PROCESSING', 'FAILED'] as const) {
+        const pending = inProgress({ aiReviewRequired: true, aiReviewStatus });
+        for (const actor of [partner, admin]) {
+          expect(availableActions(pending, actor)).toContain(A.DELIVER);
+          expect(evaluateTransition(A.DELIVER, pending, actor)).toMatchObject({
+            ok: false,
+            code: 'AI_REVIEW_REQUIRED',
+          });
+        }
+      }
+      // Neither listed for someone who may not deliver at all.
+      const pending = inProgress({ aiReviewRequired: true, aiReviewStatus: null });
+      expect(availableActions(pending, otherPartner)).not.toContain(A.DELIVER);
+      expect(availableActions({ ...pending, deliveryReleased: false }, partner)).not.toContain(
+        A.DELIVER,
+      );
+    });
+
+    it('an unreadable file: the executor is told to upload another file and ask again', () => {
+      const res = evaluateTransition(
+        A.DELIVER,
+        inProgress({
+          aiReviewRequired: true,
+          aiReviewStatus: 'FAILED',
+          aiReviewErrorCode: 'FILE_UNREADABLE',
+        }),
+        partner,
+      );
+      expect(res).toMatchObject({
+        code: 'AI_REVIEW_REQUIRED',
+        message:
+          'A pré-revisão da IA não conseguiu ler o arquivo. Envie outro arquivo e peça a pré-revisão de novo.',
+      });
+      for (const aiReviewErrorCode of ['AI_ERROR', 'INTERNAL', 'TIMEOUT'])
+        expect(
+          evaluateTransition(
+            A.DELIVER,
+            inProgress({ aiReviewRequired: true, aiReviewStatus: 'FAILED', aiReviewErrorCode }),
+            partner,
+          ),
+        ).toMatchObject({
+          message: 'A pré-revisão da IA falhou. Aguarde a equipe Rollup liberar a entrega.',
+        });
+    });
+
+    it('checks release first, then the AI review, then the submission', () => {
+      const base = {
+        state: S.IN_PROGRESS,
+        aiReviewRequired: true,
+        aiReviewStatus: null,
+      } as const;
+      expect(
+        evaluateTransition(A.DELIVER, ctx({ ...base, deliveryReleased: false }), partner),
+      ).toMatchObject({ code: 'DELIVERY_NOT_RELEASED' });
+      expect(
+        evaluateTransition(A.DELIVER, ctx({ ...base, hasSubmissionForRevision: false }), partner),
+      ).toMatchObject({ code: 'AI_REVIEW_REQUIRED' });
+      expect(
+        evaluateTransition(
+          A.DELIVER,
+          ctx({ ...base, aiReviewStatus: 'DONE', hasSubmissionForRevision: false }),
+          partner,
+        ),
+      ).toMatchObject({ code: 'SUBMISSION_REQUIRED' });
     });
   });
 

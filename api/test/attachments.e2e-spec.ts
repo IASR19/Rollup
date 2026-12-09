@@ -121,4 +121,43 @@ describe('Input package: attachment fields and task attachments (e2e)', () => {
       200,
     );
   });
+  it('premises: only admin uploads PDFs; listed for admin and PMO; partner refused; removable', async () => {
+    const project = await createProject(ctx);
+    const admin = http(ctx.app, ctx.admin);
+    const target = { purpose: 'PREMISES', projectId: project.id };
+
+    const up = await uploadSmall(ctx, ctx.admin, target, 'premissas.pdf', Buffer.from('pdf'));
+    expect(up.status).toBe(200);
+    expect(up.body.kind).toBe('PREMISES');
+
+    const list = await admin.get(`/projects/${project.id}/premises`).expect(200);
+    expect((list.body as any[]).map((f) => f.originalName)).toEqual(['premissas.pdf']);
+    const pmo = await userSession(ctx, UserRole.PMO);
+    await http(ctx.app, pmo.session).get(`/projects/${project.id}/premises`).expect(200);
+    await http(ctx.app, pmo.session).get(`/files/${up.body.id}/download`).expect(200);
+
+    const bad = await admin
+      .post('/files/uploads')
+      .send({ ...target, fileName: 'premissas.xlsm', size: 3 });
+    expect(bad.status).toBe(400);
+    expect(bad.body.errorCode).toBe('FILE_TYPE_NOT_ALLOWED');
+
+    const partner = await createPartner(ctx);
+    const p = await userSession(ctx, UserRole.PARTNER, partner.id);
+    expect(
+      (
+        await http(ctx.app, p.session)
+          .post('/files/uploads')
+          .send({ ...target, fileName: 'x.pdf', size: 3 })
+      ).status,
+    ).toBe(403);
+    expect((await http(ctx.app, p.session).get(`/files/${up.body.id}/download`)).status).toBe(404);
+    expect((await http(ctx.app, p.session).get(`/projects/${project.id}/premises`)).status).toBe(
+      403,
+    );
+
+    await admin.delete(`/files/${up.body.id}`).expect(204);
+    const after = await admin.get(`/projects/${project.id}/premises`).expect(200);
+    expect(after.body).toEqual([]);
+  });
 });

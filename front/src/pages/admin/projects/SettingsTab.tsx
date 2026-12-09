@@ -1,17 +1,21 @@
 import { Box, Button, IconButton, OutlinedInput } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowDown, ArrowUp, Plus, Trash2, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 
 import { useArea } from '@/context/area';
+import { uploadFile } from '@/features/activities/upload';
+import { formatBytes } from '@/features/activities/types';
+import { parseSheetList } from '@/features/ai-review/format';
+import { aiReviewKeys, usePremises } from '@/features/ai-review/queries';
 import { projectKeys, useDeliverableTypes } from '@/features/projects/queries';
 import type { DeliverableTypeItem, ProjectDetail } from '@/features/projects/types';
 import { suggestDocumentCode } from '@/lib/document-code';
 import { formatInt, formatMonth, moneyInputValue, parseMoney } from '@/lib/format';
 import { api, ApiError, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
-import { CheckLine, SelectInput, TextInput } from '@/shared/ui/Fields';
+import { CheckLine, SelectInput, TextArea, TextInput } from '@/shared/ui/Fields';
 import { ActionBar, Panel, PanelBody, PanelHead, TwoCol } from '@/shared/ui/Layout';
 import { useToast } from '@/shared/ui/Toast';
 import { tokens } from '@/theme/tokens';
@@ -258,7 +262,16 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
               <TextInput
                 label="Código"
                 value={custom.code}
-                onValueChange={(v) => setCustom((c) => ({ ...c, code: v.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20), codeTouched: true }))}
+                onValueChange={(v) =>
+                  setCustom((c) => ({
+                    ...c,
+                    code: v
+                      .toUpperCase()
+                      .replace(/[^A-Z0-9-]/g, '')
+                      .slice(0, 20),
+                    codeTouched: true,
+                  }))
+                }
                 error={customFe?.code?.[0] ?? null}
                 help="Vai no nome do arquivo"
                 inputProps={{ maxLength: 20 }}
@@ -274,11 +287,140 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
             </Box>
           </Box>
         )}
-        <Note tone="yellow">Ao salvar, cada documento incluído é criado em todos os sites. Um documento digitado também entra no catálogo, para ser usado em outros projetos. Só sai do pipeline um documento que nenhum site começou a produzir.</Note>
+        <Note tone="yellow">
+          Ao salvar, cada documento incluído é criado em todos os sites. Um documento digitado também entra no catálogo, para ser usado em outros projetos. Só sai do pipeline um
+          documento que nenhum site começou a produzir.
+        </Note>
         {save.isError && <Note tone="red">{errorMessage(save.error)}</Note>}
         <ActionBar sx={{ pt: 0 }}>
           <Button variant="cta" onClick={() => save.mutate()} disabled={save.isPending || invalid || !items.length}>
             {save.isPending ? 'Salvando' : 'Salvar pipeline'}
+          </Button>
+        </ActionBar>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+/** Documents that can have the AI pre-review (by deliverable type code). */
+const AI_CODES = ['PRE-SOLUCAO', 'PPI'];
+
+function AiReviewPanel({ project }: { project: ProjectDetail }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const apply = useSaveProject(project.id);
+  const premises = usePremises(project.id);
+  const input = useRef<HTMLInputElement>(null);
+  const eligible = project.pipeline.filter((p) => AI_CODES.includes(p.code));
+  // Only the admin's unsaved changes: the rest follows the server (the first premises turn the
+  // Pré-Solução/PPI on, so the toggles must reflect the refreshed project).
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const isOn = (p: (typeof eligible)[number]) => overrides[p.id] ?? Boolean(p.aiReviewEnabled);
+  const [sheets, setSheets] = useState((project.aiReportSheets ?? []).join('\n'));
+  const parsed = parseSheetList(sheets);
+  const refreshPremises = () => qc.invalidateQueries({ queryKey: aiReviewKeys.premises(project.id) });
+  const upload = useMutation({
+    mutationFn: (file: File) => uploadFile(file, { purpose: 'PREMISES', projectId: project.id }),
+    onSuccess: async () => {
+      await Promise.all([refreshPremises(), qc.invalidateQueries({ queryKey: projectKeys.detail(project.id) })]);
+      toast('Premissas enviadas.');
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api.delete(`/files/${id}`),
+    onSuccess: async () => {
+      await refreshPremises();
+      toast('Premissa removida.');
+    },
+  });
+  const changedToggle = eligible.some((p) => isOn(p) !== Boolean(p.aiReviewEnabled));
+  const changedSheets = parsed.join('\n') !== (project.aiReportSheets ?? []).join('\n');
+  const save = useMutation({
+    mutationFn: async () => {
+      let data: ProjectDetail | undefined;
+      if (changedToggle)
+        data = await api.put<ProjectDetail>(`/projects/${project.id}/pipeline`, {
+          items: project.pipeline.map((p) => ({
+            deliverableTypeId: p.deliverableTypeId,
+            slaBusinessDays: p.slaBusinessDays,
+            priceCents: p.priceCents ?? 0,
+            ...(AI_CODES.includes(p.code) && { aiReviewEnabled: isOn(p) }),
+          })),
+        });
+      if (changedSheets) data = await api.patch<ProjectDetail>(`/projects/${project.id}`, { aiReportSheets: parsed });
+      return data;
+    },
+    onSuccess: async (data) => {
+      if (data) await apply(data);
+      setOverrides({});
+      toast('Pré-revisão da IA salva.');
+    },
+  });
+  const anyOn = eligible.some(isOn);
+  const noPremises = !premises.isLoading && (premises.data?.length ?? 0) === 0;
+  return (
+    <Panel>
+      <PanelHead
+        title="Pré-revisão da IA"
+        subtitle="O executor pede a pré-revisão da Pré-Solução ou do PPI contra as premissas Huawei do projeto antes de entregar. Só é exigida com o interruptor ligado e ao menos uma premissa cadastrada. A primeira premissa enviada liga a Pré-Solução e o PPI; depois disso, o que você desligar fica desligado."
+      />
+      <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        <Box sx={{ fontSize: 13, fontWeight: 600, color: tokens.ink }}>Premissas (PDF)</Box>
+        {premises.data?.map((f) => (
+          <Box key={f.id} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, py: 0.5, borderBottom: `1px solid ${tokens.lineSoft}` }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Box component="span" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
+                {f.name}
+              </Box>
+              <Box component="span" sx={{ color: tokens.muted, fontSize: 13 }}>
+                {' '}
+                · {formatBytes(f.sizeBytes)}
+              </Box>
+            </Box>
+            <IconButton size="small" aria-label={`Excluir premissa ${f.name}`} disabled={remove.isPending} onClick={() => remove.mutate(f.id)}>
+              <Trash2 size={16} />
+            </IconButton>
+          </Box>
+        ))}
+        {noPremises && <Box sx={{ fontSize: 13, color: tokens.muted }}>Nenhuma premissa enviada.</Box>}
+        <input
+          ref={input}
+          type="file"
+          accept="application/pdf,.pdf"
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) upload.mutate(file);
+          }}
+        />
+        <Box>
+          <Button variant="outline" startIcon={<Upload />} disabled={upload.isPending} onClick={() => input.current?.click()}>
+            {upload.isPending ? 'Enviando' : 'Enviar premissas (PDF)'}
+          </Button>
+        </Box>
+        {(upload.isError || remove.isError) && <Note tone="red">{errorMessage(upload.error ?? remove.error)}</Note>}
+
+        <Box sx={{ fontSize: 13, fontWeight: 600, color: tokens.ink, mt: 1 }}>Documentos com pré-revisão</Box>
+        {eligible.length === 0 && <Box sx={{ fontSize: 13, color: tokens.muted }}>O pipeline não tem Pré-Solução nem PPI.</Box>}
+        {eligible.map((p) => (
+          <CheckLine key={p.id} checked={isOn(p)} onChange={(v) => setOverrides((m) => ({ ...m, [p.id]: v }))}>
+            Pré-revisão da IA · {p.name}
+          </CheckLine>
+        ))}
+        {anyOn && noPremises && <Note tone="yellow">Sem premissas cadastradas, a pré-revisão não é exigida.</Note>}
+
+        <TextArea
+          label="Abas do relatório da Pré-Solução"
+          help="Uma aba por linha. Um * no fim vale como prefixo (ex.: GABINETE*). Maiúsculas não importam."
+          rows={6}
+          value={sheets}
+          onValueChange={setSheets}
+        />
+        {save.isError && <Note tone="red">{errorMessage(save.error)}</Note>}
+        <ActionBar sx={{ pt: 0 }}>
+          <Button variant="cta" onClick={() => save.mutate()} disabled={save.isPending || parsed.length === 0 || (!changedToggle && !changedSheets)}>
+            {save.isPending ? 'Salvando' : 'Salvar pré-revisão'}
           </Button>
         </ActionBar>
       </PanelBody>
@@ -468,6 +610,7 @@ export default function SettingsTab() {
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
         <DataPanel key={project.id} project={project} />
         <PipelinePanel key={`p-${project.pipeline.map((p) => p.id).join()}`} project={project} />
+        <AiReviewPanel key={`ai-${project.id}-${project.pipeline.map((p) => p.id).join()}`} project={project} />
       </Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
         <TargetsPanel project={project} />

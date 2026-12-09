@@ -18,6 +18,8 @@ export interface StorageDriver {
   abortMultipart(key: string, uploadId: string): Promise<void>;
   /** Object size in bytes, or null when it does not exist. */
   head(key: string): Promise<number | null>;
+  /** Whole object in memory (analysis worker only). Throws when it does not exist. */
+  getObject(key: string): Promise<Buffer>;
   presignDownload(
     key: string,
     fileName: string,

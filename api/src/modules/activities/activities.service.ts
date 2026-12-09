@@ -12,6 +12,7 @@ import {
 import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { todaySaoPaulo } from '../../shared/helpers/business-days';
 import { withTransaction } from '../../shared/helpers/transaction';
+import { AiReviewsService } from '../ai-reviews/ai-reviews.service';
 import { AuditService } from '../audit/audit.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { FileKind } from '../files/entities/stored-file.entity';
@@ -21,6 +22,7 @@ import {
   ACTION_LABEL,
   ActivityState,
   Actor,
+  AiReviewStatus,
   availableActions,
   DependencyTriggerValue,
   evaluateTransition,
@@ -86,6 +88,9 @@ interface CardRow {
   delivery_released_at: Date | null;
   delivery_release_source: 'AUTO' | 'MANUAL' | null;
   first_delivered_at: Date | null;
+  ai_review_required: boolean;
+  ai_review_status: AiReviewStatus | null;
+  ai_review_error_code: string | null;
 }
 
 interface EventRow {
@@ -120,13 +125,16 @@ const CARD_SELECT = (todayParam: string) => `
          s.input_package_ready_at IS NOT NULL AS package_ready,
          prev.state AS prev_state, prev.name AS prev_name,
          EXISTS (SELECT 1 FROM files f WHERE f.activity_id = a.id AND f.revision = a.revision AND f.kind = 'SUBMISSION'
-                   AND f.status = 'READY' AND f.deleted_at IS NULL) AS has_submission
+                   AND f.status = 'READY' AND f.deleted_at IS NULL) AS has_submission,
+         ${AiReviewsService.isRequiredSql} AS ai_review_required,
+         ar.status::text AS ai_review_status, ar.error_code AS ai_review_error_code
     FROM activities a
     JOIN sites s ON s.id = a.site_id AND s.deleted_at IS NULL
     JOIN projects pr ON pr.id = a.project_id
     JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
     JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
     LEFT JOIN partners pa ON pa.id = a.partner_id
+    LEFT JOIN ai_reviews ar ON ar.activity_id = a.id
     LEFT JOIN LATERAL (
       SELECT a2.state, dt2.name FROM activities a2
         JOIN project_deliverables pd2 ON pd2.id = a2.project_deliverable_id
@@ -134,6 +142,15 @@ const CARD_SELECT = (todayParam: string) => `
        WHERE a2.site_id = a.site_id AND a2.deleted_at IS NULL AND pd2.position < pd.position
          AND a2.state <> 'NOT_APPLICABLE'
        ORDER BY pd2.position DESC LIMIT 1) prev ON true`;
+
+/** `data` of a STATE event: the new revision of a rework, the origin of a system action. */
+function eventData(newRevision: number | null, source: string | undefined) {
+  const data = {
+    ...(newRevision !== null && { newRevision }),
+    ...(source && { source }),
+  };
+  return Object.keys(data).length ? data : null;
+}
 
 /** Who is acting, for the pipeline rules. */
 export function actorOf(user: ClsUser): Actor {
@@ -156,6 +173,9 @@ function contextOf(r: CardRow): TransitionContext {
     dependencyTrigger: r.dependency_trigger,
     hasSubmissionForRevision: r.has_submission,
     deliveryReleased: r.delivery_released_at !== null,
+    aiReviewRequired: r.ai_review_required,
+    aiReviewStatus: r.ai_review_status,
+    aiReviewErrorCode: r.ai_review_error_code,
   };
 }
 
@@ -170,6 +190,7 @@ export class ActivitiesService {
     private readonly catalog: CatalogService,
     private readonly reviews: ReviewsService,
     private readonly notifications: NotificationsService,
+    private readonly aiReviews: AiReviewsService,
   ) {}
 
   /** A card as the given user may see it (partners: nickname of confidential projects, no client). */
@@ -500,6 +521,12 @@ export class ActivitiesService {
         scopeDetail: hide(work?.scope_detail ?? null),
         towerOwner: hide(work?.tower_owner ?? null),
       },
+      // AI pre-review gate of the first delivery (details and findings: GET :id/ai-review).
+      aiReview: {
+        required: row.ai_review_required,
+        status: row.ai_review_status,
+        errorCode: row.ai_review_error_code,
+      },
       // The rest of the site pipeline (state only) so the partner knows what comes before/after.
       pipeline: pipeline.map((p) => ({
         id: p.id,
@@ -556,7 +583,24 @@ export class ActivitiesService {
     };
   }
 
-  async transition(id: string, dto: TransitionDto, user: ClsUser) {
+  /**
+   * Applies a pipeline action. `opts.source` marks an action taken by the system on the user's
+   * behalf (the AI pre-review's automatic delivery) in the event history. `opts.precondition`
+   * runs inside the transaction, under the task's row lock, before the rules: throwing there
+   * cancels the action (the automatic delivery re-checks the executor and the analysed file).
+   */
+  async transition(
+    id: string,
+    dto: TransitionDto,
+    user: ClsUser,
+    opts: {
+      source?: 'AI_REVIEW';
+      precondition?: (manager: EntityManager) => Promise<void>;
+    } = {},
+  ) {
+    // A stuck pre-review is failed (TIMEOUT) before the gate is read; committed on its own, so it
+    // holds even when the delivery is refused.
+    if (dto.action === TransitionAction.DELIVER) await this.aiReviews.expire(id);
     const outbox: Outbox = [];
     const result = await withTransaction(this.ds, async (manager) => {
       const row = await this.loadCard(id, user, manager, true);
@@ -566,6 +610,7 @@ export class ActivitiesService {
           `Esta atividade mudou para "${STATE_LABEL[row.state]}" enquanto você olhava. Atualize a tela.`,
           { state: row.state },
         );
+      await opts.precondition?.(manager);
       if (dto.rejectionCategoryId) {
         const ok: unknown[] = await manager.query(
           `SELECT 1 FROM rejection_categories WHERE id = $1 AND project_id = $2 AND deleted_at IS NULL`,
@@ -635,7 +680,7 @@ export class ActivitiesService {
           dto.action,
           dto.reason ?? null,
           dto.rejectionCategoryId ?? null,
-          res.revisionIncrement ? { newRevision: row.revision + 1 } : null,
+          eventData(res.revisionIncrement ? row.revision + 1 : null, opts.source),
           user.id,
         ],
       );

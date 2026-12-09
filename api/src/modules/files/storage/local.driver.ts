@@ -129,6 +129,10 @@ export class LocalStorageDriver implements StorageDriver {
     return createReadStream(this.path(key));
   }
 
+  getObject(key: string) {
+    return fs.readFile(this.path(key));
+  }
+
   async head(key: string) {
     try {
       return (await fs.stat(this.path(key))).size;

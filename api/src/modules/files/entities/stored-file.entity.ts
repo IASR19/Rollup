@@ -2,7 +2,7 @@ import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { Activity } from '../../activities/entities/activity.entities';
-import { AttachmentField } from '../../projects/entities/project.entities';
+import { AttachmentField, Project } from '../../projects/entities/project.entities';
 import { Site } from '../../sites/entities/site.entity';
 
 export enum FileKind {
@@ -12,6 +12,8 @@ export enum FileKind {
   SUBMISSION = 'SUBMISSION',
   /** Reviewer's marked-up file attached to a review. */
   REVIEW_ATTACHMENT = 'REVIEW_ATTACHMENT',
+  /** Premises document of a project (admin), used by the AI pre-review. */
+  PREMISES = 'PREMISES',
 }
 
 export enum FileStatus {
@@ -32,6 +34,10 @@ export enum FileStatus {
   'CHK_files_submission',
   `kind <> 'SUBMISSION' OR (activity_id IS NOT NULL AND revision IS NOT NULL)`,
 )
+@Check(
+  'CHK_files_scope',
+  `(kind = 'PREMISES' AND project_id IS NOT NULL AND site_id IS NULL) OR (kind <> 'PREMISES' AND site_id IS NOT NULL)`,
+)
 export class StoredFile extends BaseEntity {
   @Column({ type: 'enum', enum: FileKind, enumName: 'file_kind' })
   kind: FileKind;
@@ -44,12 +50,21 @@ export class StoredFile extends BaseEntity {
   })
   status: FileStatus;
 
-  @Column({ name: 'site_id', type: 'uuid' })
-  siteId: string;
+  /** Null only for PREMISES files, which belong to a project instead of a site. */
+  @Column({ name: 'site_id', type: 'uuid', nullable: true })
+  siteId: string | null;
 
-  @ManyToOne(() => Site, { onDelete: 'RESTRICT' })
+  @ManyToOne(() => Site, { onDelete: 'RESTRICT', nullable: true })
   @JoinColumn({ name: 'site_id' })
-  site?: Site;
+  site?: Site | null;
+
+  /** Set only for PREMISES files. */
+  @Column({ name: 'project_id', type: 'uuid', nullable: true })
+  projectId: string | null;
+
+  @ManyToOne(() => Project, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'project_id' })
+  project?: Project | null;
 
   @Column({ name: 'activity_id', type: 'uuid', nullable: true })
   activityId: string | null;
