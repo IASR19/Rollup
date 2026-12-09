@@ -42,13 +42,16 @@ Pré-requisitos: Node 22+, PostgreSQL (nativo), Docker (só a partir da fase 3, 
 
 | Perfil | E-mail | Senha |
 |---|---|---|
-| Administrador | admin@rollup.local | Admin12345 |
+| Superadmin | admin@rollup.local | Admin12345 |
+| Administrador | admin2@rollup.local | Admin12345 |
 | PMO | pmo@rollup.local | Pmo12345678 |
 | Parceiro — Vértice Projetos | diego@vertice.local, lia@vertice.local | Parceiro123 |
 | Parceiro — Norte Sinal Engenharia | rafael@nortesinal.local | Parceiro123 |
 | Parceiro — Helena Duarte (PJ) | helena@duarte.local | Parceiro123 |
 
 O seed só roda contra banco em `localhost`.
+
+O **superadmin** é um administrador com três poderes a mais: a Gestão de IA, as opções de pré-revisão da IA no Catálogo e a criação de projetos. Só um superadmin marca ou desmarca outro (e só em contas de administrador). O primeiro vem da migration `SuperAdmin` (em produção) ou do `bootstrap-admin`. Veja a decisão I103 em `docs/DECISOES.md`.
 
 ## Testes
 

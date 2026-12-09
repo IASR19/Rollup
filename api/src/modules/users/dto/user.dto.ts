@@ -39,6 +39,11 @@ export class CreateUserDto {
   @ValidateIf((_, v) => v !== null)
   @IsUUID('4', { message: 'Parceiro inválido.' })
   partnerId?: string | null;
+
+  /** Superadmin (AI management and project creation): ADMIN only, set only by a superadmin. */
+  @IsOptional()
+  @IsBoolean()
+  superAdmin?: boolean;
 }
 
 export class UpdateUserDto {
@@ -61,6 +66,11 @@ export class UpdateUserDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  /** Superadmin (AI management and project creation): ADMIN only, set only by a superadmin. */
+  @IsOptional()
+  @IsBoolean()
+  superAdmin?: boolean;
 }
 
 /** Admin sets a new password for a user (sessions and pending links are revoked). */

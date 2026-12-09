@@ -16,6 +16,14 @@ export const RequirePermissions = (...permissions: Permission[]) =>
 /** Explicit ADMIN-only marker (same as no decorator; documents intent). */
 export const RequireAdmin = () => SetMetadata(PERMISSIONS_KEY, null);
 
+export const SUPER_ADMIN_KEY = 'superAdmin';
+
+/**
+ * Only a superadmin (an ADMIN flagged `is_super_admin`): the AI management and the creation
+ * of projects. Checked on top of the route's permissions, so other admins get 403.
+ */
+export const RequireSuperAdmin = () => SetMetadata(SUPER_ADMIN_KEY, true);
+
 export const CurrentUser = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): ClsUser => {
     return ctx.switchToHttp().getRequest<{ user: ClsUser }>().user;

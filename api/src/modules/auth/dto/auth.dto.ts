@@ -23,6 +23,8 @@ export class SessionUserDto {
   email: string;
   role: string;
   partner: { id: string; name: string } | null;
+  /** An ADMIN flagged as superadmin: manages the AI and creates projects. */
+  superAdmin: boolean;
   /** The password was set by the admin: the app sends the person to "Trocar senha". */
   mustChangePassword: boolean;
   /** The guided tour already opened once for this person (it opens by itself only the first time). */

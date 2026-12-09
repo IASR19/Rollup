@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
+import { useAuth } from '@/context/AuthContext';
 import { useArea } from '@/context/area';
 import { parseSheetList } from '@/features/ai-review/format';
 import { useDeliverableTypes, useScopes } from '@/features/projects/queries';
@@ -26,6 +27,9 @@ const AI_EXTENSIONS = ['pdf', 'xlsx', 'xlsm'] as const;
 function CatalogDialog({ editing, onClose }: { editing: Editing; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const { user } = useAuth();
+  // The AI settings of a type are part of the AI management: the superadmin's alone.
+  const manageAi = editing.kind === 'type' && !!user?.superAdmin;
   const item = editing.item;
   const typeItem = editing.kind === 'type' ? editing.item : null;
   const [name, setName] = useState(item?.name ?? '');
@@ -38,12 +42,15 @@ function CatalogDialog({ editing, onClose }: { editing: Editing; onClose: () => 
   const [confirm, setConfirm] = useState<'on' | 'off' | null>(null);
   const [impact, setImpact] = useState<{ projects: number; openTasks: number } | null>(null);
   const base = editing.kind === 'scope' ? '/catalog/scopes' : '/catalog/deliverable-types';
-  const aiBody = () => ({
-    aiReviewCapable: aiCapable,
-    aiFileExtensions: aiExtensions,
-    aiReportSheets: parseSheetList(aiSheets),
-    aiDocumentDescription: aiDescription.trim() || null,
-  });
+  const aiBody = () =>
+    manageAi
+      ? {
+          aiReviewCapable: aiCapable,
+          aiFileExtensions: aiExtensions,
+          aiReportSheets: parseSheetList(aiSheets),
+          aiDocumentDescription: aiDescription.trim() || null,
+        }
+      : {};
   const save = useMutation({
     mutationFn: () => {
       if (item) return api.patch(`${base}/${item.id}`, editing.kind === 'type' ? { name, active, ...aiBody() } : { name, active });
@@ -65,7 +72,7 @@ function CatalogDialog({ editing, onClose }: { editing: Editing; onClose: () => 
   // Turning the capability on needs the impact first; off only needs the warning.
   const submit = useMutation({
     mutationFn: async () => {
-      if (typeItem && aiCapable !== typeItem.aiReviewCapable) {
+      if (manageAi && typeItem && aiCapable !== typeItem.aiReviewCapable) {
         if (aiCapable) setImpact(await api.get<{ projects: number; openTasks: number }>(`/catalog/deliverable-types/${typeItem.id}/ai-impact`));
         setConfirm(aiCapable ? 'on' : 'off');
         return;
@@ -86,7 +93,7 @@ function CatalogDialog({ editing, onClose }: { editing: Editing; onClose: () => 
         error={(save.isError && !fe ? save.error : null) ?? (submit.isError ? submit.error : null)}
         submitLabel="Salvar"
         submitDisabled={!name || (editing.kind === 'type' && !item && !code)}
-        maxWidth={editing.kind === 'type' ? 560 : 480}
+        maxWidth={manageAi ? 560 : 480}
       >
         {editing.kind === 'type' && (
           <TextInput
@@ -104,7 +111,7 @@ function CatalogDialog({ editing, onClose }: { editing: Editing; onClose: () => 
             Ativo (inativos deixam de aparecer para novos projetos e importações)
           </CheckLine>
         )}
-        {editing.kind === 'type' && (
+        {manageAi && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.75, pt: 1.5, borderTop: `1px solid ${tokens.lineSoft}` }}>
             <Box sx={{ fontSize: 13, fontWeight: 700, color: tokens.ink }}>Pré-revisão da IA</Box>
             <CheckLine checked={aiCapable} onChange={setAiCapable}>

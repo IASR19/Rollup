@@ -42,8 +42,8 @@ export class UsersController {
   }
 
   @Post()
-  create(@Body() dto: CreateUserDto) {
-    return this.users.create(dto);
+  create(@Body() dto: CreateUserDto, @CurrentUser() actor: ClsUser) {
+    return this.users.create(dto, actor);
   }
 
   @Patch(':id')
@@ -74,7 +74,7 @@ export class UsersController {
 
   @Post(':id/access-link')
   @HttpCode(200)
-  accessLink(@Param('id', ParseUUIDPipe) id: string) {
-    return this.users.issueAccessLink(id);
+  accessLink(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() actor: ClsUser) {
+    return this.users.issueAccessLink(id, actor);
   }
 }

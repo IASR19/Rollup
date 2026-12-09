@@ -31,7 +31,7 @@ const STATUS: Record<UserStatus, { label: string; tone: Tone }> = {
 };
 
 const ROLE_OPTIONS: { value: Role; label: string }[] = [
-  { value: 'ADMIN', label: 'Administrador — acesso total' },
+  { value: 'ADMIN', label: 'Administrador — tudo, menos Gestão de IA e criar projeto' },
   { value: 'PMO', label: 'PMO — somente leitura de painéis e relatórios' },
 ];
 
@@ -40,6 +40,7 @@ interface FormState {
   email: string;
   role: Role | '';
   active: boolean;
+  superAdmin: boolean;
 }
 
 function UserFormDialog({
@@ -63,12 +64,16 @@ function UserFormDialog({
           email: editing.email,
           role: editing.role,
           active: editing.active,
+          superAdmin: editing.superAdmin,
         }
-      : { name: '', email: '', role: '', active: true },
+      : { name: '', email: '', role: '', active: true, superAdmin: false },
   );
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
   const isSelf = editing?.id === me?.id;
   const isExecutor = editing?.role === 'PARTNER';
+  // Only a superadmin grants or removes the flag, never on their own account (the API enforces it too).
+  const canSetSuper = Boolean(me?.superAdmin) && !isSelf && !isExecutor;
+  const superFlag = canSetSuper ? { superAdmin: form.role === 'ADMIN' && form.superAdmin } : {};
 
   const save = useMutation({
     mutationFn: async () => {
@@ -78,6 +83,7 @@ function UserFormDialog({
             name: form.name,
             ...(isExecutor ? {} : { role: form.role }),
             active: form.active,
+            ...superFlag,
           }),
         };
       }
@@ -85,6 +91,7 @@ function UserFormDialog({
         name: form.name,
         email: form.email,
         role: form.role,
+        ...superFlag,
       });
     },
     onSuccess: async (res) => {
@@ -153,6 +160,11 @@ function UserFormDialog({
             error={fieldError(fe, 'role')}
           />
         )}
+        {canSetSuper && form.role === 'ADMIN' && (
+          <CheckLine checked={form.superAdmin} onChange={(v) => set('superAdmin', v)}>
+            Superadmin (também cuida da Gestão de IA e cria projetos)
+          </CheckLine>
+        )}
         {editing && !isSelf && (
           <CheckLine checked={form.active} onChange={(v) => set('active', v)}>
             Usuário ativo (desmarque para bloquear o acesso imediatamente)
@@ -210,7 +222,7 @@ export default function UsersPage() {
       primary: true,
       render: (u) => <CellTitle title={u.name} sub={u.email} />,
     },
-    { key: 'role', header: 'Perfil', render: (u) => ROLE_LABEL[u.role] },
+    { key: 'role', header: 'Perfil', render: (u) => (u.superAdmin ? 'Superadmin' : ROLE_LABEL[u.role]) },
     {
       key: 'status',
       header: 'Situação',
@@ -226,7 +238,9 @@ export default function UsersPage() {
       key: 'actions',
       header: '',
       align: 'right',
-      render: (u) => (
+      render: (u) =>
+        // Only the superadmin changes the superadmin's account (the API refuses the others).
+        u.superAdmin && !me?.superAdmin ? null : (
         <Box sx={{ display: 'flex', gap: 0.75, justifyContent: 'flex-end' }}>
           {u.active && (
             <Button

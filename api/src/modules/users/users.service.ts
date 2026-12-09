@@ -1,13 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcryptjs';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 
 import { CommonErrorCodes } from '../../common/constants/error-codes';
 import {
   BusinessException,
   ConflictException,
   ResourceNotFoundException,
+  UnauthorizedOperationException,
 } from '../../common/exceptions';
 import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { isUniqueViolation, withTransaction } from '../../shared/helpers/transaction';
@@ -44,6 +45,7 @@ function view({ user, hasPassword, locked }: UserRow) {
     name: user.name,
     email: user.email,
     role: user.role,
+    superAdmin: user.superAdmin,
     partner: user.partner ? { id: user.partner.id, name: user.partner.name } : null,
     active: user.active,
     status,
@@ -141,7 +143,23 @@ export class UsersService {
     return partner.id;
   }
 
-  async create(dto: CreateUserDto) {
+  /**
+   * Only a superadmin makes (or unmakes) another superadmin, and only an ADMIN can be one.
+   * `actor` is absent for the internal callers (executor signup, seeds): they never ask for it.
+   */
+  private assertSuperAdminChange(requested: boolean | undefined, role: UserRole, actor?: ClsUser) {
+    if (requested === undefined) return;
+    if (!actor?.superAdmin)
+      throw new UnauthorizedOperationException('Só um superadmin define quem é superadmin.');
+    if (requested && role !== UserRole.ADMIN)
+      throw new BusinessException(
+        CommonErrorCodes.VALIDATION_FAILED,
+        'Só um administrador pode ser superadmin.',
+      );
+  }
+
+  async create(dto: CreateUserDto, actor?: ClsUser) {
+    this.assertSuperAdminChange(dto.superAdmin, dto.role, actor);
     const partnerId = await this.resolvePartner(dto.role, dto.partnerId);
     try {
       const { user, link } = await withTransaction(this.ds, async (manager) => {
@@ -151,6 +169,7 @@ export class UsersService {
             name: dto.name,
             email: dto.email,
             role: dto.role,
+            superAdmin: dto.superAdmin ?? false,
             partnerId,
             active: true,
             passwordHash: null,
@@ -161,7 +180,7 @@ export class UsersService {
           'user.create',
           'user',
           created.id,
-          { role: created.role, partnerId },
+          { role: created.role, partnerId, superAdmin: created.superAdmin },
           manager,
         );
         return { user: created, link: issued };
@@ -178,11 +197,43 @@ export class UsersService {
     }
   }
 
+  /**
+   * A superadmin's account is managed by superadmins only: another admin cannot edit, deactivate,
+   * delete it, set its password nor issue its access link (that would hand over the AI and the
+   * creation of projects).
+   */
+  private assertMayManage(target: User, actor: ClsUser) {
+    if (target.superAdmin && !actor.superAdmin)
+      throw new UnauthorizedOperationException('Só um superadmin altera a conta de um superadmin.');
+  }
+
+  /**
+   * Called before `targetId` stops being an active superadmin (demoted, role changed, deactivated
+   * or deleted). Locks every superadmin row in the same order, so two superadmins removing each
+   * other at the same time run one after the other, and the second one finds no one left.
+   */
+  private async assertSuperAdminLeft(manager: EntityManager, targetId: string) {
+    const supers: { id: string; active: boolean }[] = await manager.query(
+      `SELECT id, active FROM users WHERE is_super_admin AND deleted_at IS NULL ORDER BY id FOR UPDATE`,
+    );
+    if (!supers.some((u) => u.id !== targetId && u.active))
+      throw new BusinessException(
+        CommonErrorCodes.USER_LAST_SUPER_ADMIN,
+        'É preciso manter pelo menos um superadmin ativo.',
+      );
+  }
+
   async update(id: string, dto: UpdateUserDto, actor: ClsUser) {
     const user = await this.users.findOneBy({ id });
     if (!user) throw new ResourceNotFoundException('Usuário');
+    this.assertMayManage(user, actor);
 
-    if (id === actor.id && ((dto.role && dto.role !== user.role) || dto.active === false)) {
+    if (
+      id === actor.id &&
+      ((dto.role && dto.role !== user.role) ||
+        dto.active === false ||
+        (dto.superAdmin !== undefined && dto.superAdmin !== user.superAdmin))
+    ) {
       throw new BusinessException(
         CommonErrorCodes.USER_CANNOT_CHANGE_SELF,
         'Você não pode alterar o próprio perfil nem inativar a própria conta.',
@@ -190,6 +241,9 @@ export class UsersService {
     }
 
     const role = dto.role ?? user.role;
+    this.assertSuperAdminChange(dto.superAdmin, role, actor);
+    // Leaving the ADMIN role also ends the superadmin (only an ADMIN can be one).
+    const superAdmin = role === UserRole.ADMIN ? (dto.superAdmin ?? user.superAdmin) : false;
     const requestedPartner =
       role === UserRole.PARTNER
         ? dto.partnerId !== undefined
@@ -206,20 +260,29 @@ export class UsersService {
     const patch: Partial<User> = {};
     if (dto.name !== undefined) patch.name = dto.name;
     if (role !== user.role) patch.role = role;
+    if (superAdmin !== user.superAdmin) patch.superAdmin = superAdmin;
     if (partnerId !== user.partnerId) patch.partnerId = partnerId;
     if (dto.active !== undefined && dto.active !== user.active) patch.active = dto.active;
-    // Role, executor or status changes revoke every session immediately.
-    const revoke = 'role' in patch || 'partnerId' in patch || 'active' in patch;
+    // Role, superadmin, executor or status changes revoke every session immediately.
+    const revoke =
+      'role' in patch || 'superAdmin' in patch || 'partnerId' in patch || 'active' in patch;
 
     await withTransaction(this.ds, async (manager) => {
       const repo = manager.getRepository(User);
+      if (user.superAdmin && (patch.superAdmin === false || patch.active === false))
+        await this.assertSuperAdminLeft(manager, id);
       if (Object.keys(patch).length > 0) await repo.update(id, patch);
       if (revoke) await repo.increment({ id }, 'tokenVersion', 1);
       await this.audit.record(
         'user.update',
         'user',
         id,
-        { fields: Object.keys(patch), role: patch.role, active: patch.active },
+        {
+          fields: Object.keys(patch),
+          role: patch.role,
+          active: patch.active,
+          superAdmin: patch.superAdmin,
+        },
         manager,
       );
     });
@@ -236,7 +299,9 @@ export class UsersService {
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
     await withTransaction(this.ds, async (manager) => {
       const repo = manager.getRepository(User);
-      if (!(await repo.existsBy({ id }))) throw new ResourceNotFoundException('Usuário');
+      const target = await repo.findOneBy({ id });
+      if (!target) throw new ResourceNotFoundException('Usuário');
+      this.assertMayManage(target, actor);
       // Someone else's: the admin knows it, so the person defines their own at the next login.
       await repo.update(id, {
         passwordHash,
@@ -271,6 +336,8 @@ export class UsersService {
       const repo = manager.getRepository(User);
       const user = await repo.findOneBy({ id });
       if (!user) throw new ResourceNotFoundException('Usuário');
+      this.assertMayManage(user, actor);
+      if (user.superAdmin) await this.assertSuperAdminLeft(manager, id);
       await repo.update(id, { active: false });
       await repo.increment({ id }, 'tokenVersion', 1);
       await repo.softDelete(id);
@@ -310,13 +377,14 @@ export class UsersService {
    * New single-use access link (first access or forgotten password). Previous unused links stop
    * working. Accepting the link also clears a temporary lockout.
    */
-  async issueAccessLink(id: string) {
+  async issueAccessLink(id: string, actor: ClsUser) {
     const user = await this.users
       .createQueryBuilder('u')
       .addSelect('u.passwordHash')
       .where('u.id = :id', { id })
       .getOne();
     if (!user) throw new ResourceNotFoundException('Usuário');
+    this.assertMayManage(user, actor);
     if (!user.active)
       throw new BusinessException(
         CommonErrorCodes.AUTH_USER_INACTIVE,

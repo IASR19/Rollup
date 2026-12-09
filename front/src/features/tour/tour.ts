@@ -10,6 +10,8 @@ export interface TourStep {
   body: string;
   /** The highlighted element stays clickable (the menu item to the next page, the tour button). */
   clickThrough?: boolean;
+  /** Shown only to the superadmin (e.g. "Novo projeto"). */
+  superAdminOnly?: boolean;
   /** "Ir para …": the button that moves the tour to the next page (also works on phones, where the menu is hidden). */
   goTo?: { path: string; label: string };
 }

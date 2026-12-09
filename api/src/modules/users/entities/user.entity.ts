@@ -7,6 +7,7 @@ import { Partner } from '../../partners/entities/partner.entity';
 @Entity('users')
 @Check('CHK_users_partner_role', `(role = 'PARTNER') = (partner_id IS NOT NULL)`)
 @Check('CHK_users_failed_logins', `failed_login_count >= 0`)
+@Check('CHK_users_super_admin', `NOT is_super_admin OR role = 'ADMIN'`)
 // One login per executor. Deleted users (logical delete) free their e-mail and executor.
 @Index('UQ_users_partner', ['partnerId'], { unique: true, where: 'deleted_at IS NULL' })
 @Index('UQ_users_email', ['email'], { unique: true, where: 'deleted_at IS NULL' })
@@ -31,6 +32,14 @@ export class User extends BaseEntity {
   @ManyToOne(() => Partner, { onDelete: 'RESTRICT', nullable: true })
   @JoinColumn({ name: 'partner_id' })
   partner?: Partner | null;
+
+  /**
+   * An ADMIN who also manages the AI (Gestão de IA, the AI settings of the catalog) and creates
+   * projects. Only a superadmin makes another one (users API); the first comes from a migration
+   * or the production bootstrap.
+   */
+  @Column({ name: 'is_super_admin', type: 'boolean', default: false })
+  superAdmin: boolean;
 
   @Column({ type: 'boolean', default: true })
   active: boolean;

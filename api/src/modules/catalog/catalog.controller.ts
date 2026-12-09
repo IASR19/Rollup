@@ -13,8 +13,14 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 import { Permission } from '../../common/auth/permissions';
-import { ValidationException } from '../../common/exceptions';
-import { RequireAdmin, RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { UnauthorizedOperationException, ValidationException } from '../../common/exceptions';
+import { ClsUser } from '../../common/types/cls-user';
+import {
+  CurrentUser,
+  RequireAdmin,
+  RequirePermissions,
+  RequireSuperAdmin,
+} from '../auth/decorators/permissions.decorator';
 import { CatalogService } from './catalog.service';
 import {
   DeliverableTypeDto,
@@ -24,6 +30,24 @@ import {
   UpdateDeliverableTypeDto,
   UpdateScopeDto,
 } from './dto/catalog.dto';
+
+const AI_FIELDS = [
+  'aiReviewCapable',
+  'aiFileExtensions',
+  'aiReportSheets',
+  'aiDocumentDescription',
+] as const;
+
+/** The AI settings of a type are part of the AI management: only the superadmin changes them. */
+function assertAiFieldsAllowed(
+  dto: Partial<Record<(typeof AI_FIELDS)[number], unknown>>,
+  user: ClsUser,
+) {
+  if (!user.superAdmin && AI_FIELDS.some((k) => dto[k] !== undefined))
+    throw new UnauthorizedOperationException(
+      'Só o superadmin altera a pré-revisão da IA de um documento.',
+    );
+}
 
 /** Global catalogs and settings (admin). */
 @ApiTags('catalog')
@@ -56,7 +80,8 @@ export class CatalogController {
   }
 
   @Post('deliverable-types')
-  createDeliverableType(@Body() dto: DeliverableTypeDto) {
+  createDeliverableType(@Body() dto: DeliverableTypeDto, @CurrentUser() user: ClsUser) {
+    assertAiFieldsAllowed(dto, user);
     return this.catalog.createDeliverableType(dto);
   }
 
@@ -64,12 +89,15 @@ export class CatalogController {
   updateDeliverableType(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateDeliverableTypeDto,
+    @CurrentUser() user: ClsUser,
   ) {
+    assertAiFieldsAllowed(dto, user);
     return this.catalog.updateDeliverableType(id, dto);
   }
 
   /** How many projects and open tasks start requiring the pre-review if the type is turned on. */
   @Get('deliverable-types/:id/ai-impact')
+  @RequireSuperAdmin()
   aiImpact(@Param('id', ParseUUIDPipe) id: string) {
     return this.catalog.aiImpact(id);
   }

@@ -25,7 +25,8 @@ import { BCRYPT_ROUNDS, UsersService } from '../modules/users/users.service';
  * accounts work without going through the access link.
  *
  * Demo credentials (development only):
- *   admin@rollup.local      / Admin12345     (Admin)
+ *   admin@rollup.local      / Admin12345     (Admin — superadmin: Gestão de IA e criar projeto)
+ *   admin2@rollup.local     / Admin12345     (Admin sem Gestão de IA e sem criar projeto)
  *   pmo@rollup.local        / Pmo12345678    (PMO, read-only)
  *   diego@vertice.local     / Parceiro123    (Executor — empresa Vértice Projetos)
  *   lia@vertice.local       / Parceiro123    (Executor — empresa Vértice Projetos)
@@ -36,6 +37,7 @@ const DEMO_COMPANIES = ['Vértice Projetos', 'Norte Sinal Engenharia'];
 
 const DEMO_STAFF = [
   { name: 'Ana Prado', email: 'admin@rollup.local', password: 'Admin12345', role: UserRole.ADMIN },
+  { name: 'Caio Lima', email: 'admin2@rollup.local', password: 'Admin12345', role: UserRole.ADMIN },
   {
     name: 'Bruno Teixeira',
     email: 'pmo@rollup.local',
@@ -264,6 +266,8 @@ async function run() {
       await setPassword(user.id, demo.password);
       log(`user ${demo.email} created`);
     }
+    // The first demo admin is the superadmin (the second stays a plain admin).
+    await ds.getRepository(User).update({ email: DEMO_STAFF[0].email }, { superAdmin: true });
 
     const companyIds = new Map<string, string>();
     for (const name of DEMO_COMPANIES) {

@@ -18,6 +18,7 @@ const executor: SessionUser = {
   name: 'Executor',
   email: 'executor@example.test',
   role: 'PARTNER',
+  superAdmin: false,
   partner: { id: 'p1', name: 'Parceiro' },
   mustChangePassword: false,
   tutorialSeen: true,

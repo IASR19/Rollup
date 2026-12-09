@@ -191,6 +191,8 @@ export interface SessionUser {
   role: Role;
   /** Partner company (PARTNER users only). */
   partner: { id: string; name: string } | null;
+  /** An admin flagged as superadmin: manages the AI (Gestão de IA) and creates projects. */
+  superAdmin: boolean;
   /** Temporary password (set by the admin): the app only offers "Trocar senha" until it changes. */
   mustChangePassword: boolean;
   /** The guided tour already opened once for this account (it opens by itself only the first time). */

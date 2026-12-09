@@ -475,6 +475,7 @@ export class AuthService {
       email: user.email,
       role: user.role,
       partner: user.partner ? { id: user.partner.id, name: user.partner.name } : null,
+      superAdmin: user.superAdmin,
       mustChangePassword: user.mustChangePassword,
       tutorialSeen: user.tutorialSeenAt !== null,
     };

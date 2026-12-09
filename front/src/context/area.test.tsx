@@ -31,11 +31,12 @@ vi.mock('@/shared/api/client', async (original) => ({
   api: { get: vi.fn(async () => ({ items: [project] })) },
 }));
 
-const person = (role: SessionUser['role']): SessionUser => ({
+const person = (role: SessionUser['role'], superAdmin = false): SessionUser => ({
   id: 'u1',
   name: 'Pessoa',
   email: 'pessoa@example.test',
   role,
+  superAdmin,
   partner: null,
   mustChangePassword: false,
   tutorialSeen: true,
@@ -64,11 +65,18 @@ describe('ProjectsPage by role', () => {
     auth.user = null;
   });
 
-  it('the admin creates projects', async () => {
-    auth.user = person('ADMIN');
+  it('the superadmin creates projects', async () => {
+    auth.user = person('ADMIN', true);
     renderProjects();
     expect(await screen.findByText('Projeto de exemplo')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Novo projeto' })).toBeInTheDocument();
+  });
+
+  it('another admin sees the list without "Novo projeto"', async () => {
+    auth.user = person('ADMIN');
+    renderProjects();
+    expect(await screen.findByText('Projeto de exemplo')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Novo projeto' })).toBeNull();
   });
 
   it('the PMO sees the same list without "Novo projeto"', async () => {

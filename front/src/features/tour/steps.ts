@@ -51,6 +51,7 @@ export const TOURS: Record<Role, TourSegment[]> = {
         },
         {
           target: 'projects-new',
+          superAdminOnly: true,
           title: 'Novo projeto',
           body: 'Comece por aqui: nome, cliente e a regra que libera o próximo documento do site (aprovação interna ou do cliente).',
         },

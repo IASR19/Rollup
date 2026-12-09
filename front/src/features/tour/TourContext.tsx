@@ -26,7 +26,13 @@ export function TourProvider({ children }: { children: ReactNode }) {
   const { user, markTutorialSeen } = useAuth();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const segments = useMemo(() => (user ? TOURS[user.role] : []), [user]);
+  const segments = useMemo(
+    () =>
+      user
+        ? TOURS[user.role].map((s) => ({ ...s, steps: s.steps.filter((st) => !st.superAdminOnly || user.superAdmin) }))
+        : [],
+    [user],
+  );
 
   const [welcome, setWelcome] = useState<'auto' | 'manual' | null>(null);
   const [run, setRun] = useState<TourRun | null>(null);

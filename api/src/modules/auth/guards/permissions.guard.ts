@@ -5,7 +5,7 @@ import { Permission, roleHas } from '../../../common/auth/permissions';
 import { CommonErrorCodes } from '../../../common/constants/error-codes';
 import { AppException, UnauthorizedOperationException } from '../../../common/exceptions';
 import { ClsUser, UserRole } from '../../../common/types/cls-user';
-import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
+import { PERMISSIONS_KEY, SUPER_ADMIN_KEY } from '../decorators/permissions.decorator';
 import { ALLOW_PENDING_PASSWORD_KEY, IS_PUBLIC_KEY } from '../decorators/public.decorator';
 
 @Injectable()
@@ -38,6 +38,11 @@ export class PermissionsGuard implements CanActivate {
         ? required.some((p) => roleHas(user.role, p))
         : user.role === UserRole.ADMIN;
     if (!allowed) throw new UnauthorizedOperationException();
+    if (
+      this.reflector.getAllAndOverride<boolean>(SUPER_ADMIN_KEY, targets) &&
+      !(user.role === UserRole.ADMIN && user.superAdmin)
+    )
+      throw new UnauthorizedOperationException();
     return true;
   }
 }

@@ -50,7 +50,9 @@ export function App() {
             <Route path="parceiros" element={<PartnersPage />} />
             <Route path="cadastros" element={<CatalogPage />} />
             <Route path="financeiro" element={<FinancePage />} />
-            <Route path="ia" element={<AiAdminPage />} />
+            <Route element={<RequireRole roles={['ADMIN']} superAdmin />}>
+              <Route path="ia" element={<AiAdminPage />} />
+            </Route>
             <Route path="pmo" element={<PmoPage />} />
             <Route path="projetos" element={<ProjectsPage />} />
             <Route path="projetos/:projectId" element={<ProjectLayout />}>

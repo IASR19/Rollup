@@ -18,6 +18,8 @@ export interface ClsUser {
   role: UserRole;
   /** Partner company of a PARTNER user; always null for the other roles. */
   partnerId: string | null;
+  /** An ADMIN flagged as superadmin: manages the AI and creates projects (`@RequireSuperAdmin()`). */
+  superAdmin?: boolean;
   /** Temporary password: only the session routes marked with @AllowPendingPassword() work. */
   mustChangePassword?: boolean;
 }

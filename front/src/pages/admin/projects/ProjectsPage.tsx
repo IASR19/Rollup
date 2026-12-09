@@ -4,6 +4,7 @@ import { EyeOff, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { useAuth } from '@/context/AuthContext';
 import { useArea } from '@/context/area';
 import { projectKeys, useProjects } from '@/features/projects/queries';
 import { type DependencyTrigger, type ProjectDetail, type ProjectSummary, TRIGGER_LABEL } from '@/features/projects/types';
@@ -131,6 +132,9 @@ export default function ProjectsPage() {
   const projects = useProjects();
   const navigate = useNavigate();
   const { base, canEdit } = useArea();
+  const { user } = useAuth();
+  // Only the superadmin creates projects; the other admins edit the existing ones.
+  const canCreate = canEdit && !!user?.superAdmin;
   const [creating, setCreating] = useState(false);
 
   const columns: Column<ProjectSummary>[] = [
@@ -177,7 +181,7 @@ export default function ProjectsPage() {
         title="Projetos"
         subtitle="Cada projeto tem o próprio pipeline de documentos, SLA, metas mensais e sites."
         actions={
-          canEdit && (
+          canCreate && (
             <Button variant="cta" startIcon={<Plus />} onClick={() => setCreating(true)} data-tour="projects-new">
               Novo projeto
             </Button>
@@ -198,7 +202,7 @@ export default function ProjectsPage() {
             onRowClick={(p) => navigate(`${base}/projetos/${p.id}`)}
             empty={
               <EmptyState title="Nenhum projeto ainda">
-                {canEdit ? 'Crie o primeiro projeto e depois importe a planilha de demanda do cliente.' : 'Os projetos aparecem aqui quando o admin criar o primeiro.'}
+                {canCreate ? 'Crie o primeiro projeto e depois importe a planilha de demanda do cliente.' : 'Os projetos aparecem aqui quando o superadmin criar o primeiro.'}
               </EmptyState>
             }
           />

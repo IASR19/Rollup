@@ -134,7 +134,10 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const tour = useTour();
   if (!user) return null;
-  const groups = NAV[user.role];
+  // Gestão de IA is the superadmin's alone.
+  const groups = user.superAdmin
+    ? NAV[user.role]
+    : NAV[user.role].map((g) => ({ ...g, items: g.items.filter((item) => item.to !== '/admin/ia') }));
 
   return (
     <Box
@@ -222,7 +225,7 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
               whiteSpace: 'nowrap',
             }}
           >
-            {user.partner ? user.partner.name : ROLE_LABEL[user.role]}
+            {user.partner ? user.partner.name : user.superAdmin ? 'Superadmin' : ROLE_LABEL[user.role]}
           </Box>
         </Box>
         <ThemeToggle />

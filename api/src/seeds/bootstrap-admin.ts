@@ -13,6 +13,7 @@ dotenv.config();
 
 /**
  * PRODUCTION bootstrap: creates the first ADMIN from environment variables, only if no ADMIN exists.
+ * That first ADMIN is the superadmin (AI management and project creation).
  * No demo data and no known credentials. Remove the BOOTSTRAP_* variables after running.
  */
 async function run() {
@@ -38,11 +39,12 @@ async function run() {
       name,
       email,
       role: UserRole.ADMIN,
+      superAdmin: true,
       partnerId: null,
       active: true,
       passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS),
     });
-    console.log(`[seed:admin] ADMIN ${email} created.`);
+    console.log(`[seed:admin] ADMIN ${email} created (superadmin).`);
   } finally {
     await ds.destroy();
   }

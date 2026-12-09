@@ -14,6 +14,7 @@ const person = (role: SessionUser['role'], tutorialSeen: boolean): SessionUser =
   name: 'Pessoa',
   email: 'pessoa@example.test',
   role,
+  superAdmin: false,
   partner: null,
   mustChangePassword: false,
   tutorialSeen,

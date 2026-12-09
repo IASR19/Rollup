@@ -13,7 +13,11 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 import { ClsUser } from '../../common/types/cls-user';
-import { CurrentUser, RequireAdmin } from '../auth/decorators/permissions.decorator';
+import {
+  CurrentUser,
+  RequireAdmin,
+  RequireSuperAdmin,
+} from '../auth/decorators/permissions.decorator';
 import { AiAdminSettingsService } from './ai-admin-settings.service';
 import { AiAdminStatsService } from './ai-admin-stats.service';
 import {
@@ -34,6 +38,7 @@ import {
 @ApiTags('ai-admin')
 @ApiBearerAuth()
 @RequireAdmin()
+@RequireSuperAdmin()
 @Controller('ai-admin')
 export class AiAdminController {
   constructor(

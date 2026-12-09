@@ -90,11 +90,14 @@ export async function setupApp(): Promise<TestContext> {
   configureApp(app);
   await app.init();
   const ds = app.get(DataSource);
-  await createUserWithPassword(
+  const adminUser = await createUserWithPassword(
     app,
     { name: ADMIN.name, email: ADMIN.email, role: UserRole.ADMIN },
     ADMIN.password,
   );
+  // The main test admin is the superadmin (creates projects, manages the AI); other admins come
+  // from userSession(ctx, UserRole.ADMIN).
+  await ds.getRepository(User).update(adminUser.id, { superAdmin: true });
   const admin = await login(app, ADMIN.email, ADMIN.password);
   return { app, ds, admin };
 }

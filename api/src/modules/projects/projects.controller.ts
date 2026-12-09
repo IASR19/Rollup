@@ -18,6 +18,7 @@ import {
   CurrentUser,
   RequireAdmin,
   RequirePermissions,
+  RequireSuperAdmin,
 } from '../auth/decorators/permissions.decorator';
 import { FilesService } from '../files/files.service';
 import {
@@ -78,7 +79,9 @@ export class ProjectsController {
     return this.projects.get(id, { prices: user.role === UserRole.ADMIN });
   }
 
+  /** Only the superadmin creates projects; the other admins manage the existing ones. */
   @Post()
+  @RequireSuperAdmin()
   create(@Body() dto: CreateProjectDto) {
     return this.projects.create(dto);
   }

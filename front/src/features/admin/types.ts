@@ -29,6 +29,8 @@ export interface UserRow {
   name: string;
   email: string;
   role: Role;
+  /** An admin flagged as superadmin (AI and project creation); only superadmins change this account. */
+  superAdmin: boolean;
   partner: { id: string; name: string } | null;
   active: boolean;
   status: UserStatus;

@@ -375,8 +375,18 @@ describe('Partner and PMO isolation', () => {
       const me = await http(ctx.app, a.session).get('/auth/me').expect(200);
       expect(me.body.partner).toEqual({ id: partnerA.id, name: 'Empresa A' });
       expect([...allKeys(me.body)].sort()).toEqual(
-        ['email', 'id', 'mustChangePassword', 'name', 'partner', 'role', 'tutorialSeen'].sort(),
+        [
+          'email',
+          'id',
+          'mustChangePassword',
+          'name',
+          'partner',
+          'role',
+          'superAdmin',
+          'tutorialSeen',
+        ].sort(),
       );
+      expect(me.body.superAdmin).toBe(false);
     });
 
     it('PMO reads the executors but is not one and changes nothing', async () => {
