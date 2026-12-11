@@ -13,6 +13,14 @@ export interface PartnerRow {
   active: boolean;
   login: { userId: string; email: string; status: UserStatus; lastLoginAt: string | null } | null;
   createdAt: string;
+  /** Projects the executor can open: linked by the admin, and the ones they have a task in. */
+  projects: { linked: ExecutorProject[]; viaTasks: ExecutorProject[] };
+}
+
+export interface ExecutorProject {
+  id: string;
+  name: string;
+  active: boolean;
 }
 
 export interface CompanyRow {

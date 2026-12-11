@@ -17,17 +17,39 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+/** Uploads that belong to a project instead of a site. */
+const PROJECT_PURPOSES: string[] = ['PREMISES', 'CHAT_ATTACHMENT', 'AUX_DOC'];
+
 /** 2 GB per file (spec). */
 export const MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
 
 export class StartUploadDto {
-  @IsIn(['INPUT_PACKAGE', 'SUBMISSION', 'REVIEW_ATTACHMENT', 'PREMISES', 'CHAT_ATTACHMENT'])
-  purpose: 'INPUT_PACKAGE' | 'SUBMISSION' | 'REVIEW_ATTACHMENT' | 'PREMISES' | 'CHAT_ATTACHMENT';
+  @IsIn([
+    'INPUT_PACKAGE',
+    'SUBMISSION',
+    'REVIEW_ATTACHMENT',
+    'PREMISES',
+    'CHAT_ATTACHMENT',
+    'AUX_DOC',
+  ])
+  purpose:
+    | 'INPUT_PACKAGE'
+    | 'SUBMISSION'
+    | 'REVIEW_ATTACHMENT'
+    | 'PREMISES'
+    | 'CHAT_ATTACHMENT'
+    | 'AUX_DOC';
 
-  /** Premises document or Rollup Bot attachment: the project it belongs to. */
-  @ValidateIf((o: StartUploadDto) => o.purpose === 'PREMISES' || o.purpose === 'CHAT_ATTACHMENT')
+  /** Premises document, Rollup Bot attachment or auxiliary document: the project it belongs to. */
+  @ValidateIf((o: StartUploadDto) => PROJECT_PURPOSES.includes(o.purpose))
   @IsUUID()
   projectId?: string;
+
+  /** Auxiliary document: the folder it goes in (empty = the project's root). */
+  @IsOptional()
+  @ValidateIf((o: StartUploadDto, v) => o.purpose === 'AUX_DOC' && v !== null)
+  @IsUUID()
+  folderId?: string | null;
 
   @ValidateIf((o: StartUploadDto) => o.purpose === 'INPUT_PACKAGE')
   @IsUUID()
@@ -35,7 +57,7 @@ export class StartUploadDto {
 
   /** Required except for the input package (narrows the file to one task of the site), premises and chat files. */
   @ValidateIf((o: StartUploadDto) =>
-    o.purpose === 'PREMISES' || o.purpose === 'CHAT_ATTACHMENT'
+    PROJECT_PURPOSES.includes(o.purpose)
       ? false
       : o.purpose !== 'INPUT_PACKAGE' || (o.activityId !== undefined && o.activityId !== null),
   )

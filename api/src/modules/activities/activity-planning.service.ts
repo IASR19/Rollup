@@ -3,9 +3,10 @@ import { EntityManager } from 'typeorm';
 
 import { CommonErrorCodes } from '../../common/constants/error-codes';
 import { BusinessException } from '../../common/exceptions';
-import { NotificationsService, Outbox } from '../notifications/notifications.service';
+import { NotificationsService, Outbox, taskLines } from '../notifications/notifications.service';
 import { FLOW_EDITABLE_STATES, FlowStatus } from '../pipeline/pipeline.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
+import { dueDateSql } from './activity.sql';
 
 /** States in which the executor of a task may still be set or changed (nothing delivered yet). */
 const REASSIGNABLE = `('BLOCKED','TODO','IN_PROGRESS')`;
@@ -150,7 +151,7 @@ export class ActivityPlanningService {
     }
     const ids = 'activityIds' in scope ? scope.activityIds : await this.activityIds(manager, scope);
     if (!ids.length) return { updated: 0, skipped: 0, total: 0 };
-    const updated: unknown[] = await manager.query(
+    const updated: { activity_id: string }[] = await manager.query(
       `WITH before AS (
          SELECT id, partner_id FROM activities
           WHERE id = ANY($1) AND deleted_at IS NULL
@@ -173,16 +174,10 @@ export class ActivityPlanningService {
     );
     const changed = updated.length;
     if (partnerId && changed)
-      await this.notifications.notifyPartner(
+      await this.notifyAssigned(
         manager,
         partnerId,
-        {
-          kind: 'ASSIGNED',
-          title:
-            changed === 1 ? 'Nova atividade para você' : `${changed} novas atividades para você`,
-          body: 'Confira os prazos e os anexos em Minhas atividades.',
-          link: '/parceiro',
-        },
+        updated.map((r) => r.activity_id),
         outbox,
       );
     const locked: { n: number }[] = await manager.query(
@@ -191,6 +186,68 @@ export class ActivityPlanningService {
       [ids],
     );
     return { updated: changed, skipped: locked[0]?.n ?? 0, total: ids.length };
+  }
+
+  /**
+   * Tells the executor which tasks are now theirs: site, document, project (its nickname when
+   * confidential, as executors see it) and deadline, with a link straight to the task when it is one.
+   */
+  private async notifyAssigned(
+    manager: EntityManager,
+    partnerId: string,
+    activityIds: string[],
+    outbox?: Outbox,
+  ) {
+    const tasks: {
+      id: string;
+      site_code: string;
+      deliverable: string;
+      project: string;
+      due: string | null;
+      released: boolean;
+    }[] = await manager.query(
+      `SELECT a.id, s.site_code, dt.name AS deliverable,
+              CASE WHEN pr.confidential THEN pr.nickname ELSE pr.name END AS project,
+              to_char(${dueDateSql()}, 'DD/MM/YYYY') AS due,
+              a.delivery_released_at IS NOT NULL AS released
+         FROM activities a
+         JOIN projects pr ON pr.id = a.project_id
+         JOIN sites s ON s.id = a.site_id
+         JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+        WHERE a.id = ANY($1)
+        ORDER BY ${dueDateSql()} ASC NULLS LAST, s.site_code, dt.name`,
+      [activityIds],
+    );
+    if (!tasks.length) return;
+    const one = tasks.length === 1 ? tasks[0] : null;
+    const lines = taskLines(
+      one
+        ? 'Uma nova tarefa foi atribuída a você para executar:'
+        : `${tasks.length} novas tarefas foram atribuídas a você para executar:`,
+      tasks,
+      (t) =>
+        [
+          t.due ? `prazo ${t.due}` : 'sem prazo definido',
+          t.released ? '' : 'começa quando a etapa anterior for entregue',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+    );
+    await this.notifications.notifyPartner(
+      manager,
+      partnerId,
+      {
+        kind: 'ASSIGNED',
+        title: one
+          ? `Tarefa atribuída a você: ${one.site_code} · ${one.deliverable}`
+          : `${tasks.length} tarefas atribuídas a você`,
+        body: [...lines, 'Confira os prazos, o escopo e os anexos em Minhas atividades.'].join(
+          '\n',
+        ),
+        link: one ? `/parceiro/atividades/${one.id}` : '/parceiro',
+      },
+      outbox,
+    );
   }
 
   async setDates(

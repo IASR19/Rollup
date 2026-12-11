@@ -1,11 +1,12 @@
 import { Box, Button, Dialog, IconButton, Tab, Tabs, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, KeyRound, Link2, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react';
+import { Building2, FolderKanban, KeyRound, Link2, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { useArea } from '@/context/area';
 import { DeleteUserDialog } from '@/features/admin/DeleteUserDialog';
+import { ExecutorProjectsDialog } from '@/features/admin/ExecutorProjectsDialog';
 import { SetPasswordDialog } from '@/features/admin/SetPasswordDialog';
 import { CreateSignupLinkDialog, SignupLinksTab } from '@/features/admin/SignupLinks';
 import { type TemporaryAccess, TemporaryPasswordDialog } from '@/features/admin/TemporaryPasswordDialog';
@@ -217,12 +218,33 @@ function NewExecutorChoice({ onManual, onLink, onClose }: { onManual: () => void
   );
 }
 
+/** The projects the executor can open: linked by the admin or through a task (both open the Docs auxiliares). */
+function ProjectsCell({ executor }: { executor: PartnerRow }) {
+  const all = new Map([...executor.projects.linked, ...executor.projects.viaTasks].map((p) => [p.id, p.name]));
+  if (!all.size)
+    return (
+      <Box component="span" sx={{ color: tokens.muted }}>
+        Nenhum
+      </Box>
+    );
+  const names = [...all.values()];
+  const linked = executor.projects.linked.length;
+  return (
+    <Box title={names.join(', ')} sx={{ fontSize: 13.5, lineHeight: 1.4 }}>
+      {names.slice(0, 2).join(', ')}
+      {names.length > 2 && <Box component="span" sx={{ color: tokens.muted }}>{` +${names.length - 2}`}</Box>}
+      {linked > 0 && <Box sx={{ fontSize: 12, color: tokens.muted }}>{linked === 1 ? '1 liberado sem tarefa' : `${linked} liberados sem tarefa`}</Box>}
+    </Box>
+  );
+}
+
 function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCreated: (access: TemporaryAccess) => void }) {
   const [dialog, setDialog] = useState<{ editing: PartnerRow | null } | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [passwordFor, setPasswordFor] = useState<PartnerRow | null>(null);
   const [deleting, setDeleting] = useState<PartnerRow | null>(null);
+  const [projectsFor, setProjectsFor] = useState<PartnerRow | null>(null);
   const { canEdit } = useArea();
   const partners = useQuery({ queryKey: ['partners'], queryFn: () => api.get<{ items: PartnerRow[] }>('/partners') });
 
@@ -239,6 +261,7 @@ function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCre
         ),
     },
     { key: 'doc', header: 'CNPJ', hideOnMobile: true, render: (p) => formatDocument(p.document ?? p.company?.document ?? null) },
+    { key: 'projects', header: 'Projetos', render: (p) => <ProjectsCell executor={p} /> },
     {
       key: 'status',
       header: 'Situação',
@@ -257,6 +280,9 @@ function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCre
       align: 'right',
       render: (p) => (
         <Box sx={{ display: 'flex', gap: 0.75, justifyContent: 'flex-end' }}>
+          <Button size="small" variant="outline" startIcon={<FolderKanban />} onClick={() => setProjectsFor(p)}>
+            Projetos
+          </Button>
           {p.active && p.login && p.login.status !== 'INACTIVE' && (
             <Button size="small" variant="outline" startIcon={<KeyRound />} onClick={() => setPasswordFor(p)}>
               Definir senha
@@ -316,6 +342,7 @@ function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCre
       )}
       {dialog && <ExecutorDialog editing={dialog.editing} companies={companies} onClose={() => setDialog(null)} onCreated={onCreated} />}
       {linkOpen && <CreateSignupLinkDialog companies={companies} onClose={() => setLinkOpen(false)} />}
+      {projectsFor && <ExecutorProjectsDialog executor={projectsFor} onClose={() => setProjectsFor(null)} />}
       {passwordFor?.login && <SetPasswordDialog userId={passwordFor.login.userId} name={passwordFor.name} onClose={() => setPasswordFor(null)} />}
       <DeleteUserDialog
         target={deleting?.login ? { userId: deleting.login.userId, name: deleting.name, executor: true } : null}

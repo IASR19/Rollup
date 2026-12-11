@@ -31,7 +31,7 @@ interface Recipient {
 const DIGEST_MAX_TASKS = 15;
 
 /** "Title" + one bullet per task (site, document, project, deadline), cut at DIGEST_MAX_TASKS. */
-function taskLines<T extends { site_code: string; deliverable: string; project: string }>(
+export function taskLines<T extends { site_code: string; deliverable: string; project: string }>(
   title: string,
   list: T[],
   when: (t: T) => string,

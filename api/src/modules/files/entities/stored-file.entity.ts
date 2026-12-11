@@ -2,6 +2,7 @@ import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 
 import { BaseEntity } from '../../../common/entities/base.entity';
 import { Activity } from '../../activities/entities/activity.entities';
+import { AuxFolder } from '../../aux-docs/entities/aux-folder.entity';
 import { ChatMessage } from '../../chat/entities/chat-message.entity';
 import { AttachmentField, Project } from '../../projects/entities/project.entities';
 import { Site } from '../../sites/entities/site.entity';
@@ -17,6 +18,8 @@ export enum FileKind {
   PREMISES = 'PREMISES',
   /** Attachment of a Rollup Bot question: seen only by the person who sent it. */
   CHAT_ATTACHMENT = 'CHAT_ATTACHMENT',
+  /** "Docs auxiliares" of a project (templates, premises): uploaded by the admin, downloaded by all. */
+  AUX_DOC = 'AUX_DOC',
 }
 
 export enum FileStatus {
@@ -33,6 +36,7 @@ export enum FileStatus {
 @Index('IDX_files_activity_revision', ['activityId', 'revision'])
 @Index('UQ_files_storage_key', ['storageKey'], { unique: true })
 @Index('IDX_files_chat_message', ['chatMessageId'])
+@Index('IDX_files_aux_folder', ['projectId', 'auxFolderId'], { where: "kind = 'AUX_DOC'" })
 @Check('CHK_files_size', 'size_bytes > 0')
 @Check(
   'CHK_files_submission',
@@ -40,8 +44,9 @@ export enum FileStatus {
 )
 @Check(
   'CHK_files_scope',
-  `(kind IN ('PREMISES', 'CHAT_ATTACHMENT') AND project_id IS NOT NULL AND site_id IS NULL) OR (kind NOT IN ('PREMISES', 'CHAT_ATTACHMENT') AND site_id IS NOT NULL)`,
+  `(kind IN ('PREMISES', 'CHAT_ATTACHMENT', 'AUX_DOC') AND project_id IS NOT NULL AND site_id IS NULL) OR (kind NOT IN ('PREMISES', 'CHAT_ATTACHMENT', 'AUX_DOC') AND site_id IS NOT NULL)`,
 )
+@Check('CHK_files_aux_folder', `aux_folder_id IS NULL OR kind = 'AUX_DOC'`)
 export class StoredFile extends BaseEntity {
   @Column({ type: 'enum', enum: FileKind, enumName: 'file_kind' })
   kind: FileKind;
@@ -54,7 +59,7 @@ export class StoredFile extends BaseEntity {
   })
   status: FileStatus;
 
-  /** Null for PREMISES and CHAT_ATTACHMENT files, which belong to a project instead of a site. */
+  /** Null for PREMISES, CHAT_ATTACHMENT and AUX_DOC files, which belong to a project instead of a site. */
   @Column({ name: 'site_id', type: 'uuid', nullable: true })
   siteId: string | null;
 
@@ -62,7 +67,7 @@ export class StoredFile extends BaseEntity {
   @JoinColumn({ name: 'site_id' })
   site?: Site | null;
 
-  /** Set only for PREMISES and CHAT_ATTACHMENT files. */
+  /** Set only for PREMISES, CHAT_ATTACHMENT and AUX_DOC files. */
   @Column({ name: 'project_id', type: 'uuid', nullable: true })
   projectId: string | null;
 
@@ -100,6 +105,14 @@ export class StoredFile extends BaseEntity {
   @ManyToOne(() => ChatMessage, { onDelete: 'RESTRICT', nullable: true })
   @JoinColumn({ name: 'chat_message_id' })
   chatMessage?: ChatMessage | null;
+
+  /** AUX_DOC: folder of the project's auxiliary documents it sits in (null = the project's root). */
+  @Column({ name: 'aux_folder_id', type: 'uuid', nullable: true })
+  auxFolderId: string | null;
+
+  @ManyToOne(() => AuxFolder, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'aux_folder_id' })
+  auxFolder?: AuxFolder | null;
 
   /** Partner company that uploaded it (null for the admin). */
   @Column({ name: 'partner_id', type: 'uuid', nullable: true })

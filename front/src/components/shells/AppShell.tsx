@@ -6,6 +6,7 @@ import {
   Columns3,
   Cpu,
   FolderKanban,
+  FolderOpen,
   Gauge,
   GraduationCap,
   KeyRound,
@@ -72,6 +73,11 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           icon: <ChartColumnBig {...iconProps} />,
         },
         {
+          to: '/admin/docs',
+          label: 'Docs auxiliares',
+          icon: <FolderOpen {...iconProps} />,
+        },
+        {
           to: '/admin/chat',
           label: 'Chat com IA',
           icon: <Bot {...iconProps} />,
@@ -123,6 +129,11 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           to: '/parceiro/painel',
           label: 'Meu painel',
           icon: <Gauge {...iconProps} />,
+        },
+        {
+          to: '/parceiro/docs',
+          label: 'Docs auxiliares',
+          icon: <FolderOpen {...iconProps} />,
         },
         {
           to: '/parceiro/chat',

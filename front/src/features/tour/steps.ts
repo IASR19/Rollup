@@ -106,6 +106,18 @@ export const TOURS: Record<Role, TourSegment[]> = {
       ],
     },
     {
+      key: 'docs',
+      path: '/admin/docs',
+      label: 'Docs auxiliares',
+      steps: [
+        {
+          target: 'docs-projects',
+          title: 'Templates e premissas',
+          body: 'Os documentos de apoio de cada projeto. Escolha o projeto e arraste arquivos ou pastas inteiras do computador; cada arquivo mostra quem enviou e quando. Os executores do projeto só baixam.',
+        },
+      ],
+    },
+    {
       key: 'partners',
       path: '/admin/parceiros',
       label: 'Executores',
@@ -118,7 +130,7 @@ export const TOURS: Record<Role, TourSegment[]> = {
         {
           target: 'partners-list',
           title: 'Os executores',
-          body: 'Quem está ativo, quem ainda não tem login e a empresa de cada um. Clique para editar.',
+          body: 'Quem está ativo, quem ainda não tem login e a empresa de cada um. Em “Projetos” você libera um projeto para a pessoa acompanhar mesmo sem tarefa: ela vê os docs auxiliares, mas continua vendo só as tarefas dela.',
         },
       ],
     },
@@ -191,6 +203,18 @@ export const TOURS: Record<Role, TourSegment[]> = {
           target: 'partner-payments',
           title: 'Pagamentos recebidos',
           body: 'Um fechamento por mês. Clique para ver os documentos pagos.',
+        },
+      ],
+    },
+    {
+      key: 'docs',
+      path: '/parceiro/docs',
+      label: 'Docs auxiliares',
+      steps: [
+        {
+          target: 'docs-projects',
+          title: 'Templates e premissas',
+          body: 'Templates, premissas e documentos de apoio dos seus projetos. Escolha o projeto e clique em um arquivo para baixar; uma pasta inteira sai em .zip.',
         },
       ],
     },
@@ -275,6 +299,18 @@ export const TOURS: Record<Role, TourSegment[]> = {
           target: 'pmo-slicers',
           title: 'Filtros do Painel',
           body: 'Funcionam como as segmentações do Excel: um clique mostra só o item, Ctrl+clique soma ou tira itens, Shift+clique pega um intervalo e o funil limpa. Valem para a página inteira.',
+        },
+      ],
+    },
+    {
+      key: 'docs',
+      path: '/pmo/docs',
+      label: 'Docs auxiliares',
+      steps: [
+        {
+          target: 'docs-projects',
+          title: 'Templates e premissas',
+          body: 'Os templates, as premissas e os documentos de apoio de cada projeto, com quem enviou cada arquivo e quando. Clique para baixar.',
         },
       ],
     },

@@ -84,6 +84,10 @@ const PARTNER_ROUTES = [
   'POST /api/chat/projects/:projectId/read',
   'POST /api/chat/messages/:id/retry',
   'GET /api/chat/unread',
+  // Docs auxiliares: download only, of projects they have a task in or were linked to (AuxDocsService).
+  'GET /api/aux-docs/projects',
+  'GET /api/aux-docs/projects/:projectId',
+  'GET /api/aux-docs/projects/:projectId/tree',
 ].sort();
 const PMO_ROUTES = [
   'GET /api/auth/me',
@@ -102,6 +106,9 @@ const PMO_ROUTES = [
   'GET /api/activities/:id',
   // Status only, never the findings.
   'GET /api/activities/:id/ai-review',
+  'GET /api/aux-docs/projects',
+  'GET /api/aux-docs/projects/:projectId',
+  'GET /api/aux-docs/projects/:projectId/tree',
   'GET /api/catalog/deliverable-types',
   'GET /api/catalog/holidays',
   'GET /api/catalog/scopes',

@@ -80,7 +80,7 @@ describe('TourProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ver tutorial' }));
     fireEvent.click(screen.getByRole('button', { name: 'Começar' }));
     expect(screen.getByTestId('path')).toHaveTextContent('/parceiro');
-    expect(await screen.findByText('1 de 8')).toBeInTheDocument();
+    expect(await screen.findByText('1 de 10')).toBeInTheDocument();
     for (let i = 0; i < 4; i++) {
       fireEvent.click(await screen.findByRole('button', { name: 'Próximo' }));
     }
@@ -88,7 +88,7 @@ describe('TourProvider', () => {
     expect(screen.getByTestId('path')).toHaveTextContent('/parceiro/painel');
     // No target on screen here: the balloon falls back to the middle after a short wait.
     expect(await screen.findByText('A receber', {}, { timeout: 2000 })).toBeInTheDocument();
-    expect(screen.getByText('6 de 8')).toBeInTheDocument();
+    expect(screen.getByText('6 de 10')).toBeInTheDocument();
     // Several balloons wait for their (absent) target in jsdom: slower than the default 5 s under load.
   }, 15_000);
 

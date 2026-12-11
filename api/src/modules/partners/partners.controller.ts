@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 import { Permission } from '../../common/auth/permissions';
@@ -12,6 +22,7 @@ import {
   CreateCompanyDto,
   CreatePartnerDto,
   CreateSignupLinkDto,
+  SetPartnerProjectsDto,
   UpdateCompanyDto,
   UpdatePartnerDto,
 } from './dto/partner.dto';
@@ -54,6 +65,12 @@ export class PartnersController {
   @Patch(':id')
   update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdatePartnerDto) {
     return this.partners.update(id, dto);
+  }
+
+  /** Projects the executor may open without having a task in them (admin). */
+  @Put(':id/projects')
+  setProjects(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SetPartnerProjectsDto) {
+    return this.partners.setProjects(id, dto);
   }
 }
 

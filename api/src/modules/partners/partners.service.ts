@@ -23,12 +23,14 @@ import {
   CreateCompanyDto,
   CreatePartnerDto,
   CreateSignupLinkDto,
+  SetPartnerProjectsDto,
   SignupDto,
   UpdateCompanyDto,
   UpdatePartnerDto,
 } from './dto/partner.dto';
 import { Company } from './entities/company.entity';
 import { Partner } from './entities/partner.entity';
+import { ProjectPartner } from './entities/project-partner.entity';
 import { SignupLink } from './entities/signup-link.entity';
 
 interface ExecutorRow {
@@ -112,14 +114,121 @@ export class PartnersService {
     );
   }
 
+  /**
+   * Projects each executor can open: the ones the admin linked them to and the ones where they
+   * have a task (either gives access to the project's auxiliary documents and the Rollup Bot).
+   */
+  private async projectsOf(partnerIds: string[], manager: EntityManager = this.ds.manager) {
+    type Row = { partner_id: string; id: string; name: string; active: boolean };
+    const [linked, viaTasks]: [Row[], Row[]] = await Promise.all([
+      manager.query(
+        `SELECT pp.partner_id, pr.id, pr.name, pr.active FROM project_partners pp
+           JOIN projects pr ON pr.id = pp.project_id AND pr.deleted_at IS NULL
+          WHERE pp.partner_id = ANY($1) ORDER BY pr.name`,
+        [partnerIds],
+      ),
+      manager.query(
+        `SELECT DISTINCT a.partner_id, pr.id, pr.name, pr.active FROM activities a
+           JOIN projects pr ON pr.id = a.project_id AND pr.deleted_at IS NULL
+          WHERE a.partner_id = ANY($1) AND a.deleted_at IS NULL ORDER BY pr.name`,
+        [partnerIds],
+      ),
+    ]);
+    const pick = (rows: Row[], id: string) =>
+      rows
+        .filter((r) => r.partner_id === id)
+        .map((r) => ({ id: r.id, name: r.name, active: r.active }));
+    return (id: string) => ({ linked: pick(linked, id), viaTasks: pick(viaTasks, id) });
+  }
+
   async list() {
-    return { items: (await this.rows('true', [])).map(executorView) };
+    const rows = await this.rows('true', []);
+    const projects = await this.projectsOf(rows.map((r) => r.id));
+    return { items: rows.map((r) => ({ ...executorView(r), projects: projects(r.id) })) };
   }
 
   async get(id: string, manager?: EntityManager) {
     const [row] = await this.rows('p.id = $1', [id], manager);
     if (!row) throw new ResourceNotFoundException('Executor');
-    return executorView(row);
+    const projects = await this.projectsOf([id], manager);
+    return { ...executorView(row), projects: projects(id) };
+  }
+
+  /**
+   * Replaces the projects the executor is linked to (access without a task). Newly linked ones are
+   * told in-app and by e-mail where to find the project's documents.
+   */
+  async setProjects(id: string, dto: SetPartnerProjectsDto) {
+    const wanted = [...new Set(dto.projectIds)];
+    const outbox: Outbox = [];
+    await withTransaction(this.ds, async (manager) => {
+      const partner: { id: string }[] = await manager.query(
+        `SELECT id FROM partners WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+        [id],
+      );
+      if (!partner.length) throw new ResourceNotFoundException('Executor');
+      const found: { id: string; name: string; nickname: string; confidential: boolean }[] =
+        await manager.query(
+          `SELECT id, name, nickname, confidential FROM projects
+            WHERE id = ANY($1) AND deleted_at IS NULL`,
+          [wanted],
+        );
+      if (found.length !== wanted.length)
+        throw new BusinessException(
+          CommonErrorCodes.VALIDATION_FAILED,
+          'Projeto não encontrado. Atualize a página e tente de novo.',
+        );
+      const current = new Set(
+        (
+          await manager.query<{ project_id: string }[]>(
+            `SELECT project_id FROM project_partners WHERE partner_id = $1`,
+            [id],
+          )
+        ).map((r) => r.project_id),
+      );
+      const added = found.filter((p) => !current.has(p.id));
+      const removed = [...current].filter((p) => !wanted.includes(p));
+      if (!added.length && !removed.length) return;
+      if (removed.length)
+        await manager.query(
+          `DELETE FROM project_partners WHERE partner_id = $1 AND project_id = ANY($2)`,
+          [id, removed],
+        );
+      if (added.length)
+        await manager
+          .getRepository(ProjectPartner)
+          .insert(added.map((p) => ({ projectId: p.id, partnerId: id })));
+      await this.audit.record(
+        'partner.projects',
+        'partner',
+        id,
+        { added: added.map((p) => p.id), removed },
+        manager,
+      );
+      if (added.length) {
+        // Executors know a confidential project by its nickname only.
+        const name = (p: (typeof added)[number]) => (p.confidential ? p.nickname : p.name);
+        await this.notifications.notifyPartner(
+          manager,
+          id,
+          {
+            kind: 'PROJECT_ACCESS',
+            title:
+              added.length === 1
+                ? `Você agora tem acesso ao projeto ${name(added[0])}`
+                : `Você agora tem acesso a ${added.length} projetos`,
+            body: [
+              ...(added.length > 1 ? added.map((p) => `• ${name(p)}`) : []),
+              'Os templates, as premissas e os demais documentos de apoio estão em Docs auxiliares.',
+            ].join('\n'),
+            link: added.length === 1 ? `/parceiro/docs?projeto=${added[0].id}` : '/parceiro/docs',
+          },
+          outbox,
+        );
+      }
+    });
+    await this.notifications.flush(outbox);
+    return this.get(id);
   }
 
   /** What the executor sees about themselves — nothing administrative. */

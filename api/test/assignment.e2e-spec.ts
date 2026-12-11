@@ -1,4 +1,5 @@
 import { UserRole } from '../src/common/types/cls-user';
+import { MailService } from '../src/modules/mail/mail.service';
 import { PipelineSyncService } from '../src/modules/projects/pipeline-sync.service';
 import {
   createPartner,
@@ -38,6 +39,7 @@ describe('Tasks first, executors later (e2e)', () => {
       id: string;
       partner: unknown;
       site: { siteCode: string };
+      deliverable: { name: string };
     }[];
     expect(cards).toHaveLength(2 * project.pipeline.length);
     expect(cards.every((c) => c.partner === null)).toBe(true);
@@ -47,6 +49,7 @@ describe('Tasks first, executors later (e2e)', () => {
     const lia = await createPartner(ctx);
     const d = await userSession(ctx, UserRole.PARTNER, diego.id);
     const pick = cards.filter((c) => c.site.siteCode === 'AT001').map((c) => c.id);
+    const mail = jest.spyOn(ctx.app.get(MailService), 'send');
     const res = await admin
       .post('/activities/assign')
       .send({ projectId: project.id, activityIds: pick, partnerId: diego.id })
@@ -70,17 +73,43 @@ describe('Tasks first, executors later (e2e)', () => {
     const mine = await http(ctx.app, d.session).get('/activities/mine').expect(200);
     expect((mine.body.items as { id: string }[]).map((c) => c.id).sort()).toEqual([...pick].sort());
     const bell = await http(ctx.app, d.session).get('/notifications').expect(200);
-    expect(JSON.stringify(bell.body)).toContain('novas atividades para você');
+    const told = (bell.body as { items: { title: string; body: string; link: string }[] }).items[0];
+    expect(told.title).toBe(`${pick.length} tarefas atribuídas a você`);
+    expect(told.body).toContain(`${pick.length} novas tarefas foram atribuídas a você`);
+    for (const c of cards.filter((c) => pick.includes(c.id)))
+      expect(told.body).toContain(`AT001 · ${c.deliverable.name}`);
+    expect(told.link).toBe('/parceiro');
+    // ...and by e-mail, with the same list.
+    const sent = mail.mock.calls.map(([m]) => m).filter((m) => m.to === d.email);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toBe(`Rollup — ${pick.length} tarefas atribuídas a você`);
+    expect(sent[0].text).toContain('AT001 · ');
 
     // Reassign one task, then take the executor away from another.
+    const l = await userSession(ctx, UserRole.PARTNER, lia.id);
     await admin
       .post('/activities/assign')
       .send({ projectId: project.id, activityIds: [pick[0]], partnerId: lia.id })
       .expect(200);
+    // One task: the message names it and links straight to it.
+    const liaBell = await http(ctx.app, l.session).get('/notifications').expect(200);
+    expect(liaBell.body.items[0]).toMatchObject({
+      kind: 'ASSIGNED',
+      title: expect.stringMatching(/^Tarefa atribuída a você: AT001 · /),
+      link: `/parceiro/atividades/${pick[0]}`,
+    });
+    const liaMail = mail.mock.calls
+      .map(([m]) => m)
+      .find((m) => m.to === l.email && m.subject.includes('Tarefa atribuída'));
+    expect(liaMail?.text).toContain(`/parceiro/atividades/${pick[0]}`);
+    const before = mail.mock.calls.length;
     await admin
       .post('/activities/assign')
       .send({ projectId: project.id, activityIds: [pick[1]], partnerId: null })
       .expect(200);
+    // Taking the executor away sends nothing.
+    expect(mail.mock.calls.length).toBe(before);
+    mail.mockRestore();
     const one = await admin.get(`/activities/${pick[0]}`).expect(200);
     expect(one.body.partner.id).toBe(lia.id);
     const history = await ctx.ds.query(

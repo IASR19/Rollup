@@ -21,6 +21,7 @@ import {
 } from '../chat/chat.rules';
 import { chatProjectAccessible } from '../chat/chat-access';
 import { standardFileName } from '../pipeline/pipeline.rules';
+import { partnerSeesProjectSql } from '../projects/project-access';
 import { CompleteUploadDto, StartUploadDto } from './dto/file.dto';
 import { FileKind, FileStatus, StoredFile } from './entities/stored-file.entity';
 import { DOWNLOAD_URL_SECONDS, STORAGE_DRIVER, StorageDriver } from './storage/storage.driver';
@@ -31,6 +32,40 @@ const MB = 1024 * 1024;
 export function partSizeFor(size: number) {
   return Math.max(16 * MB, Math.ceil(size / 9000 / MB) * MB);
 }
+
+/**
+ * Auxiliary documents take any type (templates come as .docx, .pptx, .kmz…) except what runs
+ * when opened: they are only ever downloaded, but a downloaded script is still one click away.
+ */
+export const AUX_BLOCKED_EXTENSIONS = [
+  'exe',
+  'msi',
+  'bat',
+  'cmd',
+  'com',
+  'scr',
+  'pif',
+  'cpl',
+  'dll',
+  'jar',
+  'ps1',
+  'psm1',
+  'vbs',
+  'vbe',
+  'js',
+  'jse',
+  'wsf',
+  'wsh',
+  'hta',
+  'lnk',
+  'reg',
+  'sh',
+  'app',
+  'apk',
+  'html',
+  'htm',
+  'svg',
+];
 
 export function extensionOf(fileName: string) {
   const m = /\.([A-Za-z0-9]{1,10})$/.exec(fileName);
@@ -113,13 +148,28 @@ export class FilesService {
   }
 
   async startUpload(dto: StartUploadDto, user: ClsUser) {
-    const settings = await this.catalog.settings();
     const ext = extensionOf(dto.fileName);
-    if (!ext || !settings.allowedExtensions.includes(ext))
-      throw new BusinessException(
-        CommonErrorCodes.FILE_TYPE_NOT_ALLOWED,
-        `Tipo de arquivo não aceito. Use: ${settings.allowedExtensions.join(', ')}.`,
-      );
+    if (dto.purpose === 'AUX_DOC') {
+      // The name becomes a path inside the folder .zip, and Windows drops a
+      // trailing dot or space ("x.exe." saves as "x.exe"), so both are refused.
+      if (/[/\\]/.test(dto.fileName) || /[. ]$/.test(dto.fileName))
+        throw new BusinessException(
+          CommonErrorCodes.FILE_TYPE_NOT_ALLOWED,
+          'O nome do arquivo não pode ter / ou \\ nem terminar em ponto ou espaço.',
+        );
+      if (AUX_BLOCKED_EXTENSIONS.includes(ext))
+        throw new BusinessException(
+          CommonErrorCodes.FILE_TYPE_NOT_ALLOWED,
+          `Arquivos .${ext} não podem ir para os docs auxiliares (programas e scripts).`,
+        );
+    } else {
+      const settings = await this.catalog.settings();
+      if (!ext || !settings.allowedExtensions.includes(ext))
+        throw new BusinessException(
+          CommonErrorCodes.FILE_TYPE_NOT_ALLOWED,
+          `Tipo de arquivo não aceito. Use: ${settings.allowedExtensions.join(', ')}.`,
+        );
+    }
 
     let siteId: string | null = null;
     let projectId: string | null = null;
@@ -127,7 +177,27 @@ export class FilesService {
     let revision: number | null = null;
     let kind: FileKind;
     let fieldId: string | null = null;
-    if (dto.purpose === 'INPUT_PACKAGE') {
+    let auxFolderId: string | null = null;
+    if (dto.purpose === 'AUX_DOC') {
+      // Docs auxiliares: the admin uploads, everyone who may look at the project downloads.
+      if (user.role !== UserRole.ADMIN)
+        throw new UnauthorizedOperationException('Só o administrador envia docs auxiliares.');
+      const project: unknown[] = await this.ds.query(
+        `SELECT 1 FROM projects WHERE id = $1 AND deleted_at IS NULL`,
+        [dto.projectId],
+      );
+      if (!project.length) throw new ResourceNotFoundException('Projeto');
+      if (dto.folderId) {
+        const folder: unknown[] = await this.ds.query(
+          `SELECT 1 FROM aux_folders WHERE id = $1 AND project_id = $2 AND deleted_at IS NULL`,
+          [dto.folderId, dto.projectId],
+        );
+        if (!folder.length) throw new ResourceNotFoundException('Pasta');
+        auxFolderId = dto.folderId;
+      }
+      projectId = dto.projectId!;
+      kind = FileKind.AUX_DOC;
+    } else if (dto.purpose === 'INPUT_PACKAGE') {
       if (user.role !== UserRole.ADMIN)
         throw new UnauthorizedOperationException('Só o administrador monta o pacote de entrada.');
       const site: { project_id: string }[] = await this.ds.query(
@@ -226,7 +296,9 @@ export class FilesService {
         ? `projects/${projectId}/premises/${id}/${safeName(dto.fileName)}`
         : kind === FileKind.CHAT_ATTACHMENT
           ? `projects/${projectId}/chat/${id}/${safeName(dto.fileName)}`
-          : `sites/${siteId}/${kind.toLowerCase()}/${id}/${safeName(dto.fileName)}`;
+          : kind === FileKind.AUX_DOC
+            ? `projects/${projectId}/aux/${id}/${safeName(dto.fileName)}`
+            : `sites/${siteId}/${kind.toLowerCase()}/${id}/${safeName(dto.fileName)}`;
     const partSize = partSizeFor(dto.size);
     let uploadId: string;
     try {
@@ -243,6 +315,7 @@ export class FilesService {
       activityId,
       revision,
       fieldId,
+      auxFolderId,
       partnerId: user.role === UserRole.PARTNER ? user.partnerId : null,
       originalName: dto.fileName,
       displayName: dto.fileName,
@@ -358,6 +431,10 @@ export class FilesService {
         for (let i = 2; names.has(displayName); i++)
           displayName = base.replace(/(\.[^.]+)$/, `_${i}$1`);
       }
+      // Docs auxiliares: a file with the name of one already in the folder is its new version
+      // (the list shows who sent it and when; the older one leaves the list, kept in the bucket).
+      const replaced =
+        file.kind === FileKind.AUX_DOC ? await this.replaceAuxNamesake(manager, file, user) : 0;
       const aiReviewTurnedOn =
         file.kind === FileKind.PREMISES && file.projectId
           ? await this.turnOnAiReviewOnFirstPremises(manager, file)
@@ -379,13 +456,45 @@ export class FilesService {
           activityId: file.activityId,
           revision: file.revision,
           size: file.sizeBytes,
-          ...(file.kind === FileKind.PREMISES && { projectId: file.projectId }),
+          ...((file.kind === FileKind.PREMISES || file.kind === FileKind.AUX_DOC) && {
+            projectId: file.projectId,
+          }),
+          ...(file.kind === FileKind.AUX_DOC && { folderId: file.auxFolderId, replaced }),
           ...(aiReviewTurnedOn !== undefined && { aiReviewTurnedOn }),
         },
         manager,
       );
     });
     return this.view(await this.repo().findOneByOrFail({ id: file.id }), null);
+  }
+
+  /** Logical delete of the ready AUX_DOC files of the same folder with the same name (any case). */
+  private async replaceAuxNamesake(manager: EntityManager, file: StoredFile, user: ClsUser) {
+    // Two versions of one name finishing at once: the second waits and replaces the first.
+    await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `aux:${file.projectId}`,
+    ]);
+    const folder: unknown[] = file.auxFolderId
+      ? await manager.query(`SELECT 1 FROM aux_folders WHERE id = $1 AND deleted_at IS NULL`, [
+          file.auxFolderId,
+        ])
+      : [true];
+    if (!folder.length)
+      throw new BusinessException(
+        CommonErrorCodes.STALE_STATE,
+        'A pasta foi excluída durante o envio. Escolha outra pasta e envie de novo.',
+      );
+    const gone: unknown[] = await manager.query(
+      `WITH gone AS (
+         UPDATE files SET deleted_at = now(), deleted_by = $1
+          WHERE project_id = $2 AND aux_folder_id IS NOT DISTINCT FROM $3::uuid AND kind = 'AUX_DOC'
+            AND status = 'READY' AND deleted_at IS NULL AND id <> $4
+            AND lower(display_name) = lower($5)
+         RETURNING id
+       ) SELECT id FROM gone`,
+      [user.id, file.projectId, file.auxFolderId, file.id, file.displayName],
+    );
+    return gone.length;
   }
 
   /**
@@ -444,6 +553,15 @@ export class FilesService {
     if (user.role !== UserRole.PARTNER || !user.partnerId) return false;
     // Premises are internal: never reach a partner.
     if (file.kind === FileKind.PREMISES) return false;
+    // Docs auxiliares: any executor who may look at the (active) project, with or without a task.
+    if (file.kind === FileKind.AUX_DOC) {
+      const rows: unknown[] = await this.ds.query(
+        `SELECT 1 FROM projects p WHERE p.id = $1 AND p.deleted_at IS NULL AND p.active = true
+            AND ${partnerSeesProjectSql('p.id', '$2')}`,
+        [file.projectId, user.partnerId],
+      );
+      return rows.length > 0;
+    }
     if (file.kind === FileKind.INPUT_PACKAGE && !file.activityId) {
       // Site-wide material: any executor with a task on the site.
       const rows: unknown[] = await this.ds.query(

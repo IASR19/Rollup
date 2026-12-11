@@ -2,6 +2,7 @@ import { EntityManager } from 'typeorm';
 
 import { Permission, roleHas } from '../../common/auth/permissions';
 import { ClsUser, UserRole } from '../../common/types/cls-user';
+import { partnerSeesProjectSql } from '../projects/project-access';
 
 export interface ChatProject {
   id: string;
@@ -11,7 +12,7 @@ export interface ChatProject {
 
 /**
  * Projects a person may talk to the Rollup Bot about: active, with ready premises; an executor
- * only those where its company has a task. Kept free of services so the files module can use it.
+ * only those where they have a task or the admin linked them. Kept free of services so the files module can use it.
  */
 export async function chatProjects(
   manager: EntityManager,
@@ -23,10 +24,7 @@ export async function chatProjects(
   const where = ['p.deleted_at IS NULL', 'p.active = true'];
   if (user.role === UserRole.PARTNER) {
     if (!user.partnerId) return [];
-    where.push(
-      `EXISTS (SELECT 1 FROM activities a WHERE a.project_id = p.id AND a.deleted_at IS NULL
-                  AND a.partner_id = $${params.push(user.partnerId)})`,
-    );
+    where.push(partnerSeesProjectSql('p.id', `$${params.push(user.partnerId)}`));
   }
   if (onlyId) where.push(`p.id = $${params.push(onlyId)}`);
   const rows: { id: string; name: string; premises: number }[] = await manager.query(

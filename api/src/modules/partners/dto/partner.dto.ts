@@ -1,5 +1,7 @@
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsEmail,
   IsInt,
@@ -231,4 +233,12 @@ export class UpdateCompanyDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+}
+
+/** The projects the admin gives the executor access to (the whole set: what is left out is unlinked). */
+export class SetPartnerProjectsDto {
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID('all', { each: true })
+  projectIds: string[];
 }

@@ -26,6 +26,7 @@ const ActivityPage = lazy(() => import('@/pages/shared/ActivityPage'));
 const FinancePage = lazy(() => import('@/pages/admin/FinancePage'));
 const AiAdminPage = lazy(() => import('@/pages/admin/ai/AiAdminPage'));
 const ChatPage = lazy(() => import('@/pages/shared/ChatPage'));
+const DocsPage = lazy(() => import('@/pages/shared/DocsPage'));
 const PmoPage = lazy(() => import('@/pages/admin/PmoPage'));
 const PartnerHomePage = lazy(() => import('@/pages/partner/PartnerHomePage'));
 const PartnerDashboardPage = lazy(() => import('@/pages/partner/PartnerDashboardPage'));
@@ -56,6 +57,7 @@ export function App() {
             </Route>
             <Route path="pmo" element={<PmoPage />} />
             <Route path="chat" element={<ChatPage />} />
+            <Route path="docs" element={<DocsPage />} />
             <Route path="projetos" element={<ProjectsPage />} />
             <Route path="projetos/:projectId" element={<ProjectLayout />}>
               <Route index element={<SitesTab />} />
@@ -74,6 +76,7 @@ export function App() {
             <Route index element={<PartnerHomePage />} />
             <Route path="painel" element={<PartnerDashboardPage />} />
             <Route path="chat" element={<ChatPage />} />
+            <Route path="docs" element={<DocsPage />} />
             <Route path="atividades/:activityId" element={<ActivityPage />} />
           </Route>
         </Route>
@@ -86,6 +89,7 @@ export function App() {
             <Route path="parceiros" element={<PartnersPage />} />
             <Route path="cadastros" element={<CatalogPage />} />
             <Route path="pmo" element={<PmoPage />} />
+            <Route path="docs" element={<DocsPage />} />
             <Route path="projetos" element={<ProjectsPage />} />
             <Route path="projetos/:projectId" element={<ProjectLayout />}>
               <Route index element={<SitesTab />} />

@@ -15,6 +15,8 @@ export type UploadTarget =
   | { purpose: 'PREMISES'; projectId: string }
   /** A file of a Rollup Bot question (only its sender sees it). */
   | { purpose: 'CHAT_ATTACHMENT'; projectId: string }
+  /** Docs auxiliares of the project (admin only): the folder, or null for the project's root. */
+  | { purpose: 'AUX_DOC'; projectId: string; folderId: string | null }
   /** Input package: optional attachment field and restriction to one task of the site. */
   | { purpose: 'INPUT_PACKAGE'; siteId: string; fieldId?: string | null; activityId?: string | null };
 
@@ -37,6 +39,7 @@ function targetKey(t: UploadTarget) {
   if (t.purpose === 'INPUT_PACKAGE') return `s:${t.siteId}:${t.activityId ?? '-'}:${t.fieldId ?? '-'}`;
   if (t.purpose === 'PREMISES') return `p:${t.projectId}`;
   if (t.purpose === 'CHAT_ATTACHMENT') return `c:${t.projectId}`;
+  if (t.purpose === 'AUX_DOC') return `x:${t.projectId}:${t.folderId ?? '-'}`;
   return `${t.purpose === 'SUBMISSION' ? 'a' : 'r'}:${t.activityId}`;
 }
 
@@ -187,8 +190,15 @@ export async function downloadOne(fileId: string) {
   a.remove();
 }
 
+/** One file of a zip: `name` may hold folders ("Templates/modelo.docx"). */
+export interface ZipEntry {
+  id: string;
+  name: string;
+  uploadedAt?: string | null;
+}
+
 /** "Baixar tudo": the zip is built in the browser from the signed links (client-zip, streaming). */
-export async function downloadZip(files: FileItem[], zipName: string, onProgress?: (done: number, total: number) => void) {
+export async function downloadZip(files: ZipEntry[], zipName: string, onProgress?: (done: number, total: number) => void) {
   const { downloadZip: zip } = await import('client-zip');
   let done = 0;
   async function* entries() {
