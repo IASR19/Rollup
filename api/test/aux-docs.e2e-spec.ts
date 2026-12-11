@@ -139,7 +139,13 @@ describe("Executors linked to projects and the projects' Docs auxiliares (e2e)",
 
   it("links executors from the project's settings: the others listed, each one told", async () => {
     const admin = http(ctx.app, ctx.admin);
-    type Row = { id: string; linked: boolean; viaTasks: boolean; active: boolean };
+    type Row = {
+      id: string;
+      linked: boolean;
+      viaTasks: boolean;
+      active: boolean;
+      hasLogin: boolean;
+    };
     const rowsOf = (body: unknown) =>
       new Map((body as { items: Row[] }).items.map((r) => [r.id, r]));
     const a = await createPartner(ctx);
@@ -147,7 +153,13 @@ describe("Executors linked to projects and the projects' Docs auxiliares (e2e)",
     const sb = await userSession(ctx, UserRole.PARTNER, b.id);
     const before = rowsOf((await admin.get(`/projects/${project.id}/executors`).expect(200)).body);
     expect(before.get(linked.partnerId)).toMatchObject({ linked: true, viaTasks: false });
-    expect(before.get(a.id)).toMatchObject({ linked: false, viaTasks: false, active: true });
+    expect(before.get(a.id)).toMatchObject({
+      linked: false,
+      viaTasks: false,
+      active: true,
+      hasLogin: false,
+    });
+    expect(before.get(linked.partnerId)!.hasLogin).toBe(true);
     expect([...before.values()].some((r) => r.viaTasks)).toBe(true);
     // The PMO reads the list but does not link.
     await http(ctx.app, pmo.session).get(`/projects/${project.id}/executors`).expect(200);
@@ -337,5 +349,14 @@ describe("Executors linked to projects and the projects' Docs auxiliares (e2e)",
     await admin.patch(`/projects/${project.id}`).send({ active: false }).expect(200);
     const gone = await http(ctx.app, worker.session).get('/aux-docs/projects').expect(200);
     expect(gone.body.items).toEqual([]);
+    // Linking to an inactive project is refused on both screens: the executor could not see it.
+    await admin
+      .post(`/projects/${project.id}/executors`)
+      .send({ partnerIds: [linked.partnerId] })
+      .expect(400);
+    await admin
+      .put(`/partners/${linked.partnerId}/projects`)
+      .send({ projectIds: [project.id] })
+      .expect(400);
   });
 });

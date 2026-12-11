@@ -595,7 +595,7 @@ export default function SettingsTab() {
         <AiReviewPanel key={`ai-${project.id}-${project.pipeline.map((p) => p.id).join()}`} project={project} />
       </Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
-        <ProjectExecutorsPanel key={project.id} projectId={project.id} canEdit />
+        <ProjectExecutorsPanel key={project.id} project={project} canEdit />
         <TargetsPanel project={project} />
         <LabelListEditor
           title="Categorias de reprovação"

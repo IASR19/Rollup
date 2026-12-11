@@ -168,12 +168,17 @@ export class PartnersService {
         [id],
       );
       if (!partner.length) throw new ResourceNotFoundException('Executor');
-      const found: { id: string; name: string; nickname: string; confidential: boolean }[] =
-        await manager.query(
-          `SELECT id, name, nickname, confidential FROM projects
+      const found: {
+        id: string;
+        name: string;
+        nickname: string;
+        confidential: boolean;
+        active: boolean;
+      }[] = await manager.query(
+        `SELECT id, name, nickname, confidential, active FROM projects
             WHERE id = ANY($1) AND deleted_at IS NULL`,
-          [wanted],
-        );
+        [wanted],
+      );
       if (found.length !== wanted.length)
         throw new BusinessException(
           CommonErrorCodes.VALIDATION_FAILED,
@@ -188,6 +193,12 @@ export class PartnersService {
         ).map((r) => r.project_id),
       );
       const added = found.filter((p) => !current.has(p.id));
+      // An executor never sees an inactive project: linking one would promise access they lack.
+      if (added.some((p) => !p.active))
+        throw new BusinessException(
+          CommonErrorCodes.VALIDATION_FAILED,
+          'Projeto inativo: o executor não vê projetos inativos. Reative o projeto antes de vincular.',
+        );
       const removed = [...current].filter((p) => !wanted.includes(p));
       if (!added.length && !removed.length) return;
       if (removed.length)
@@ -242,11 +253,17 @@ export class PartnersService {
   }
 
   private async projectForAccess(manager: EntityManager, projectId: string) {
-    const [project]: { id: string; name: string; nickname: string; confidential: boolean }[] =
-      await manager.query(
-        `SELECT id, name, nickname, confidential FROM projects WHERE id = $1 AND deleted_at IS NULL`,
-        [projectId],
-      );
+    const [project]: {
+      id: string;
+      name: string;
+      nickname: string;
+      confidential: boolean;
+      active: boolean;
+    }[] = await manager.query(
+      `SELECT id, name, nickname, confidential, active FROM projects
+          WHERE id = $1 AND deleted_at IS NULL`,
+      [projectId],
+    );
     if (!project) throw new ResourceNotFoundException('Projeto');
     return project;
   }
@@ -264,13 +281,17 @@ export class PartnersService {
       company_name: string | null;
       linked: boolean;
       via_tasks: boolean;
+      has_login: boolean;
     }[] = await this.ds.query(
       `SELECT p.id, p.name, p.active, c.name AS company_name,
               EXISTS (SELECT 1 FROM project_partners pp
                        WHERE pp.project_id = $1 AND pp.partner_id = p.id) AS linked,
               EXISTS (SELECT 1 FROM activities a
                        WHERE a.project_id = $1 AND a.partner_id = p.id
-                         AND a.deleted_at IS NULL) AS via_tasks
+                         AND a.deleted_at IS NULL) AS via_tasks,
+              EXISTS (SELECT 1 FROM users u
+                       WHERE u.partner_id = p.id AND u.deleted_at IS NULL
+                         AND u.active) AS has_login
          FROM partners p
          LEFT JOIN companies c ON c.id = p.company_id
         WHERE p.deleted_at IS NULL
@@ -285,6 +306,8 @@ export class PartnersService {
         active: r.active,
         linked: r.linked,
         viaTasks: r.via_tasks,
+        // Without a login nobody can use the access (often a namesake of the real executor).
+        hasLogin: r.has_login,
       })),
     };
   }
@@ -295,6 +318,11 @@ export class PartnersService {
     const outbox: Outbox = [];
     await withTransaction(this.ds, async (manager) => {
       const project = await this.projectForAccess(manager, projectId);
+      if (!project.active)
+        throw new BusinessException(
+          CommonErrorCodes.VALIDATION_FAILED,
+          'Projeto inativo: o executor não vê projetos inativos. Reative o projeto antes de vincular.',
+        );
       // Same lock as setProjects (the executor row), taken in id order.
       const found: { id: string }[] = await manager.query(
         `SELECT id FROM partners WHERE id = ANY($1) AND deleted_at IS NULL AND active

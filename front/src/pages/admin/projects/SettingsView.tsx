@@ -57,7 +57,7 @@ export function SettingsView({ project }: { project: ProjectDetail }) {
         </Panel>
       </Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
-        <ProjectExecutorsPanel key={project.id} projectId={project.id} canEdit={false} />
+        <ProjectExecutorsPanel key={project.id} project={project} canEdit={false} />
         <Panel>
           <PanelHead title="Metas mensais" />
           <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>

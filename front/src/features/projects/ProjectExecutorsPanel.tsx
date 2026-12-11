@@ -18,6 +18,7 @@ export interface ProjectExecutor {
   active: boolean;
   linked: boolean;
   viaTasks: boolean;
+  hasLogin: boolean;
 }
 
 const projectExecutorsKey = (projectId: string) => ['project-executors', projectId] as const;
@@ -42,6 +43,7 @@ function Who({ e }: { e: ProjectExecutor }) {
           {e.company}
         </Box>
       )}
+      {!e.hasLogin && <StatusChip label="Sem login" tone="yellow" />}
     </Box>
   );
 }
@@ -51,7 +53,8 @@ function Who({ e }: { e: ProjectExecutor }) {
  * A linked executor sees the project's Docs auxiliares and asks the Rollup Bot about it, but only
  * ever the tasks assigned to them. The admin adds several at once; the PMO only reads.
  */
-export function ProjectExecutorsPanel({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
+export function ProjectExecutorsPanel({ project, canEdit }: { project: { id: string; active: boolean; confidential: boolean; nickname: string }; canEdit: boolean }) {
+  const projectId = project.id;
   const qc = useQueryClient();
   const toast = useToast();
   const query = useQuery({
@@ -107,6 +110,21 @@ export function ProjectExecutorsPanel({ projectId, canEdit }: { projectId: strin
           <ErrorBlock error={query.error} onRetry={() => query.refetch()} />
         ) : (
           <>
+            {!project.active && (
+              <Note tone="yellow">
+                Projeto inativo: os executores não veem projetos inativos nos Docs auxiliares. Reative o projeto em Dados do projeto para eles voltarem a ver.
+              </Note>
+            )}
+            {project.confidential && (
+              <Note>
+                Projeto confidencial: para os executores ele aparece como <strong>{project.nickname}</strong>.
+              </Note>
+            )}
+            {inside.some((e) => !e.hasLogin) && (
+              <Note tone="yellow">
+                Quem está &quot;Sem login&quot; não consegue entrar para ver o projeto. Confira se é a mesma pessoa que usa o sistema (pode ser um cadastro repetido).
+              </Note>
+            )}
             <Box sx={{ fontSize: 13, fontWeight: 600, color: tokens.ink }}>Com acesso ({inside.length})</Box>
             {inside.length === 0 ? (
               <Box sx={{ fontSize: 13, color: tokens.muted }}>Ninguém ainda. Vincule executores abaixo ou atribua tarefas no quadro.</Box>
@@ -131,7 +149,7 @@ export function ProjectExecutorsPanel({ projectId, canEdit }: { projectId: strin
             )}
             {unlink.isError && <Note tone="red">{errorMessage(unlink.error)}</Note>}
 
-            {canEdit && (
+            {canEdit && project.active && (
               <>
                 <Box sx={{ fontSize: 13, fontWeight: 600, color: tokens.ink, mt: 1 }}>Vincular executores</Box>
                 {outside.length === 0 ? (
