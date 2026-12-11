@@ -20,7 +20,7 @@ export const TOURS: Record<Role, TourSegment[]> = {
         {
           target: 'admin-stats',
           title: 'O rollout num relance',
-          body: 'Os números da última planilha do PMO: quantos PMTS estão prontos para a nossa Pré-Solução (WR pendente), de quantos já temos o projeto executivo e quantos falta cobrar. No fim, as tarefas atrasadas em todos os projetos.',
+          body: 'Os números da última planilha do PMO: quantos PMTS estão prontos para a nossa Pré-Solução (WR pendente), e o projeto executivo deles: quantos temos, quantos estão pendentes (cobrar) e quantos ainda falta conferir. No fim, as tarefas atrasadas em todos os projetos.',
         },
         {
           target: 'home-sheet',
@@ -209,7 +209,7 @@ export const TOURS: Record<Role, TourSegment[]> = {
         {
           target: 'admin-stats',
           title: 'O rollout num relance',
-          body: 'Os números da última planilha do PMO: quantos PMTS estão prontos para a nossa Pré-Solução (WR pendente), de quantos já temos o projeto executivo e quantos falta cobrar. No fim, as tarefas atrasadas em todos os projetos.',
+          body: 'Os números da última planilha do PMO: quantos PMTS estão prontos para a nossa Pré-Solução (WR pendente), e o projeto executivo deles: quantos temos, quantos estão pendentes (cobrar) e quantos ainda falta conferir. No fim, as tarefas atrasadas em todos os projetos.',
         },
         {
           target: 'home-sheet',

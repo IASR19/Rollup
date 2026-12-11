@@ -384,7 +384,7 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     await http(ctx.app, executor.session).get('/pmo/panel').expect(403);
   });
 
-  it('executive project: marked by the admin only while it is our Pré-Solução, kept across imports', async () => {
+  it('executive project: to check, missing or in hand, marked by the admin only while it is our Pré-Solução', async () => {
     const admin = http(ctx.app, ctx.admin);
     const sheet = (name: string) =>
       admin
@@ -394,62 +394,91 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
           rows: [
             row('EP1', { name }),
             row('EP2', { stage: '18.PO', wrSent: true, wrApproved: true, ppiDone: true }),
+            row('EP3'),
           ],
         })
         .expect(200);
     await sheet('Site EP1');
     let list = await byPmts('search=EP');
-    const ep1 = list.get('EP1');
-    const ep2 = list.get('EP2');
+    type Pmts = { id: string; nextStep: string; executiveProject: unknown };
+    const ep1 = list.get('EP1') as Pmts;
+    const ep2 = list.get('EP2') as Pmts;
+    const ep3 = list.get('EP3') as Pmts;
     expect(ep1.nextStep).toBe('SOLUTION');
-    expect(ep1.executiveProject).toEqual({ has: false, at: null, by: null });
+    // Nobody looked yet.
+    expect(ep1.executiveProject).toEqual({ status: 'TO_CHECK', at: null, by: null });
 
-    const marked = await admin
-      .patch(`/pmo/sites/${ep1.id}/executive-project`)
-      .send({ has: true })
-      .expect(200);
-    expect(marked.body.executiveProject).toMatchObject({ has: true, by: expect.any(String) });
+    const mark = (id: string, status: unknown) =>
+      admin.patch(`/pmo/sites/${id}/executive-project`).send({ status });
+    const marked = await mark(ep1.id, 'HAVE').expect(200);
+    expect(marked.body.executiveProject).toMatchObject({ status: 'HAVE', by: expect.any(String) });
     expect(marked.body.executiveProject.at).toBeTruthy();
+    // Looked, and it does not exist: ask the client for it.
+    await mark(ep3.id, 'MISSING').expect(200);
 
     // Not our turn: the documentation of EP2 is done.
-    const refused = await admin
-      .patch(`/pmo/sites/${ep2.id}/executive-project`)
-      .send({ has: true })
-      .expect(400);
+    const refused = await mark(ep2.id, 'HAVE').expect(400);
     expect(refused.body.errorCode).toBe('PMO_NOT_IN_SOLUTION');
-    await admin
-      .patch('/pmo/sites/00000000-0000-4000-8000-000000000000/executive-project')
-      .send({ has: true })
-      .expect(404);
-    await admin.patch(`/pmo/sites/${ep1.id}/executive-project`).send({ has: 'sim' }).expect(400);
+    await mark('00000000-0000-4000-8000-000000000000', 'HAVE').expect(404);
+    await mark(ep1.id, 'sim').expect(400);
+    // The old yes/no body is refused.
+    await admin.patch(`/pmo/sites/${ep1.id}/executive-project`).send({ has: true }).expect(400);
 
     // The PMO account reads the mark but cannot change it.
     const pmo = http(ctx.app, (await userSession(ctx, UserRole.PMO)).session);
-    await pmo.patch(`/pmo/sites/${ep1.id}/executive-project`).send({ has: false }).expect(403);
+    await pmo
+      .patch(`/pmo/sites/${ep1.id}/executive-project`)
+      .send({ status: 'MISSING' })
+      .expect(403);
     const seen = (await pmo.get('/pmo/sites?search=EP1').expect(200)).body.items[0];
-    expect(seen.executiveProject.has).toBe(true);
+    expect(seen.executiveProject.status).toBe('HAVE');
 
-    // Filter: in hand, or still to ask for (only the ones waiting for our Pré-Solução).
-    expect([...(await byPmts('search=EP&executiveProject=yes')).keys()]).toEqual(['EP1']);
-    expect([...(await byPmts('search=EP&executiveProject=no')).keys()]).toEqual([]);
+    // Filter by each mark (only the ones waiting for our Pré-Solução).
+    const keys = async (status: string) => [
+      ...(await byPmts(`search=EP&executiveProject=${status}`)).keys(),
+    ];
+    expect(await keys('HAVE')).toEqual(['EP1']);
+    expect(await keys('MISSING')).toEqual(['EP3']);
+    expect(await keys('TO_CHECK')).toEqual([]);
+    await admin.get('/pmo/sites?executiveProject=yes').expect(400);
+
+    // The sites of a project show the mark of their PMTS, and filter by it.
+    const epProject = await createProject(ctx);
+    await admin
+      .post('/pmo/pull')
+      .send({ projectId: epProject.id, ids: [ep1.id, ep2.id, ep3.id] })
+      .expect(200);
+    type SiteItem = { clientCode: string; pmo: { executiveProject: { status: string } } | null };
+    const sites = async (query = '') =>
+      (await pmo.get(`/sites?projectId=${epProject.id}${query}`).expect(200)).body
+        .items as SiteItem[];
+    const byCode = new Map((await sites()).map((s) => [s.clientCode, s.pmo]));
+    expect(byCode.get('EP1')).toMatchObject({
+      id: ep1.id,
+      nextStep: 'SOLUTION',
+      executiveProject: { status: 'HAVE', by: expect.any(String) },
+    });
+    expect(byCode.get('EP2')).toMatchObject({ nextStep: 'DONE' });
+    expect(byCode.get('EP3')?.executiveProject.status).toBe('MISSING');
+    expect((await sites('&executiveProject=MISSING')).map((s) => s.clientCode)).toEqual(['EP3']);
+    await pmo.get(`/sites?projectId=${epProject.id}&executiveProject=yes`).expect(400);
 
     // A new sheet does not erase it, and it does not count as a change from the PMO.
     await sheet('Site EP1 renomeado');
     list = await byPmts('search=EP');
-    expect(list.get('EP1').executiveProject.has).toBe(true);
+    expect(list.get('EP1').executiveProject.status).toBe('HAVE');
 
-    await admin.patch(`/pmo/sites/${ep1.id}/executive-project`).send({ has: false }).expect(200);
-    expect([...(await byPmts('search=EP&executiveProject=no')).keys()]).toEqual(['EP1']);
+    await mark(ep1.id, 'TO_CHECK').expect(200);
+    expect(await keys('TO_CHECK')).toEqual(['EP1']);
 
-    // Once past our Pré-Solução, the mark no longer counts in either filter (the list shows "—").
-    await admin.patch(`/pmo/sites/${ep1.id}/executive-project`).send({ has: true }).expect(200);
+    // Once past our Pré-Solução, the mark no longer counts in any filter (the list shows "—").
+    await mark(ep1.id, 'HAVE').expect(200);
     await admin
       .post('/pmo/imports')
       .send({ fileName: 'painel-ep2.xlsm', rows: [row('EP1', { wrSent: true })] })
       .expect(200);
     expect((await byPmts('search=EP1')).get('EP1').nextStep).toBe('SOLUTION_CLIENT');
-    expect([...(await byPmts('search=EP&executiveProject=yes')).keys()]).toEqual([]);
-    expect([...(await byPmts('search=EP&executiveProject=no')).keys()]).toEqual([]);
+    for (const status of ['HAVE', 'MISSING', 'TO_CHECK']) expect(await keys(status)).toEqual([]);
   });
 
   it('Visão geral: the sheet by "Mega projeto" and the projects of Rollup, read by the PMO too', async () => {
@@ -477,7 +506,7 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     const list = await byPmts('search=OV&cut=all');
     await admin
       .patch(`/pmo/sites/${list.get('OV2').id}/executive-project`)
-      .send({ has: true })
+      .send({ status: 'HAVE' })
       .expect(200);
     await admin
       .post('/pmo/pull')
@@ -497,7 +526,11 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     const pmo = http(ctx.app, (await userSession(ctx, UserRole.PMO)).session);
     const sheet = (await pmo.get('/pmo/overview').expect(200)).body;
     expect(sheet.by).toBe('megaProject');
-    expect(sheet.totals).toMatchObject({ total: 4, solution: { has: 1, ask: 2 }, inRollup: 2 });
+    expect(sheet.totals).toMatchObject({
+      total: 4,
+      solution: { TO_CHECK: 2, MISSING: 0, HAVE: 1 },
+      inRollup: 2,
+    });
     expect(sheet.totals.steps).toMatchObject({ SOLUTION: 3, DONE: 1 });
     // "Capacidade 5G" written two ways is one project; the PMTS without one come last.
     expect(sheet.groups.map((g: any) => [g.label, g.total])).toEqual([
@@ -506,10 +539,15 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
       [null, 1],
     ]);
     expect(sheet.groups[0].solutionByMonth).toEqual([
-      { month: '2027-01', has: 0, ask: 1 },
-      { month: '2027-02', has: 1, ask: 0 },
+      { month: '2027-01', TO_CHECK: 1, MISSING: 0, HAVE: 0 },
+      { month: '2027-02', TO_CHECK: 0, MISSING: 0, HAVE: 1 },
     ]);
-    expect(sheet.solutionByMonth.at(-1)).toEqual({ month: null, has: 0, ask: 1 });
+    expect(sheet.solutionByMonth.at(-1)).toEqual({
+      month: null,
+      TO_CHECK: 1,
+      MISSING: 0,
+      HAVE: 0,
+    });
     const byType = (await pmo.get('/pmo/overview?by=pmtsType').expect(200)).body;
     expect(byType.groups.map((g: any) => g.label)).toEqual(['FOOT PRINT']);
     await pmo.get('/pmo/overview?by=senha').expect(400);
@@ -519,7 +557,11 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     const mine = projects.items.find((p: any) => p.id === project.id);
     expect(mine.stages.reduce((t: number, s: any) => t + s.total, 0)).toBe(mine.siteCount);
     expect(mine.stages[0]).toMatchObject({ key: 'DEMAND', label: 'Demanda recebida' });
-    expect(mine.pmo).toEqual({ linked: 2, solution: { has: 0, ask: 1 }, withClient: 0 });
+    expect(mine.pmo).toEqual({
+      linked: 2,
+      solution: { TO_CHECK: 1, MISSING: 0, HAVE: 0 },
+      withClient: 0,
+    });
     expect(mine.tasks).toEqual({
       open: expect.any(Number),
       overdue: expect.any(Number),

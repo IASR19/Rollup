@@ -111,7 +111,7 @@ export function PmtsDialog({ site, projectName, onClose }: { site: PmoSite; proj
               site.nextStep === 'SOLUTION'
                 ? (() => {
                     const t = executiveProjectText(site.executiveProject);
-                    return `${t.label} · ${t.who}`;
+                    return `${t.label} (${t.help.toLowerCase()}) · ${t.who}`;
                   })()
                 : null,
             ],

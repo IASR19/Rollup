@@ -1,4 +1,4 @@
-import { NEXT_STEPS, type NextStep } from './pmo.rules';
+import { EXECUTIVE_PROJECT, type ExecutiveProject, NEXT_STEPS, type NextStep } from './pmo.rules';
 
 /**
  * Columns of the sheet the overview can group the PMTS by. "Mega projeto" is what the sheet calls
@@ -17,7 +17,7 @@ export type OverviewGroup = keyof typeof OVERVIEW_GROUPS;
 export interface OverviewRow {
   key: string | null;
   nextStep: string | null;
-  executiveProject: boolean;
+  executiveProject: ExecutiveProject;
   metaMonth: string | null;
   inRollup: boolean;
   n: number;
@@ -25,11 +25,12 @@ export interface OverviewRow {
 
 type StepCounts = Record<NextStep | 'none', number>;
 
-/** PMTS waiting for our Pré-Solução in one goal month: executive project in hand or to ask for. */
-export interface SolutionMonth {
+/** PMTS waiting for our Pré-Solução, per how we checked their executive project. */
+export type ExecutiveCounts = Record<ExecutiveProject, number>;
+
+/** The Pré-Solução queue of one goal month. */
+export interface SolutionMonth extends ExecutiveCounts {
   month: string | null;
-  has: number;
-  ask: number;
 }
 
 export interface OverviewGroupView {
@@ -37,7 +38,7 @@ export interface OverviewGroupView {
   label: string | null;
   total: number;
   steps: StepCounts;
-  solution: { has: number; ask: number };
+  solution: ExecutiveCounts;
   /** PMTS already brought into a project of Rollup. */
   inRollup: number;
   solutionByMonth: SolutionMonth[];
@@ -45,6 +46,12 @@ export interface OverviewGroupView {
 
 const emptySteps = (): StepCounts =>
   Object.fromEntries([...NEXT_STEPS, 'none'].map((s) => [s, 0])) as StepCounts;
+
+const emptyExecutive = (): ExecutiveCounts =>
+  Object.fromEntries(EXECUTIVE_PROJECT.map((s) => [s, 0])) as ExecutiveCounts;
+
+/** PMTS waiting for our Pré-Solução in one count, whatever their mark. */
+export const solutionTotal = (c: ExecutiveCounts) => c.TO_CHECK + c.MISSING + c.HAVE;
 
 /** Same name with other accents, case or spaces ("CONCESSÃO" and "CONCESSAO") is one group. */
 export function groupKey(value: string | null): string | null {
@@ -59,9 +66,8 @@ export function groupKey(value: string | null): string | null {
 
 function addMonth(list: Map<string, SolutionMonth>, row: OverviewRow) {
   const key = row.metaMonth ?? '';
-  const month = list.get(key) ?? { month: row.metaMonth, has: 0, ask: 0 };
-  if (row.executiveProject) month.has += row.n;
-  else month.ask += row.n;
+  const month = list.get(key) ?? { month: row.metaMonth, ...emptyExecutive() };
+  month[row.executiveProject] += row.n;
   list.set(key, month);
 }
 
@@ -84,7 +90,7 @@ const monthsOf = (list: Map<string, SolutionMonth>) =>
  * for our Pré-Solução first. A group's label is the spelling most of its PMTS use.
  */
 export function overviewOf(rows: OverviewRow[]) {
-  const totals = { total: 0, steps: emptySteps(), solution: { has: 0, ask: 0 }, inRollup: 0 };
+  const totals = { total: 0, steps: emptySteps(), solution: emptyExecutive(), inRollup: 0 };
   const months = new Map<string, SolutionMonth>();
   const groups = new Map<
     string,
@@ -101,7 +107,7 @@ export function overviewOf(rows: OverviewRow[]) {
         key,
         total: 0,
         steps: emptySteps(),
-        solution: { has: 0, ask: 0 },
+        solution: emptyExecutive(),
         inRollup: 0,
         spellings: new Map(),
         months: new Map(),
@@ -115,10 +121,7 @@ export function overviewOf(rows: OverviewRow[]) {
       target.total += row.n;
       target.steps[step] += row.n;
       if (row.inRollup) target.inRollup += row.n;
-      if (step === 'SOLUTION') {
-        if (row.executiveProject) target.solution.has += row.n;
-        else target.solution.ask += row.n;
-      }
+      if (step === 'SOLUTION') target.solution[row.executiveProject] += row.n;
     }
     if (row.key) g.spellings.set(row.key, (g.spellings.get(row.key) ?? 0) + row.n);
     if (step === 'SOLUTION') {
@@ -126,8 +129,6 @@ export function overviewOf(rows: OverviewRow[]) {
       addMonth(g.months, row);
     }
   }
-  const solution = (g: { solution: { has: number; ask: number } }) =>
-    g.solution.has + g.solution.ask;
   return {
     totals,
     solutionByMonth: monthsOf(months),
@@ -143,7 +144,7 @@ export function overviewOf(rows: OverviewRow[]) {
       .sort(
         (a, b) =>
           Number(a.key === null) - Number(b.key === null) ||
-          solution(b) - solution(a) ||
+          solutionTotal(b.solution) - solutionTotal(a.solution) ||
           b.total - a.total ||
           (a.label ?? '').localeCompare(b.label ?? ''),
       ),

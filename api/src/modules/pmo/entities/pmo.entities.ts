@@ -4,7 +4,7 @@ import { BaseEntity } from '../../../common/entities/base.entity';
 import { Project } from '../../projects/entities/project.entities';
 import { Site } from '../../sites/entities/site.entity';
 import { User } from '../../users/entities/user.entity';
-import type { PmoScope } from '../pmo.rules';
+import type { ExecutiveProject, PmoScope } from '../pmo.rules';
 
 /** numeric → number | null (pg returns numeric as string). */
 const decimal: ValueTransformer = {
@@ -45,6 +45,7 @@ export class PmoImport extends BaseEntity {
 @Index('IDX_pmo_sites_meta', ['metaMonth'])
 @Index('IDX_pmo_sites_stage', ['stage'])
 @Check('CHK_pmo_sites_meta', `meta_month IS NULL OR meta_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`)
+@Check('CHK_pmo_sites_executive_project', `executive_project IN ('TO_CHECK', 'MISSING', 'HAVE')`)
 export class PmoSite extends BaseEntity {
   @Column({ type: 'varchar', length: 60 })
   pmts: string;
@@ -160,13 +161,14 @@ export class PmoSite extends BaseEntity {
   ppiDone: boolean | null;
 
   /**
-   * Ours, not the sheet's (no import touches it): the executive project of the PMTS is in hand.
-   * Marked while the PMTS waits for our Pré-Solução, to know which ones to ask the client for.
+   * Ours, not the sheet's (no import touches it): TO_CHECK (nobody looked yet), MISSING (looked,
+   * it does not exist: ask the client for it) or HAVE (in hand). Marked while the PMTS waits for
+   * our Pré-Solução.
    */
-  @Column({ name: 'executive_project', type: 'boolean', default: false })
-  executiveProject: boolean;
+  @Column({ name: 'executive_project', type: 'varchar', length: 10, default: 'TO_CHECK' })
+  executiveProject: ExecutiveProject;
 
-  /** Who marked or unmarked it last, and when. */
+  /** Who marked it last, and when. */
   @Column({ name: 'executive_project_at', type: 'timestamptz', nullable: true })
   executiveProjectAt: Date | null;
 

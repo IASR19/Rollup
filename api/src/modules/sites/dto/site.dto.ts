@@ -22,6 +22,7 @@ import {
 
 import { PaginationDto } from '../../../common/dto/pagination.dto';
 import { ActivityState } from '../../pipeline/pipeline.rules';
+import { EXECUTIVE_PROJECT, type ExecutiveProject } from '../../pmo/pmo.rules';
 import { StructureType } from '../entities/site.entity';
 import { UFS } from '../site-import.parser';
 
@@ -104,6 +105,11 @@ export class SiteListQuery extends PaginationDto {
   @Transform(bool)
   @IsBoolean()
   packageReady?: boolean;
+
+  /** Sites whose PMTS waits for our Pré-Solução with this executive project mark. */
+  @IsOptional()
+  @IsIn(EXECUTIVE_PROJECT)
+  executiveProject?: ExecutiveProject;
 
   @IsOptional()
   @IsIn(SITE_SORTS)

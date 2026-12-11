@@ -235,6 +235,13 @@ export const NEXT_STEPS = [
 ] as const;
 export type NextStep = (typeof NEXT_STEPS)[number];
 
+/**
+ * The executive project of a PMTS waiting for our Pré-Solução, as we checked it (ours, not the
+ * sheet's): nobody looked yet, looked and it does not exist (ask the client for it), or in hand.
+ */
+export const EXECUTIVE_PROJECT = ['TO_CHECK', 'MISSING', 'HAVE'] as const;
+export type ExecutiveProject = (typeof EXECUTIVE_PROJECT)[number];
+
 export function nextStepOf(input: {
   stage?: string | null;
   wrSent?: boolean;

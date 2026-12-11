@@ -1,4 +1,5 @@
 import type { FileItem } from '@/features/activities/types';
+import type { ExecutiveProject, NextStep } from '@/features/pmo/types';
 import type { Tone } from '@/theme/tokens';
 
 export type DependencyTrigger = 'INTERNAL_APPROVAL' | 'CLIENT_APPROVAL';
@@ -148,6 +149,8 @@ export interface SiteRow {
   notes: string | null;
   updatedAt: string;
   activities: SiteActivity[];
+  /** The PMTS of the latest PMO sheet behind the site (same client code), if any. */
+  pmo: { id: string; nextStep: NextStep | null; executiveProject: ExecutiveProject } | null;
 }
 
 export interface SitesPage {

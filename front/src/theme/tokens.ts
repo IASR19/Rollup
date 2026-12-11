@@ -21,6 +21,8 @@ const light = {
   primary: '#295BFF', // cobalt: links, focus ring, selection
   /** Second chart series (validated with the primary for color-blind separation). */
   seriesAlt: '#C2621F',
+  /** Neutral chart series: "not checked yet" next to the two series (labels always beside it). */
+  seriesNeutral: '#A3ADBA',
   /**
    * One-hue ramp for ordered steps (what is left on a PMTS, from waiting for acquisition to done):
    * monotone lightness, the pale end still 2:1 on the surface (validated, light and dark).
@@ -67,6 +69,7 @@ const dark: Record<ColorKey, string> = {
   ...light,
   primary: '#6B8CFF',
   seriesAlt: '#E0823C',
+  seriesNeutral: '#64768A',
   // Dark theme: the ramp flips, the first step sits closest to the surface.
   step1: '#355197',
   step2: '#4265C2',
@@ -154,9 +157,7 @@ export const tokens = {
 } as const;
 
 const mapTones = <T extends Record<string, Record<string, string>>>(source: T, prefix: string) =>
-  Object.fromEntries(
-    Object.entries(source).map(([tone, parts]) => [tone, Object.fromEntries(Object.keys(parts).map((p) => [p, ref(`${prefix}-${tone}-${p}`)]))]),
-  ) as T;
+  Object.fromEntries(Object.entries(source).map(([tone, parts]) => [tone, Object.fromEntries(Object.keys(parts).map((p) => [p, ref(`${prefix}-${tone}-${p}`)]))])) as T;
 
 export const chipTones = mapTones(chipLight, 'chip');
 export const noteTones = mapTones(noteLight, 'note');
@@ -165,10 +166,8 @@ export const noteTones = mapTones(noteLight, 'note');
 function declarations(mode: ThemeMode) {
   const out: string[] = [];
   for (const [k, v] of Object.entries(palettes[mode])) out.push(`--rl-${kebab(k)}: ${v};`);
-  for (const [tone, parts] of Object.entries(mode === 'light' ? chipLight : chipDark))
-    for (const [p, v] of Object.entries(parts)) out.push(`--rl-chip-${tone}-${p}: ${v};`);
-  for (const [tone, parts] of Object.entries(mode === 'light' ? noteLight : noteDark))
-    for (const [p, v] of Object.entries(parts)) out.push(`--rl-note-${tone}-${p}: ${v};`);
+  for (const [tone, parts] of Object.entries(mode === 'light' ? chipLight : chipDark)) for (const [p, v] of Object.entries(parts)) out.push(`--rl-chip-${tone}-${p}: ${v};`);
+  for (const [tone, parts] of Object.entries(mode === 'light' ? noteLight : noteDark)) for (const [p, v] of Object.entries(parts)) out.push(`--rl-note-${tone}-${p}: ${v};`);
   return out.join(' ');
 }
 

@@ -7,8 +7,8 @@ import { Link as RouterLink } from 'react-router-dom';
 import { useArea } from '@/context/area';
 import { useAuth } from '@/context/AuthContext';
 import type { PartnerRow, UsersResponse } from '@/features/admin/types';
-import { HasAskLegend, SolutionMonths, StageList, StepsBar, StepsLegend } from '@/features/overview/charts';
-import { GROUP_BY_OPTIONS, type OverviewGroupBy, type ProjectOverview, type ProjectsOverview, type SheetGroup, type SheetOverview } from '@/features/overview/types';
+import { ExecutiveLegend, SolutionMonths, StageList, StepsBar, StepsLegend } from '@/features/overview/charts';
+import { GROUP_BY_OPTIONS, type OverviewGroupBy, type ProjectOverview, type ProjectsOverview, type SheetGroup, type SheetOverview, solutionTotal } from '@/features/overview/types';
 import { formatDateTime, formatInt, formatMonth, plural, todayLocal } from '@/lib/format';
 import { api } from '@/shared/api/client';
 import { Note, StatsRail } from '@/shared/ui/Feedback';
@@ -23,7 +23,7 @@ const NO_GROUP = 'Sem informação na planilha';
 function SheetGroups({ groups, selected, onSelect, by }: { groups: SheetGroup[]; selected: string | null; onSelect: (key: string | null) => void; by: OverviewGroupBy }) {
   const byLabel = GROUP_BY_OPTIONS.find((o) => o.value === by)?.label.toLowerCase() ?? '';
   if (!groups.length) return <Box sx={{ color: tokens.muted, fontSize: 13 }}>Nenhum PMTS na planilha.</Box>;
-  const cols = { xs: 'minmax(0,1fr)', md: 'minmax(160px, 1.1fr) minmax(0, 2fr) 64px 150px 72px' };
+  const cols = { xs: 'minmax(0,1fr)', md: 'minmax(160px, 1.1fr) minmax(0, 2fr) 64px 236px 72px' };
   return (
     <Box role="list" aria-label={`PMTS da planilha por ${byLabel}`}>
       <Box
@@ -49,14 +49,14 @@ function SheetGroups({ groups, selected, onSelect, by }: { groups: SheetGroup[];
       {groups.map((g) => {
         const id = g.key ?? '';
         const active = selected === id;
-        const solution = g.solution.has + g.solution.ask;
+        const solution = solutionTotal(g.solution);
         const name = g.label ?? NO_GROUP;
         return (
           <Box role="listitem" key={id || 'none'}>
             <ButtonBase
               onClick={() => onSelect(active ? null : id)}
               aria-pressed={active}
-              aria-label={`${name}: ${formatInt(g.total)} PMTS, ${formatInt(solution)} para fazer a Pré-Solução (temos o projeto executivo de ${formatInt(g.solution.has)}, cobrar ${formatInt(g.solution.ask)}), ${formatInt(g.inRollup)} já no Rollup`}
+              aria-label={`${name}: ${formatInt(g.total)} PMTS, ${formatInt(solution)} para fazer a Pré-Solução (projeto executivo: temos ${formatInt(g.solution.HAVE)}, pendente ${formatInt(g.solution.MISSING)}, a conferir ${formatInt(g.solution.TO_CHECK)}), ${formatInt(g.inRollup)} já no Rollup`}
               sx={{
                 width: '100%',
                 display: 'grid',
@@ -108,7 +108,7 @@ function SheetGroups({ groups, selected, onSelect, by }: { groups: SheetGroup[];
                     PMTS
                   </Box>
                 </Box>
-                <Box sx={{ width: { xs: '100%', md: 150 }, textAlign: { md: 'right' }, order: { xs: 2, md: 0 } }}>
+                <Box sx={{ width: { xs: '100%', md: 236 }, textAlign: { md: 'right' }, order: { xs: 2, md: 0 } }}>
                   <Box component="strong" sx={{ color: solution ? tokens.primary : tokens.subtle }}>
                     {formatInt(solution)}
                   </Box>
@@ -119,10 +119,11 @@ function SheetGroups({ groups, selected, onSelect, by }: { groups: SheetGroup[];
                   {solution > 0 && (
                     <Box component="span" sx={{ color: tokens.muted, fontSize: 12 }}>
                       {' '}
-                      · temos {formatInt(g.solution.has)} · cobrar{' '}
-                      <Box component="span" sx={{ color: g.solution.ask ? chipTones.yellow.fg : tokens.muted, fontWeight: g.solution.ask ? 700 : 400 }}>
-                        {formatInt(g.solution.ask)}
-                      </Box>
+                      · temos {formatInt(g.solution.HAVE)} · pendente{' '}
+                      <Box component="span" sx={{ color: g.solution.MISSING ? chipTones.yellow.fg : tokens.muted, fontWeight: g.solution.MISSING ? 700 : 400 }}>
+                        {formatInt(g.solution.MISSING)}
+                      </Box>{' '}
+                      · a conferir {formatInt(g.solution.TO_CHECK)}
                     </Box>
                   )}
                 </Box>
@@ -154,7 +155,7 @@ function Mini({ label, value, tone }: { label: string; value: number; tone?: 're
 
 /** One project of Rollup: its sites per stage, the tasks that need someone, the sheet and the next goal. */
 function ProjectCard({ p, base }: { p: ProjectOverview; base: string }) {
-  const solution = p.pmo.solution.has + p.pmo.solution.ask;
+  const solution = solutionTotal(p.pmo.solution);
   const goal = p.nextTarget;
   return (
     <Panel component="article">
@@ -188,7 +189,7 @@ function ProjectCard({ p, base }: { p: ProjectOverview; base: string }) {
                   {solution > 0 && (
                     <Box component="span" sx={{ color: tokens.muted, fontWeight: 400 }}>
                       {' '}
-                      (temos {formatInt(p.pmo.solution.has)}, cobrar {formatInt(p.pmo.solution.ask)})
+                      (temos {formatInt(p.pmo.solution.HAVE)}, pendente {formatInt(p.pmo.solution.MISSING)}, a conferir {formatInt(p.pmo.solution.TO_CHECK)})
                     </Box>
                   )}
                 </span>
@@ -328,7 +329,8 @@ export default function AdminHomePage() {
   const group = selected === null ? null : s.groups.find((g) => (g.key ?? '') === selected);
   const queue = group ? group.solutionByMonth : s.solutionByMonth;
   const overdue = projects.data.items.reduce((t, p) => t + p.tasks.overdue, 0);
-  const solution = s.totals.solution.has + s.totals.solution.ask;
+  const solution = solutionTotal(s.totals.solution);
+  const ep = s.totals.solution;
   // Labels follow the data on screen: while another grouping loads, the previous one stays named.
   const byLabel = GROUP_BY_OPTIONS.find((o) => o.value === s.by)?.label ?? '';
   const switching = sheet.isPlaceholderData;
@@ -342,8 +344,9 @@ export default function AdminHomePage() {
           items={[
             { label: 'PMTS na planilha', value: formatInt(s.totals.total), sub: s.importedAt ? `de ${formatDateTime(s.importedAt)}` : 'nenhuma importada' },
             { label: 'Fazer Pré-Solução', value: formatInt(solution), color: solution ? tokens.primary : undefined, sub: 'WR pendente' },
-            { label: 'Projeto executivo: temos', value: formatInt(s.totals.solution.has), color: s.totals.solution.has ? tokens.green : undefined },
-            { label: 'Projeto executivo: cobrar', value: formatInt(s.totals.solution.ask), color: s.totals.solution.ask ? chipTones.yellow.fg : undefined },
+            { label: 'Projeto executivo: temos', value: formatInt(ep.HAVE), color: ep.HAVE ? tokens.green : undefined },
+            { label: 'Projeto executivo: pendente', value: formatInt(ep.MISSING), color: ep.MISSING ? chipTones.yellow.fg : undefined, sub: 'conferido, cobrar' },
+            { label: 'Projeto executivo: a conferir', value: formatInt(ep.TO_CHECK), sub: 'ninguém olhou ainda' },
             { label: 'Pré-Solução com o cliente', value: formatInt(s.totals.steps.SOLUTION_CLIENT) },
             { label: 'Tarefas atrasadas', value: formatInt(overdue), color: overdue ? tokens.danger : undefined, sub: 'em todos os projetos' },
           ]}
@@ -398,10 +401,10 @@ export default function AdminHomePage() {
               }
             />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              <HasAskLegend />
+              <ExecutiveLegend />
               <SolutionMonths months={queue} current={currentMonth} />
               <Typography sx={{ fontSize: 12, color: tokens.muted }}>
-                Números à direita: total · temos / cobrar. “Cobrar” é o PMTS sem projeto executivo marcado no Painel PMO.
+                Números à direita: total · temos / pendente / a conferir. Marque o projeto executivo no Painel PMO ou na lista de sites do projeto.
               </Typography>
             </PanelBody>
           </Panel>

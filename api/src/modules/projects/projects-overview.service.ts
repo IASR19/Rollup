@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 
 import { todaySaoPaulo } from '../../shared/helpers/business-days';
 import { CLOSED_STATES_SQL, overdueSql } from '../activities/activity.sql';
+import { EXECUTIVE_PROJECT, type ExecutiveProject } from '../pmo/pmo.rules';
 import { stageLabel } from '../sites/sites.service';
 
 type Counts = { project_id: string; n: number };
@@ -46,7 +47,7 @@ export class ProjectsOverviewService {
       ),
       // The PMTS of the latest sheet that are sites of the project (by the client's code), in the
       // Painel's cut like every other number of the sheet on this page.
-      this.ds.query<(Counts & { next_step: string | null; executive_project: boolean })[]>(
+      this.ds.query<(Counts & { next_step: string | null; executive_project: ExecutiveProject })[]>(
         `SELECT s.project_id, ps.next_step, ps.executive_project, COUNT(DISTINCT ps.id)::int AS n
            FROM sites s JOIN pmo_sites ps ON ps.pmts = s.client_code AND ps.deleted_at IS NULL
                                          AND ps.in_sheet AND ps.in_panel IS NOT FALSE
@@ -105,10 +106,12 @@ export class ProjectsOverviewService {
           },
           pmo: {
             linked: sum(sheet),
-            solution: {
-              has: sum(solution.filter((r) => r.executive_project)),
-              ask: sum(solution.filter((r) => !r.executive_project)),
-            },
+            solution: Object.fromEntries(
+              EXECUTIVE_PROJECT.map((st) => [
+                st,
+                sum(solution.filter((r) => r.executive_project === st)),
+              ]),
+            ) as Record<ExecutiveProject, number>,
             withClient: sum(sheet.filter((r) => r.next_step === 'SOLUTION_CLIENT')),
           },
           nextTarget: target ? { month: target.month, sites: target.n, sent: target.sent } : null,

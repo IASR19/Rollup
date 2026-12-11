@@ -26,6 +26,7 @@ import {
   PmoStatus,
 } from './dto/pmo.dto';
 import {
+  ExecutiveProject,
   existingTechnologies,
   NextStep,
   nextStepOf,
@@ -99,7 +100,7 @@ interface PmoRow {
   ovbk: string | null;
   survey_vendor: string | null;
   installer_vendor: string | null;
-  executive_project: boolean;
+  executive_project: ExecutiveProject;
   executive_project_at: Date | null;
   executive_project_by_name: string | null;
   data_hash: string;
@@ -473,9 +474,7 @@ export class PmoService {
       );
     // The mark only matters while the PMTS waits for our Pré-Solução (the list shows it only then).
     if (q.executiveProject)
-      where.push(
-        `p.next_step = 'SOLUTION' AND ${q.executiveProject === 'yes' ? '' : 'NOT '}p.executive_project`,
-      );
+      where.push(`p.next_step = 'SOLUTION' AND p.executive_project = ${p(q.executiveProject)}`);
     if (q.recent)
       where.push(
         `p.changed_at >= (SELECT max(created_at) FROM pmo_imports WHERE deleted_at IS NULL)`,
@@ -704,7 +703,7 @@ export class PmoService {
       inSheet: r.in_sheet,
       changedAt: r.changed_at,
       executiveProject: {
-        has: r.executive_project,
+        status: r.executive_project,
         at: r.executive_project_at,
         by: r.executive_project_by_name,
       },
@@ -721,15 +720,15 @@ export class PmoService {
   }
 
   /**
-   * Marks (or unmarks) that the executive project of a PMTS is in hand. Ours, not the sheet's, so
-   * it survives new imports. Only while the PMTS waits for our Pré-Solução: before that it is not
+   * Marks how we checked the executive project of a PMTS: to check, missing (ask the client) or in
+   * hand. Ours, not the sheet's, so it survives new imports. Only while the PMTS waits for our Pré-Solução: before that it is not
    * our turn, after that it is past.
    */
   async setExecutiveProject(id: string, dto: PmoExecutiveProjectDto) {
     const actorId = this.actorId();
     return withTransaction(this.ds, async (manager) => {
       const [updated]: [
-        { id: string; executive_project: boolean; executive_project_at: Date }[],
+        { id: string; executive_project: ExecutiveProject; executive_project_at: Date }[],
         number,
       ] = await manager.query(
         `UPDATE pmo_sites
@@ -737,7 +736,7 @@ export class PmoService {
                 updated_at = now(), updated_by = $3
           WHERE id = $1 AND deleted_at IS NULL AND next_step = 'SOLUTION'
           RETURNING id, executive_project, executive_project_at`,
-        [id, dto.has, actorId],
+        [id, dto.status, actorId],
       );
       if (!updated.length) {
         const found = await manager.query<{ id: string }[]>(
@@ -750,14 +749,20 @@ export class PmoService {
           'Só dá para marcar o projeto executivo quando o que falta para nós é fazer a Pré-Solução.',
         );
       }
-      await this.audit.record('pmo.executive_project', 'pmo_site', id, { has: dto.has }, manager);
+      await this.audit.record(
+        'pmo.executive_project',
+        'pmo_site',
+        id,
+        { status: dto.status },
+        manager,
+      );
       const by = actorId
         ? await manager.query<{ name: string }[]>('SELECT name FROM users WHERE id = $1', [actorId])
         : [];
       return {
         id,
         executiveProject: {
-          has: updated[0].executive_project,
+          status: updated[0].executive_project,
           at: updated[0].executive_project_at,
           by: by[0]?.name ?? null,
         },

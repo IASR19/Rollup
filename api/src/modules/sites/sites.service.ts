@@ -21,6 +21,7 @@ import { FileKind } from '../files/entities/stored-file.entity';
 import { FilesService } from '../files/files.service';
 import { NotificationsService, Outbox } from '../notifications/notifications.service';
 import { ActivityState, FLOW_EDITABLE_STATES, STATE_LABEL } from '../pipeline/pipeline.rules';
+import type { ExecutiveProject } from '../pmo/pmo.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { ProjectsService } from '../projects/projects.service';
 import {
@@ -168,6 +169,13 @@ export class SitesService {
           ? 's.input_package_ready_at IS NOT NULL'
           : 's.input_package_ready_at IS NULL',
       );
+    // How the executive project of the site's PMTS was checked, while it waits for our Pré-Solução.
+    if (q.executiveProject)
+      where.push(
+        `EXISTS (SELECT 1 FROM pmo_sites ps WHERE ps.pmts = s.client_code AND ps.deleted_at IS NULL
+                   AND ps.in_sheet AND ps.next_step = 'SOLUTION'
+                   AND ps.executive_project = ${p(q.executiveProject)})`,
+      );
 
     const act: string[] = [];
     if (q.projectDeliverableId) act.push(`a.project_deliverable_id = ${p(q.projectDeliverableId)}`);
@@ -196,17 +204,64 @@ export class SitesService {
       this.ds.query<{ n: number }[]>(`SELECT COUNT(*)::int AS n ${from} WHERE ${sql}`, params),
       this.deliverableNames(q.projectId),
     ]);
-    const activities = await this.activitiesOf(rows.map((r) => r.id));
+    const [activities, pmo] = await Promise.all([
+      this.activitiesOf(rows.map((r) => r.id)),
+      this.pmoOf(rows.map((r) => r.client_code)),
+    ]);
     return {
       items: rows.map((r) => ({
         ...this.siteView(r, names),
         activities: activities.get(r.id) ?? [],
+        pmo: pmo.get(r.client_code) ?? null,
       })),
       total: count[0]?.n ?? 0,
       page,
       pageSize,
       pipeline,
     };
+  }
+
+  /**
+   * The PMTS of the latest PMO sheet behind each site (same client code): what is left for us and
+   * how we checked its executive project, so the list shows it without opening the Painel PMO.
+   */
+  private async pmoOf(codes: string[]) {
+    const out = new Map<
+      string,
+      {
+        id: string;
+        nextStep: string | null;
+        executiveProject: { status: ExecutiveProject; at: Date | null; by: string | null };
+      }
+    >();
+    if (!codes.length) return out;
+    const rows = await this.ds.query<
+      {
+        id: string;
+        pmts: string;
+        next_step: string | null;
+        executive_project: ExecutiveProject;
+        executive_project_at: Date | null;
+        by_name: string | null;
+      }[]
+    >(
+      `SELECT ps.id, ps.pmts, ps.next_step, ps.executive_project, ps.executive_project_at,
+              u.name AS by_name
+         FROM pmo_sites ps LEFT JOIN users u ON u.id = ps.executive_project_by
+        WHERE ps.deleted_at IS NULL AND ps.in_sheet AND ps.pmts = ANY($1)`,
+      [codes],
+    );
+    for (const r of rows)
+      out.set(r.pmts, {
+        id: r.id,
+        nextStep: r.next_step,
+        executiveProject: {
+          status: r.executive_project,
+          at: r.executive_project_at,
+          by: r.by_name,
+        },
+      });
+    return out;
   }
 
   /** Every id matching the filters (bulk "select all" across pages). */

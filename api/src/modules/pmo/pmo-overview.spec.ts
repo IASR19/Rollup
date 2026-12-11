@@ -3,7 +3,7 @@ import { groupKey, overviewOf, type OverviewRow } from './pmo-overview';
 const row = (r: Partial<OverviewRow>): OverviewRow => ({
   key: 'CAPACIDADE',
   nextStep: 'SOLUTION',
-  executiveProject: false,
+  executiveProject: 'TO_CHECK',
   metaMonth: '2027-01',
   inRollup: false,
   n: 1,
@@ -20,23 +20,28 @@ describe('PMO overview', () => {
   it('counts steps, the executive project and the PMTS in Rollup per group and in total', () => {
     const o = overviewOf([
       row({ n: 3 }),
-      row({ executiveProject: true, n: 2, inRollup: true }),
+      row({ executiveProject: 'HAVE', n: 2, inRollup: true }),
+      row({ executiveProject: 'MISSING', n: 6 }),
       row({ nextStep: 'DONE', n: 4 }),
       row({ nextStep: null, n: 1 }),
       row({ key: 'REGULATORIO', nextStep: 'SURVEY', n: 5 }),
     ]);
-    expect(o.totals.total).toBe(15);
-    expect(o.totals.steps).toMatchObject({ SOLUTION: 5, DONE: 4, SURVEY: 5, none: 1, PPI: 0 });
-    expect(o.totals.solution).toEqual({ has: 2, ask: 3 });
+    expect(o.totals.total).toBe(21);
+    expect(o.totals.steps).toMatchObject({ SOLUTION: 11, DONE: 4, SURVEY: 5, none: 1, PPI: 0 });
+    expect(o.totals.solution).toEqual({ TO_CHECK: 3, MISSING: 6, HAVE: 2 });
     expect(o.totals.inRollup).toBe(2);
     const [cap, reg] = o.groups;
     expect(cap).toMatchObject({
       label: 'CAPACIDADE',
-      total: 10,
-      solution: { has: 2, ask: 3 },
+      total: 16,
+      solution: { TO_CHECK: 3, MISSING: 6, HAVE: 2 },
       inRollup: 2,
     });
-    expect(reg).toMatchObject({ label: 'REGULATORIO', total: 5, solution: { has: 0, ask: 0 } });
+    expect(reg).toMatchObject({
+      label: 'REGULATORIO',
+      total: 5,
+      solution: { TO_CHECK: 0, MISSING: 0, HAVE: 0 },
+    });
   });
 
   it('labels a group with the spelling most of its PMTS use', () => {
@@ -61,14 +66,15 @@ describe('PMO overview', () => {
   it('splits the Pré-Solução queue by goal month, without a goal last', () => {
     const o = overviewOf([
       row({ metaMonth: null, n: 1 }),
-      row({ metaMonth: '2027-03', executiveProject: true, n: 2 }),
+      row({ metaMonth: '2027-03', executiveProject: 'HAVE', n: 2 }),
+      row({ metaMonth: '2027-03', executiveProject: 'MISSING', n: 5 }),
       row({ metaMonth: '2027-01', n: 3 }),
       row({ metaMonth: '2027-01', nextStep: 'DONE', n: 8 }),
     ]);
     expect(o.solutionByMonth).toEqual([
-      { month: '2027-01', has: 0, ask: 3 },
-      { month: '2027-03', has: 2, ask: 0 },
-      { month: null, has: 0, ask: 1 },
+      { month: '2027-01', TO_CHECK: 3, MISSING: 0, HAVE: 0 },
+      { month: '2027-03', TO_CHECK: 0, MISSING: 5, HAVE: 2 },
+      { month: null, TO_CHECK: 1, MISSING: 0, HAVE: 0 },
     ]);
     expect(o.groups[0].solutionByMonth).toEqual(o.solutionByMonth);
   });

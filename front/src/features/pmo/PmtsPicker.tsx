@@ -12,11 +12,23 @@ import { Pager } from '@/shared/ui/Pager';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { tokens } from '@/theme/tokens';
 
-import { ExecutiveProjectCheck } from './ExecutiveProjectCheck';
+import { ExecutiveProjectMark } from './ExecutiveProjectMark';
 import { PmtsDialog, PoChip } from './PmtsDialog';
 import { SlicerStrip } from './Slicer';
 import { anySlicer } from './slicers';
-import { type Bucket, lightTone, NEXT_STEP_LABEL, NEXT_STEP_TONE, NEXT_STEPS, type PmoPullResult, type PmoSite, type PmoStatus, STATUS_LABEL } from './types';
+import {
+  type Bucket,
+  EXECUTIVE_LABEL,
+  EXECUTIVE_STATUSES,
+  lightTone,
+  NEXT_STEP_LABEL,
+  NEXT_STEP_TONE,
+  NEXT_STEPS,
+  type PmoPullResult,
+  type PmoSite,
+  type PmoStatus,
+  STATUS_LABEL,
+} from './types';
 import { PMTS_PAGE_SIZE, type PmtsPickerState } from './usePmtsPicker';
 
 const STATUS_TONE: Record<PmoStatus, 'neutral' | 'yellow' | 'green'> = { NEW: 'neutral', UPDATED: 'yellow', SYNCED: 'green' };
@@ -121,7 +133,7 @@ export function PmtsPicker({
       header: 'O que falta',
       render: (r) => (r.nextStep ? <StatusChip label={NEXT_STEP_LABEL[r.nextStep]} tone={NEXT_STEP_TONE[r.nextStep]} /> : muted('—')),
     },
-    { key: 'executive', header: 'Projeto executivo', render: (r) => <ExecutiveProjectCheck site={r} /> },
+    { key: 'executive', header: 'Projeto executivo', render: (r) => <ExecutiveProjectMark id={r.id} pmts={r.pmts} nextStep={r.nextStep} value={r.executiveProject} /> },
     { key: 'po', header: 'PO projeto', render: (r) => <PoChip value={r.poProject} /> },
     {
       key: 'scope',
@@ -207,11 +219,7 @@ export function PmtsPicker({
             label="Projeto executivo"
             value={filters.executiveProject}
             placeholder="Todos"
-            options={[
-              { value: '', label: 'Todos' },
-              { value: 'no', label: 'Cobrar' },
-              { value: 'yes', label: 'Temos' },
-            ]}
+            options={[{ value: '', label: 'Todos' }, ...EXECUTIVE_STATUSES.map((s) => ({ value: s, label: EXECUTIVE_LABEL[s] }))]}
             onValueChange={(v) => set('executiveProject', v)}
           />
           <SelectInput

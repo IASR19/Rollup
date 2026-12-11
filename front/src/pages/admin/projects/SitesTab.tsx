@@ -5,6 +5,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 
 import { useArea } from '@/context/area';
+import { ExecutiveProjectMark } from '@/features/pmo/ExecutiveProjectMark';
+import { EXECUTIVE_LABEL, EXECUTIVE_STATUSES } from '@/features/pmo/types';
 import { useLookups, useScopes } from '@/features/projects/queries';
 import {
   DONE_STATES,
@@ -35,7 +37,20 @@ import { chipTones, tokens } from '@/theme/tokens';
 import type { ProjectOutletContext } from './ProjectLayout';
 import { SiteFormDialog } from './SiteFormDialog';
 
-const FILTER_KEYS = ['search', 'targetId', 'scopeId', 'uf', 'region', 'stage', 'partnerId', 'state', 'projectDeliverableId', 'overdue', 'packageReady'] as const;
+const FILTER_KEYS = [
+  'search',
+  'targetId',
+  'scopeId',
+  'uf',
+  'region',
+  'stage',
+  'partnerId',
+  'state',
+  'projectDeliverableId',
+  'overdue',
+  'packageReady',
+  'executiveProject',
+] as const;
 
 function isOverdue(a: SiteActivity) {
   const due = a.dueDate;
@@ -375,6 +390,18 @@ export default function SitesTab() {
         <StatusChip label={s.stageLabel} tone={s.stage === 'CLIENT_APPROVED' ? 'green' : s.stage === 'SENT_TO_CLIENT' ? 'lime' : s.stage === 'DEMAND' ? 'neutral' : 'blue'} />
       ),
     },
+    {
+      key: 'executive',
+      header: 'Projeto executivo',
+      render: (s) =>
+        s.pmo ? (
+          <ExecutiveProjectMark id={s.pmo.id} pmts={s.clientCode} nextStep={s.pmo.nextStep} value={s.pmo.executiveProject} />
+        ) : (
+          <Box component="span" title="Site sem PMTS na planilha do PMO" sx={{ color: tokens.muted }}>
+            —
+          </Box>
+        ),
+    },
     ...pipeline.map<Column<SiteRow>>((d) => ({
       key: d.id,
       header: d.name,
@@ -503,6 +530,12 @@ export default function SitesTab() {
               { value: 'true', label: 'Pronto' },
               { value: 'false', label: 'Pendente' },
             ]}
+          />
+          <SelectInput
+            label="Projeto executivo"
+            value={filters.executiveProject ?? ''}
+            onValueChange={(v) => setFilter('executiveProject', v)}
+            options={[{ value: '', label: 'Todos' }, ...EXECUTIVE_STATUSES.map((s) => ({ value: s, label: EXECUTIVE_LABEL[s] }))]}
           />
           <Box
             sx={{

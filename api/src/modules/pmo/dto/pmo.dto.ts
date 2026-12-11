@@ -20,7 +20,7 @@ import {
 } from 'class-validator';
 
 import { PaginationDto } from '../../../common/dto/pagination.dto';
-import { NEXT_STEPS } from '../pmo.rules';
+import { EXECUTIVE_PROJECT, type ExecutiveProject, NEXT_STEPS } from '../pmo.rules';
 import { OVERVIEW_GROUPS } from '../pmo-overview';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -302,9 +302,9 @@ export class PmoFilterQuery extends IntersectionType(PmoSlicerQuery, PaginationD
   @IsIn(['OK', 'NOK', 'none'])
   poProject?: string;
 
-  /** Executive project in hand (yes) or still to ask for (no); both only among the PMTS waiting for our Pré-Solução. */
+  /** How we checked the executive project (EXECUTIVE_PROJECT), only among the PMTS waiting for our Pré-Solução. */
   @IsOptional()
-  @IsIn(['yes', 'no'])
+  @IsIn(EXECUTIVE_PROJECT)
   executiveProject?: string;
 
   /** What is left for us, or "none" (cannot be told). */
@@ -352,8 +352,8 @@ export class PmoFilterQuery extends IntersectionType(PmoSlicerQuery, PaginationD
 }
 
 export class PmoExecutiveProjectDto {
-  @IsBoolean()
-  has: boolean;
+  @IsIn(EXECUTIVE_PROJECT)
+  status: ExecutiveProject;
 }
 
 export class PmoPullDto {

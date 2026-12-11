@@ -1,10 +1,10 @@
 import { Box, Tooltip } from '@mui/material';
 
-import { NEXT_STEP_LABEL, NEXT_STEPS, type NextStep } from '@/features/pmo/types';
+import { type ExecutiveStatus, NEXT_STEP_LABEL, NEXT_STEPS, type NextStep } from '@/features/pmo/types';
 import { formatInt, formatMonth } from '@/lib/format';
 import { tokens } from '@/theme/tokens';
 
-import type { SolutionMonth, StepCounts } from './types';
+import { type SolutionMonth, solutionTotal, type StepCounts } from './types';
 
 /** What is left on a PMTS is ordered, so it takes one hue from pale (far) to dark (done). */
 const STEP_COLOR: Record<NextStep | 'none', string> = {
@@ -29,9 +29,14 @@ const STEP_SHORT: Record<NextStep | 'none', string> = {
 
 const ORDER: (NextStep | 'none')[] = [...NEXT_STEPS, 'none'];
 
-/** "Temos" (executive project in hand) and "Cobrar": the two validated chart series. */
-const HAS = tokens.primary;
-const ASK = tokens.seriesAlt;
+/**
+ * How the executive project was checked, in the order the bars show it: in hand, missing (ask the
+ * client) and not checked yet. The first two are the validated chart pair; "a conferir" is the
+ * neutral gray, since nobody knows yet.
+ */
+const EXEC_ORDER: ExecutiveStatus[] = ['HAVE', 'MISSING', 'TO_CHECK'];
+const EXEC_COLOR: Record<ExecutiveStatus, string> = { HAVE: tokens.primary, MISSING: tokens.seriesAlt, TO_CHECK: tokens.seriesNeutral };
+const EXEC_LEGEND: Record<ExecutiveStatus, string> = { HAVE: 'Temos o projeto executivo', MISSING: 'Pendente (cobrar)', TO_CHECK: 'A conferir' };
 
 const pct = (n: number, total: number) => (total ? Math.round((n / total) * 100) : 0);
 
@@ -41,7 +46,11 @@ function Swatch({ color }: { color: string }) {
 
 export function StepsLegend({ withNone }: { withNone: boolean }) {
   return (
-    <Box component="ul" aria-label="Legenda: o que falta para nós" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexWrap: 'wrap', gap: '6px 16px', fontSize: 12, color: tokens.muted }}>
+    <Box
+      component="ul"
+      aria-label="Legenda: o que falta para nós"
+      sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexWrap: 'wrap', gap: '6px 16px', fontSize: 12, color: tokens.muted }}
+    >
       {ORDER.filter((k) => k !== 'none' || withNone).map((k) => (
         <Box component="li" key={k} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
           <Swatch color={STEP_COLOR[k]} />
@@ -74,35 +83,34 @@ export function StepsBar({ steps, total, height = 12 }: { steps: StepCounts; tot
   );
 }
 
-export function HasAskLegend() {
+export function ExecutiveLegend() {
   return (
-    <Box sx={{ display: 'flex', gap: 2, fontSize: 12, color: tokens.muted }} aria-hidden>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-        <Swatch color={HAS} />
-        Temos o projeto executivo
-      </Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-        <Swatch color={ASK} />
-        Cobrar
-      </Box>
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', fontSize: 12, color: tokens.muted }} aria-hidden>
+      {EXEC_ORDER.map((k) => (
+        <Box key={k} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+          <Swatch color={EXEC_COLOR[k]} />
+          {EXEC_LEGEND[k]}
+        </Box>
+      ))}
     </Box>
   );
 }
 
-/** The Pré-Solução queue per goal month: how many have the executive project and how many to ask for. */
+/** The Pré-Solução queue per goal month, split by how the executive project was checked. */
 export function SolutionMonths({ months, current }: { months: SolutionMonth[]; current: string }) {
-  const max = Math.max(0, ...months.map((m) => m.has + m.ask));
+  const max = Math.max(0, ...months.map(solutionTotal));
   if (!months.length) return <Box sx={{ color: tokens.muted, fontSize: 13 }}>Nenhum PMTS esperando a nossa Pré-Solução.</Box>;
   return (
     <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
       {months.map((m) => {
-        const total = m.has + m.ask;
+        const total = solutionTotal(m);
         const label = m.month ? formatMonth(m.month) : 'Sem meta';
         const late = m.month !== null && m.month < current;
-        const text = `${label}: ${formatInt(total)} PMTS, temos o projeto executivo de ${formatInt(m.has)} e falta cobrar ${formatInt(m.ask)}`;
+        const parts = EXEC_ORDER.filter((k) => m[k] > 0);
+        const text = `${label}: ${formatInt(total)} PMTS. Projeto executivo: temos ${formatInt(m.HAVE)}, pendente ${formatInt(m.MISSING)}, a conferir ${formatInt(m.TO_CHECK)}`;
         return (
           <Tooltip key={m.month ?? 'none'} title={text} placement="top-start" disableInteractive>
-            <Box component="li" aria-label={text} sx={{ display: 'grid', gridTemplateColumns: '72px minmax(0,1fr) 112px', alignItems: 'center', gap: 1.5 }}>
+            <Box component="li" aria-label={text} sx={{ display: 'grid', gridTemplateColumns: '72px minmax(0,1fr) 132px', alignItems: 'center', gap: 1.5 }}>
               <Box sx={{ fontSize: 12.5, fontWeight: m.month === current ? 800 : 600, color: tokens.tableText, whiteSpace: 'nowrap' }}>
                 {label}
                 {late && (
@@ -112,14 +120,23 @@ export function SolutionMonths({ months, current }: { months: SolutionMonth[]; c
                 )}
               </Box>
               <Box sx={{ display: 'flex', gap: '2px', height: 12, width: `${Math.max((total / max) * 100, 2)}%` }}>
-                {m.has > 0 && <Box sx={{ flex: m.has, background: HAS, borderRadius: m.ask ? '4px 0 0 4px' : '4px' }} />}
-                {m.ask > 0 && <Box sx={{ flex: m.ask, background: ASK, borderRadius: m.has ? '0 4px 4px 0' : '4px' }} />}
+                {parts.map((k, i) => (
+                  <Box
+                    key={k}
+                    sx={{
+                      flex: m[k],
+                      minWidth: 3,
+                      background: EXEC_COLOR[k],
+                      borderRadius: `${i === 0 ? 4 : 0}px ${i === parts.length - 1 ? 4 : 0}px ${i === parts.length - 1 ? 4 : 0}px ${i === 0 ? 4 : 0}px`,
+                    }}
+                  />
+                ))}
               </Box>
               <Box sx={{ fontSize: 12, color: tokens.muted, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                 <Box component="strong" sx={{ color: tokens.ink, fontSize: 13 }}>
                   {formatInt(total)}
                 </Box>{' '}
-                · {formatInt(m.has)} / {formatInt(m.ask)}
+                · {formatInt(m.HAVE)} / {formatInt(m.MISSING)} / {formatInt(m.TO_CHECK)}
               </Box>
             </Box>
           </Tooltip>
@@ -142,7 +159,9 @@ export function StageList({ stages }: { stages: { key: string; label: string; to
           <Box sx={{ height: 8, borderRadius: '4px', background: tokens.lineSoft, overflow: 'hidden' }}>
             {s.total > 0 && <Box sx={{ height: '100%', width: `${Math.max((s.total / max) * 100, 3)}%`, background: tokens.primary, borderRadius: '4px' }} />}
           </Box>
-          <Box sx={{ fontSize: 13, fontWeight: 700, color: s.total ? tokens.ink : tokens.subtle, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{formatInt(s.total)}</Box>
+          <Box sx={{ fontSize: 13, fontWeight: 700, color: s.total ? tokens.ink : tokens.subtle, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+            {formatInt(s.total)}
+          </Box>
         </Box>
       ))}
     </Box>

@@ -159,9 +159,32 @@ export interface PmoSite {
   changes: string[];
 }
 
+/** How we checked the executive project: nobody looked yet, looked and it is missing, in hand. */
+export const EXECUTIVE_STATUSES = ['TO_CHECK', 'MISSING', 'HAVE'] as const;
+export type ExecutiveStatus = (typeof EXECUTIVE_STATUSES)[number];
+
+export const EXECUTIVE_LABEL: Record<ExecutiveStatus, string> = {
+  TO_CHECK: 'A conferir',
+  MISSING: 'Pendente',
+  HAVE: 'Temos',
+};
+
+/** What each mark means, for tooltips and help texts. */
+export const EXECUTIVE_HELP: Record<ExecutiveStatus, string> = {
+  TO_CHECK: 'Ainda não conferido',
+  MISSING: 'Conferido: não existe, cobrar do cliente',
+  HAVE: 'Conferido: temos o projeto executivo',
+};
+
+export const EXECUTIVE_TONE: Record<ExecutiveStatus, 'neutral' | 'yellow' | 'green'> = {
+  TO_CHECK: 'neutral',
+  MISSING: 'yellow',
+  HAVE: 'green',
+};
+
 export interface ExecutiveProject {
-  has: boolean;
-  /** Who marked or unmarked it last, and when (null: never touched). */
+  status: ExecutiveStatus;
+  /** Who marked it last, and when (null: never touched). */
   at: string | null;
   by: string | null;
 }
@@ -239,7 +262,7 @@ export interface PmoFilters {
   stage: string;
   poProject: string;
   nextStep: string;
-  /** '' all, 'yes' in hand, 'no' still to ask for (both only among the PMTS waiting for our Pré-Solução). */
+  /** '' all, or one ExecutiveStatus (only among the PMTS waiting for our Pré-Solução). */
   executiveProject: string;
   reference: string;
   pmtsType: string;
