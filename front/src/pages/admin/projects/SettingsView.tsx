@@ -1,5 +1,6 @@
 import { Box } from '@mui/material';
 
+import { ProjectExecutorsPanel } from '@/features/projects/ProjectExecutorsPanel';
 import type { ProjectDetail } from '@/features/projects/types';
 import { formatDay, formatInt, formatMonth } from '@/lib/format';
 import { StatusChip } from '@/shared/ui/Feedback';
@@ -56,6 +57,7 @@ export function SettingsView({ project }: { project: ProjectDetail }) {
         </Panel>
       </Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+        <ProjectExecutorsPanel key={project.id} projectId={project.id} canEdit={false} />
         <Panel>
           <PanelHead title="Metas mensais" />
           <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>

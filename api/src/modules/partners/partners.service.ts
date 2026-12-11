@@ -23,6 +23,7 @@ import {
   CreateCompanyDto,
   CreatePartnerDto,
   CreateSignupLinkDto,
+  LinkProjectExecutorsDto,
   SetPartnerProjectsDto,
   SignupDto,
   UpdateCompanyDto,
@@ -205,33 +206,149 @@ export class PartnersService {
         { added: added.map((p) => p.id), removed },
         manager,
       );
-      if (added.length) {
-        // Executors know a confidential project by its nickname only.
-        const name = (p: (typeof added)[number]) => (p.confidential ? p.nickname : p.name);
-        await this.notifications.notifyPartner(
-          manager,
-          id,
-          {
-            kind: 'PROJECT_ACCESS',
-            title:
-              added.length === 1
-                ? `Você agora tem acesso ao projeto ${name(added[0])}`
-                : `Você agora tem acesso a ${added.length} projetos`,
-            body: [
-              ...(added.length > 1 ? added.map((p) => `• ${name(p)}`) : []),
-              'Os templates, as premissas e os demais documentos de apoio estão em Docs auxiliares.',
-            ].join('\n'),
-            link: added.length === 1 ? `/parceiro/docs?projeto=${added[0].id}` : '/parceiro/docs',
-          },
-          outbox,
-        );
-      }
+      if (added.length) await this.notifyAccess(manager, id, added, outbox);
     });
     await this.notifications.flush(outbox);
     return this.get(id);
   }
 
   /** What the executor sees about themselves — nothing administrative. */
+  /** Tells an executor which projects they can now open without a task. */
+  private notifyAccess(
+    manager: EntityManager,
+    partnerId: string,
+    added: { id: string; name: string; nickname: string; confidential: boolean }[],
+    outbox: Outbox,
+  ) {
+    // Executors know a confidential project by its nickname only.
+    const name = (p: (typeof added)[number]) => (p.confidential ? p.nickname : p.name);
+    return this.notifications.notifyPartner(
+      manager,
+      partnerId,
+      {
+        kind: 'PROJECT_ACCESS',
+        title:
+          added.length === 1
+            ? `Você agora tem acesso ao projeto ${name(added[0])}`
+            : `Você agora tem acesso a ${added.length} projetos`,
+        body: [
+          ...(added.length > 1 ? added.map((p) => `• ${name(p)}`) : []),
+          'Os templates, as premissas e os demais documentos de apoio estão em Docs auxiliares.',
+        ].join('\n'),
+        link: added.length === 1 ? `/parceiro/docs?projeto=${added[0].id}` : '/parceiro/docs',
+      },
+      outbox,
+    );
+  }
+
+  private async projectForAccess(manager: EntityManager, projectId: string) {
+    const [project]: { id: string; name: string; nickname: string; confidential: boolean }[] =
+      await manager.query(
+        `SELECT id, name, nickname, confidential FROM projects WHERE id = $1 AND deleted_at IS NULL`,
+        [projectId],
+      );
+    if (!project) throw new ResourceNotFoundException('Projeto');
+    return project;
+  }
+
+  /**
+   * Every executor seen from one project: who is linked to it, who has a task in it, and the
+   * rest, so the admin can give access from the project's settings.
+   */
+  async projectExecutors(projectId: string) {
+    await this.projectForAccess(this.ds.manager, projectId);
+    const rows: {
+      id: string;
+      name: string;
+      active: boolean;
+      company_name: string | null;
+      linked: boolean;
+      via_tasks: boolean;
+    }[] = await this.ds.query(
+      `SELECT p.id, p.name, p.active, c.name AS company_name,
+              EXISTS (SELECT 1 FROM project_partners pp
+                       WHERE pp.project_id = $1 AND pp.partner_id = p.id) AS linked,
+              EXISTS (SELECT 1 FROM activities a
+                       WHERE a.project_id = $1 AND a.partner_id = p.id
+                         AND a.deleted_at IS NULL) AS via_tasks
+         FROM partners p
+         LEFT JOIN companies c ON c.id = p.company_id
+        WHERE p.deleted_at IS NULL
+        ORDER BY p.name ASC`,
+      [projectId],
+    );
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        company: r.company_name,
+        active: r.active,
+        linked: r.linked,
+        viaTasks: r.via_tasks,
+      })),
+    };
+  }
+
+  /** Links active executors to the project; each newly linked one is told, like setProjects. */
+  async linkExecutors(projectId: string, dto: LinkProjectExecutorsDto, actorId: string) {
+    const ids = [...new Set(dto.partnerIds)].sort();
+    const outbox: Outbox = [];
+    await withTransaction(this.ds, async (manager) => {
+      const project = await this.projectForAccess(manager, projectId);
+      // Same lock as setProjects (the executor row), taken in id order.
+      const found: { id: string }[] = await manager.query(
+        `SELECT id FROM partners WHERE id = ANY($1) AND deleted_at IS NULL AND active
+          ORDER BY id FOR UPDATE`,
+        [ids],
+      );
+      if (found.length !== ids.length)
+        throw new BusinessException(
+          CommonErrorCodes.VALIDATION_FAILED,
+          'Executor não encontrado ou inativo. Atualize a página e tente de novo.',
+        );
+      const inserted: { partner_id: string }[] = await manager.query(
+        `INSERT INTO project_partners (project_id, partner_id, created_by)
+         SELECT $1, unnest($2::uuid[]), $3
+         ON CONFLICT DO NOTHING RETURNING partner_id`,
+        [projectId, ids, actorId],
+      );
+      if (!inserted.length) return;
+      await this.audit.record(
+        'project.executors',
+        'project',
+        projectId,
+        { added: inserted.map((r) => r.partner_id) },
+        manager,
+      );
+      for (const r of inserted) await this.notifyAccess(manager, r.partner_id, [project], outbox);
+    });
+    await this.notifications.flush(outbox);
+    return this.projectExecutors(projectId);
+  }
+
+  /** Removes the link; access through the executor's own tasks stays. */
+  async unlinkExecutor(projectId: string, partnerId: string) {
+    await withTransaction(this.ds, async (manager) => {
+      await this.projectForAccess(manager, projectId);
+      await manager.query(
+        `SELECT id FROM partners WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+        [partnerId],
+      );
+      const deleted: unknown[] = await manager.query(
+        `DELETE FROM project_partners WHERE project_id = $1 AND partner_id = $2 RETURNING id`,
+        [projectId, partnerId],
+      );
+      if (deleted.length)
+        await this.audit.record(
+          'project.executors',
+          'project',
+          projectId,
+          { removed: [partnerId] },
+          manager,
+        );
+    });
+  }
+
   async own(partnerId: string) {
     const partner = await this.partners.findOne({
       where: { id: partnerId },

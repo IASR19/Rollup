@@ -8,6 +8,7 @@ import { useArea } from '@/context/area';
 import { uploadFile } from '@/features/activities/upload';
 import { formatBytes } from '@/features/activities/types';
 import { aiReviewKeys, usePremises } from '@/features/ai-review/queries';
+import { ProjectExecutorsPanel } from '@/features/projects/ProjectExecutorsPanel';
 import { projectKeys, useDeliverableTypes } from '@/features/projects/queries';
 import type { DeliverableTypeItem, ProjectDetail } from '@/features/projects/types';
 import { suggestDocumentCode } from '@/lib/document-code';
@@ -594,6 +595,7 @@ export default function SettingsTab() {
         <AiReviewPanel key={`ai-${project.id}-${project.pipeline.map((p) => p.id).join()}`} project={project} />
       </Box>
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+        <ProjectExecutorsPanel key={project.id} projectId={project.id} canEdit />
         <TargetsPanel project={project} />
         <LabelListEditor
           title="Categorias de reprovação"

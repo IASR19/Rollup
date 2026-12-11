@@ -10,6 +10,7 @@ import { SignupLink } from './entities/signup-link.entity';
 import {
   CompaniesController,
   PartnersController,
+  ProjectExecutorsController,
   SignupLinksController,
 } from './partners.controller';
 import { PartnersService } from './partners.service';
@@ -19,7 +20,12 @@ import { PartnersService } from './partners.service';
     TypeOrmModule.forFeature([Partner, Company, User, SignupLink, ProjectPartner]),
     UsersModule,
   ],
-  controllers: [PartnersController, CompaniesController, SignupLinksController],
+  controllers: [
+    PartnersController,
+    CompaniesController,
+    SignupLinksController,
+    ProjectExecutorsController,
+  ],
   providers: [PartnersService],
   exports: [PartnersService],
 })

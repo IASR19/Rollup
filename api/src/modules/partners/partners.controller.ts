@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -22,6 +23,7 @@ import {
   CreateCompanyDto,
   CreatePartnerDto,
   CreateSignupLinkDto,
+  LinkProjectExecutorsDto,
   SetPartnerProjectsDto,
   UpdateCompanyDto,
   UpdatePartnerDto,
@@ -71,6 +73,40 @@ export class PartnersController {
   @Put(':id/projects')
   setProjects(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SetPartnerProjectsDto) {
     return this.partners.setProjects(id, dto);
+  }
+}
+
+/** Executors with access to one project, managed from the project's settings. */
+@ApiTags('partners')
+@ApiBearerAuth()
+@RequireAdmin()
+@Controller('projects/:projectId/executors')
+export class ProjectExecutorsController {
+  constructor(private readonly partners: PartnersService) {}
+
+  @Get()
+  @RequirePermissions(Permission.OVERSIGHT_READ)
+  list(@Param('projectId', ParseUUIDPipe) projectId: string) {
+    return this.partners.projectExecutors(projectId);
+  }
+
+  @Post()
+  @HttpCode(200)
+  link(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Body() dto: LinkProjectExecutorsDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.partners.linkExecutors(projectId, dto, user.id);
+  }
+
+  @Delete(':partnerId')
+  @HttpCode(204)
+  async unlink(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Param('partnerId', ParseUUIDPipe) partnerId: string,
+  ) {
+    await this.partners.unlinkExecutor(projectId, partnerId);
   }
 }
 

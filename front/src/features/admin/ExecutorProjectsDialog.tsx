@@ -28,7 +28,7 @@ export function ExecutorProjectsDialog({ executor, onClose }: { executor: Partne
   const save = useMutation({
     mutationFn: () => api.put(`/partners/${executor.id}/projects`, { projectIds: [...selected] }),
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['partners'] });
+      await Promise.all([qc.invalidateQueries({ queryKey: ['partners'] }), qc.invalidateQueries({ queryKey: ['project-executors'] })]);
       toast('Projetos do executor atualizados.');
       onClose();
     },

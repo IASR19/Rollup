@@ -137,6 +137,55 @@ describe("Executors linked to projects and the projects' Docs auxiliares (e2e)",
     await http(ctx.app, linked.session).get(`/activities/${otherTask}`).expect(404);
   });
 
+  it("links executors from the project's settings: the others listed, each one told", async () => {
+    const admin = http(ctx.app, ctx.admin);
+    type Row = { id: string; linked: boolean; viaTasks: boolean; active: boolean };
+    const rowsOf = (body: unknown) =>
+      new Map((body as { items: Row[] }).items.map((r) => [r.id, r]));
+    const a = await createPartner(ctx);
+    const b = await createPartner(ctx);
+    const sb = await userSession(ctx, UserRole.PARTNER, b.id);
+    const before = rowsOf((await admin.get(`/projects/${project.id}/executors`).expect(200)).body);
+    expect(before.get(linked.partnerId)).toMatchObject({ linked: true, viaTasks: false });
+    expect(before.get(a.id)).toMatchObject({ linked: false, viaTasks: false, active: true });
+    expect([...before.values()].some((r) => r.viaTasks)).toBe(true);
+    // The PMO reads the list but does not link.
+    await http(ctx.app, pmo.session).get(`/projects/${project.id}/executors`).expect(200);
+    await http(ctx.app, pmo.session)
+      .post(`/projects/${project.id}/executors`)
+      .send({ partnerIds: [a.id] })
+      .expect(403);
+
+    const mail = jest.spyOn(ctx.app.get(MailService), 'send');
+    // Already linked ones are kept and not told again.
+    const res = await admin
+      .post(`/projects/${project.id}/executors`)
+      .send({ partnerIds: [a.id, b.id, linked.partnerId] })
+      .expect(200);
+    const after = rowsOf(res.body);
+    expect(after.get(a.id)!.linked).toBe(true);
+    expect(after.get(b.id)!.linked).toBe(true);
+    const to = mail.mock.calls.map(([m]) => m.to);
+    expect(to).toContain(sb.email);
+    expect(to).not.toContain(linked.email);
+    mail.mockRestore();
+    const docs = await http(ctx.app, sb.session).get('/aux-docs/projects').expect(200);
+    expect((docs.body.items as { id: string }[]).map((p) => p.id)).toContain(project.id);
+
+    // Unknown or inactive executors are refused; an empty list is invalid.
+    await admin
+      .post(`/projects/${project.id}/executors`)
+      .send({ partnerIds: ['00000000-0000-4000-8000-000000000000'] })
+      .expect(400);
+    await admin.post(`/projects/${project.id}/executors`).send({ partnerIds: [] }).expect(400);
+
+    await admin.delete(`/projects/${project.id}/executors/${b.id}`).expect(204);
+    await admin.delete(`/projects/${project.id}/executors/${a.id}`).expect(204);
+    const gone = await http(ctx.app, sb.session).get('/aux-docs/projects').expect(200);
+    expect((gone.body.items as { id: string }[]).map((p) => p.id)).not.toContain(project.id);
+    await admin.get(`/projects/00000000-0000-4000-8000-000000000000/executors`).expect(404);
+  });
+
   it('the admin organises folders; names are unique per folder, any case', async () => {
     const admin = http(ctx.app, ctx.admin);
     const templates = await admin

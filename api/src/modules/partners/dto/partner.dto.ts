@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsEmail,
@@ -241,4 +242,12 @@ export class SetPartnerProjectsDto {
   @ArrayMaxSize(500)
   @IsUUID('all', { each: true })
   projectIds: string[];
+}
+
+export class LinkProjectExecutorsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @IsUUID('all', { each: true })
+  partnerIds: string[];
 }
