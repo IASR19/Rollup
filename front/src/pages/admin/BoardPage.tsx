@@ -12,7 +12,7 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import { Box, Button, InputAdornment, OutlinedInput } from '@mui/material';
-import { Check, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { CalendarClock, Check, FileText, Search, Trash2, UserPlus, X } from 'lucide-react';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -32,6 +32,7 @@ import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { CheckLine, SelectInput } from '@/shared/ui/Fields';
 import { PageHeading, Panel } from '@/shared/ui/Layout';
+import { PersonAvatar } from '@/shared/ui/PersonAvatar';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
 import { chipTones, noteTones, tokens } from '@/theme/tokens';
@@ -42,42 +43,84 @@ const FILTERS = ['projectDeliverableId', 'partnerId', 'search', 'overdue'] as co
 /** States in which the executor of a task can still be set or changed. */
 const ASSIGNABLE: ActivityState[] = ['BLOCKED', 'TODO', 'IN_PROGRESS'];
 
+const SMALL_CHIP = { fontSize: 10.5, py: '1px', px: '5px' };
+
+/**
+ * A task card in the Jira style: the summary on top (document and site), the flags under it, and a
+ * footer with the document icon in the column's color, the site acronym as the key, the revision
+ * after the first, the due date and the executor's avatar (initials).
+ */
 const CardBody = memo(function CardBody({ card, dragging = false }: { card: ActivityCard; dragging?: boolean }) {
+  const place = card.site.name || (card.site.city ? `${card.site.city}/${card.site.uf}` : card.site.uf);
+  const reworked = card.reworkSource && !['APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'].includes(card.state);
+  const noPackage = card.state === 'TODO' && !card.packageReady;
+  const parallel = card.state === 'IN_PROGRESS' && !card.deliveryReleased;
+  const kind = card.site.kind?.toUpperCase();
   return (
     <Box
       sx={{
         background: tokens.white,
         border: `1px solid ${card.overdue ? noteTones.red.border : tokens.line}`,
-        borderLeft: `3px solid ${card.overdue ? tokens.danger : chipTones[STATE_TONE[card.state]].fg}`,
         borderRadius: `${tokens.radiusSm}px`,
-        px: 1.25,
-        py: 1,
-        boxShadow: dragging ? `0 10px 24px ${tokens.shadow}` : 'none',
+        px: 1.5,
+        pt: 1.25,
+        pb: 1,
+        boxShadow: dragging ? `0 10px 24px ${tokens.shadow}` : `0 1px 1px ${tokens.shadow}`,
         cursor: 'grab',
-        fontSize: 12.5,
-        color: tokens.label,
+        transition: 'background .12s',
+        '&:hover': { background: tokens.soft },
       }}
     >
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'baseline' }}>
-        <Box sx={{ fontWeight: 700, color: tokens.ink, fontSize: 13.5, overflowWrap: 'anywhere' }}>{card.site.siteCode}</Box>
-        <Box sx={{ fontSize: 11, fontWeight: 700, color: tokens.subtle, flexShrink: 0 }}>{revisionLabel(card.revision)}</Box>
+      <Box
+        title={`${card.deliverable.name} · ${place}`}
+        sx={{
+          fontSize: 13.5,
+          lineHeight: 1.4,
+          color: tokens.ink,
+          overflowWrap: 'anywhere',
+          display: '-webkit-box',
+          WebkitLineClamp: 3,
+          WebkitBoxOrient: 'vertical',
+          overflow: 'hidden',
+        }}
+      >
+        {card.deliverable.name} · {place}
       </Box>
-      <Box sx={{ color: tokens.muted, fontSize: 12 }}>
-        {card.deliverable.code} · {card.site.city ? `${card.site.city}/${card.site.uf}` : card.site.uf}
-      </Box>
-      <Box sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>{card.partner?.name ?? <em>sem executor</em>}</Box>
-      <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.75, alignItems: 'center' }}>
+      {(kind || card.site.coverage || reworked || noPackage || parallel) && (
+        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.75 }}>
+          {kind && <StatusChip label={kind} tone={kind === 'SN' ? 'blue' : 'lime'} sx={SMALL_CHIP} />}
+          {card.site.coverage && <StatusChip label={card.site.coverage} tone="neutral" sx={SMALL_CHIP} />}
+          {reworked && <StatusChip label={card.reworkSource === 'CLIENT' ? 'Devolvido' : 'Reprovado'} tone="red" sx={SMALL_CHIP} />}
+          {noPackage && <StatusChip label="Sem pacote" tone="yellow" sx={SMALL_CHIP} />}
+          {parallel && <StatusChip label="Em paralelo" tone="neutral" sx={SMALL_CHIP} />}
+        </Box>
+      )}
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 1.25, minHeight: 24 }}>
+        <Box sx={{ color: chipTones[STATE_TONE[card.state]].fg, display: 'flex', flexShrink: 0 }} aria-hidden>
+          <FileText size={15} />
+        </Box>
+        <Box sx={{ fontSize: 12, fontWeight: 600, color: tokens.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{card.site.siteCode}</Box>
+        {card.revision > 0 && <Box sx={{ fontSize: 11, fontWeight: 700, color: tokens.subtle, flexShrink: 0 }}>{revisionLabel(card.revision)}</Box>}
+        <Box sx={{ flex: 1 }} />
         {card.dueDate && (
-          <Box component="span" sx={{ fontSize: 11.5, color: card.overdue ? tokens.danger : tokens.muted, fontWeight: card.overdue ? 700 : 500 }}>
-            {card.overdue ? 'Atrasado · ' : 'Prazo '}
+          <Box
+            title={card.overdue ? 'Atrasado' : 'Prazo'}
+            sx={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 0.4,
+              flexShrink: 0,
+              fontSize: 11.5,
+              fontWeight: card.overdue ? 700 : 500,
+              color: card.overdue ? tokens.danger : tokens.muted,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            <CalendarClock size={13} aria-hidden />
             {formatDay(card.dueDate)}
           </Box>
         )}
-        {card.reworkSource && !['APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'].includes(card.state) && (
-          <StatusChip label={card.reworkSource === 'CLIENT' ? 'Devolvido' : 'Reprovado'} tone="red" sx={{ fontSize: 10.5, py: '1px', px: '5px' }} />
-        )}
-        {card.state === 'TODO' && !card.packageReady && <StatusChip label="Sem pacote" tone="yellow" sx={{ fontSize: 10.5, py: '1px', px: '5px' }} />}
-        {card.state === 'IN_PROGRESS' && !card.deliveryReleased && <StatusChip label="Em paralelo" tone="neutral" sx={{ fontSize: 10.5, py: '1px', px: '5px' }} />}
+        <PersonAvatar name={card.partner?.name} />
       </Box>
     </Box>
   );
@@ -199,18 +242,17 @@ function Column({
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: state, disabled: !allowed });
   const [shown, setShown] = useState(COLUMN_PAGE);
-  const tone = chipTones[STATE_TONE[state]];
   return (
     <Box
       ref={setNodeRef}
       component="section"
       aria-label={`${STATE_LABEL[state]}: ${cards.length}`}
       sx={{
-        width: 248,
+        width: 272,
         flexShrink: 0,
         display: 'flex',
         flexDirection: 'column',
-        background: isOver && allowed ? tokens.highlight : tokens.soft,
+        background: isOver && allowed ? tokens.highlight : tokens.surfaceMuted,
         border: `1px ${dragging && allowed ? 'dashed' : 'solid'} ${dragging && allowed ? tokens.primary : tokens.line}`,
         opacity: dragging && !allowed ? 0.45 : 1,
         borderRadius: `${tokens.radius}px`,
@@ -219,13 +261,11 @@ function Column({
         transition: 'background .12s, opacity .12s',
       }}
     >
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1.5, py: 1.25, borderBottom: `1px solid ${tokens.line}` }}>
-        <Box sx={{ fontFamily: tokens.fontDisplay, fontWeight: 800, fontSize: 13, color: tokens.ink }}>{STATE_LABEL[state]}</Box>
-        <Box sx={{ fontSize: 12, fontWeight: 700, color: tone.fg, background: tone.bg, borderRadius: '4px', px: 0.75, fontVariantNumeric: 'tabular-nums' }}>
-          {formatInt(cards.length)}
-        </Box>
+      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, px: 1.5, pt: 1.5, pb: 1 }}>
+        <Box sx={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: tokens.muted }}>{STATE_LABEL[state]}</Box>
+        <Box sx={{ fontSize: 12, fontWeight: 600, color: tokens.subtle, fontVariantNumeric: 'tabular-nums' }}>{formatInt(cards.length)}</Box>
       </Box>
-      <Box sx={{ overflowY: 'auto', p: 1, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+      <Box sx={{ overflowY: 'auto', px: 1, pb: 1, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
         {cards
           .slice(0, shown)
           .map((c) =>
@@ -467,11 +507,7 @@ export default function BoardPage() {
       ) : (
         <>
           {assigned && !selection && (
-            <AssignedNote
-              name={assigned.name}
-              target={{ partnerId: assigned.partnerId, activityIds: assigned.activityIds }}
-              onDismiss={() => setAssigned(null)}
-            />
+            <AssignedNote name={assigned.name} target={{ partnerId: assigned.partnerId, activityIds: assigned.activityIds }} onDismiss={() => setAssigned(null)} />
           )}
           <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', mb: 1.5, minHeight: 40 }}>
             {selection ? (

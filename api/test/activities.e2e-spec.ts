@@ -259,8 +259,9 @@ describe('Activities, transitions and files (e2e)', () => {
     ).toBe(true);
     expect(hist.submissions).toHaveLength(3);
 
-    // Logical delete (admin only): the row stays, the file disappears from lists.
-    expect((await http(ctx.app, a.session).delete(`/files/${sub1b.body.id}`)).status).toBe(403);
+    // Logical delete: the row stays, the file disappears from lists. The executor only deletes
+    // files of the revision in progress (I113): an approved one is refused.
+    expect((await http(ctx.app, a.session).delete(`/files/${sub1b.body.id}`)).status).toBe(400);
     expect((await admin.delete(`/files/${sub1b.body.id}`)).status).toBe(204);
     const kept = await ctx.ds.query(`SELECT deleted_at FROM files WHERE id = $1`, [sub1b.body.id]);
     expect(kept[0].deleted_at).not.toBeNull();

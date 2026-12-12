@@ -206,7 +206,15 @@ function Findings({ view, title }: { view: AiReviewView; title: string }) {
               <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}>
                 <Box
                   component="span"
-                  sx={{ fontFamily: tokens.fontDisplay, fontSize: 44, fontWeight: 800, lineHeight: 0.9, letterSpacing: '-0.045em', fontVariantNumeric: 'tabular-nums', color: tokens.ink }}
+                  sx={{
+                    fontFamily: tokens.fontDisplay,
+                    fontSize: 44,
+                    fontWeight: 800,
+                    lineHeight: 0.9,
+                    letterSpacing: '-0.045em',
+                    fontVariantNumeric: 'tabular-nums',
+                    color: tokens.ink,
+                  }}
                 >
                   {counts.total}
                 </Box>
@@ -293,7 +301,19 @@ function Findings({ view, title }: { view: AiReviewView; title: string }) {
                         WebkitPrintColorAdjust: 'exact',
                       }}
                     >
-                      <Box component="h3" sx={{ m: 0, fontFamily: tokens.fontDisplay, fontSize: 11, fontWeight: 700, lineHeight: 1.5, letterSpacing: '0.06em', textTransform: 'uppercase', color: tokens.tableHead }}>
+                      <Box
+                        component="h3"
+                        sx={{
+                          m: 0,
+                          fontFamily: tokens.fontDisplay,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          lineHeight: 1.5,
+                          letterSpacing: '0.06em',
+                          textTransform: 'uppercase',
+                          color: tokens.tableHead,
+                        }}
+                      >
                         {g.section}
                       </Box>
                       <Box component="span" sx={{ fontSize: 11.5, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: tokens.subtle }}>
@@ -369,6 +389,8 @@ export function AiReviewPanel({ activity, isOwnTask, canEdit }: { activity: Acti
   // `v.required` is computed by the API from the first delivery (first_delivered_at), the same rule the gate uses.
   const open = v.required && ['TODO', 'IN_PROGRESS', 'BLOCKED'].includes(activity.state);
   const fileUnreadable = status === 'FAILED' && v.errorCode === 'FILE_UNREADABLE';
+  // After a recall the analysed file was swapped: the same review is asked again.
+  const stale = status === 'DONE' && !!v.stale;
   const done = (message: string, toastErrors = false) => ({
     onSuccess: () => {
       toast(message);
@@ -383,7 +405,7 @@ export function AiReviewPanel({ activity, isOwnTask, canEdit }: { activity: Acti
   const requestButton = (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
       <Button variant="cta" disabled={busy || !v.eligibleFileName || !open} onClick={() => setDialog('request')}>
-        {fileUnreadable ? 'Pedir de novo' : 'Pedir pré-revisão da IA'}
+        {fileUnreadable || stale ? 'Pedir de novo' : 'Pedir pré-revisão da IA'}
       </Button>
       {v.eligibleFileName ? (
         <Box sx={{ fontSize: 13, color: tokens.muted }}>Arquivo: {v.eligibleFileName}</Box>
@@ -414,6 +436,24 @@ export function AiReviewPanel({ activity, isOwnTask, canEdit }: { activity: Acti
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, fontSize: 14, color: tokens.ink }}>
         <CircularProgress size={16} />
         {canEdit && !isOwnTask ? 'Análise em andamento.' : 'Analisando seu documento… pode fechar esta tela, avisamos quando terminar.'}
+      </Box>
+    );
+  } else if (stale) {
+    body = (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        <Note tone="yellow">
+          {canEdit && !isOwnTask
+            ? 'O executor resgatou a entrega e trocou o arquivo analisado pela IA: a entrega pede a pré-revisão de novo.'
+            : 'Você trocou o arquivo analisado pela IA depois de resgatar a entrega. Peça a pré-revisão de novo para o arquivo atual antes de entregar.'}
+        </Note>
+        {canEdit ? (
+          <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+            {requestButton}
+            {waiveButton}
+          </Box>
+        ) : (
+          requestButton
+        )}
       </Box>
     );
   } else if (status === 'DONE') {
@@ -494,7 +534,11 @@ export function AiReviewPanel({ activity, isOwnTask, canEdit }: { activity: Acti
           setDialog(null);
         }}
       >
-        <Box>Só existe uma pré-revisão por documento. Confirme que este é o arquivo que deve ser analisado.</Box>
+        <Box>
+          {stale
+            ? 'A pré-revisão anterior é refeita para o arquivo atual (as sugestões antigas saem). Confirme que este é o arquivo que deve ser analisado.'
+            : 'Só existe uma pré-revisão por documento. Confirme que este é o arquivo que deve ser analisado.'}
+        </Box>
         {v.eligibleFileName && <Box sx={{ color: tokens.ink, fontWeight: 600 }}>{v.eligibleFileName}</Box>}
       </ConfirmDialog>
       {dialog === 'waive' && (

@@ -12,11 +12,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 import { Permission } from '../../common/auth/permissions';
 import { ClsUser } from '../../common/types/cls-user';
-import {
-  CurrentUser,
-  RequireAdmin,
-  RequirePermissions,
-} from '../auth/decorators/permissions.decorator';
+import { CurrentUser, RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { CompleteUploadDto, PartNumbersDto, StartUploadDto } from './dto/file.dto';
 import { FilesService } from './files.service';
 
@@ -78,10 +74,10 @@ export class FilesController {
     return this.files.download(id, user);
   }
 
-  /** Logical delete (the object is kept). */
+  /** Logical delete (the object is kept). Executors: own submissions while in progress (service). */
   @Delete(':id')
   @HttpCode(204)
-  @RequireAdmin()
+  @RequirePermissions(Permission.ASSIGNED_WORK)
   remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: ClsUser) {
     return this.files.remove(id, user);
   }

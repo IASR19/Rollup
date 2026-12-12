@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  aiReviewBlockMessage,
-  aiReviewBlocksDelivery,
-  aiReviewHeadline,
-  findingNumber,
-  groupFindings,
-  matchesSeverity,
-  parseSheetList,
-  severityCounts,
-} from './format';
+import { aiReviewBlockMessage, aiReviewBlocksDelivery, aiReviewHeadline, findingNumber, groupFindings, matchesSeverity, parseSheetList, severityCounts } from './format';
 import type { AiFindingView, AiReviewView } from './types';
 
 const finding = (severity: AiFindingView['severity'], section: string): AiFindingView => ({
@@ -76,6 +67,11 @@ describe('delivery gate', () => {
     expect(aiReviewBlockMessage('FAILED')).toBe('A pré-revisão da IA falhou. Aguarde a equipe Rollup liberar a entrega.');
     expect(aiReviewBlockMessage('FAILED', 'AI_ERROR')).toBe('A pré-revisão da IA falhou. Aguarde a equipe Rollup liberar a entrega.');
     for (const s of [null, 'QUEUED', 'PROCESSING'] as const) expect(aiReviewBlockMessage(s)).toBe('Antes de entregar, peça a pré-revisão da IA e aguarde o resultado.');
+  });
+  it('after a recall, a swapped analysed file blocks again even when DONE', () => {
+    expect(aiReviewBlocksDelivery({ required: true, status: 'DONE', stale: true })).toBe(true);
+    expect(aiReviewBlocksDelivery({ required: true, status: 'DONE', stale: false })).toBe(false);
+    expect(aiReviewBlockMessage('DONE', null, true)).toContain('trocou o arquivo analisado');
   });
   it('an unreadable file: the executor uploads another file and asks again', () => {
     expect(aiReviewBlockMessage('FAILED', 'FILE_UNREADABLE')).toBe('A pré-revisão da IA não conseguiu ler o arquivo. Envie outro arquivo e peça a pré-revisão de novo.');

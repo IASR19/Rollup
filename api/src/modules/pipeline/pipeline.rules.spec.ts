@@ -236,10 +236,11 @@ describe('pipeline rules', () => {
       expect(actionForMove(S.BLOCKED, S.DELIVERED)).toBeNull();
     });
 
-    it('partners only get start / deliver', () => {
+    it('partners only get start / deliver / recall', () => {
       expect(availableActions(ctx(), partner)).toEqual([A.START]);
       expect(availableActions(ctx({ state: S.IN_PROGRESS }), partner)).toEqual([A.DELIVER]);
-      expect(availableActions(ctx({ state: S.DELIVERED }), partner)).toEqual([]);
+      expect(availableActions(ctx({ state: S.DELIVERED }), partner)).toEqual([A.RECALL]);
+      expect(availableActions(ctx({ state: S.IN_REVIEW }), partner)).toEqual([]);
       expect(availableActions(ctx({ state: S.DELIVERED }), admin)).toEqual([
         A.START_REVIEW,
         A.APPROVE,
@@ -248,9 +249,58 @@ describe('pipeline rules', () => {
     });
   });
 
+  describe('recall (executor takes a delivery back)', () => {
+    it('the executor takes an unreviewed delivery back to Em execução, same revision', () => {
+      expect(evaluateTransition(A.RECALL, ctx({ state: S.DELIVERED }), partner)).toEqual({
+        ok: true,
+        to: S.IN_PROGRESS,
+        revisionIncrement: false,
+      });
+    });
+
+    it('not once the review started, nor after a decision', () => {
+      for (const state of [S.IN_REVIEW, S.APPROVED, S.IN_PROGRESS, S.SENT_TO_CLIENT]) {
+        expect(evaluateTransition(A.RECALL, ctx({ state }), partner)).toMatchObject({
+          ok: false,
+          code: 'TRANSITION_NOT_ALLOWED',
+        });
+      }
+    });
+
+    it('only the assigned executor (not another one, not the admin)', () => {
+      for (const actor of [otherPartner, admin, reviewer]) {
+        expect(evaluateTransition(A.RECALL, ctx({ state: S.DELIVERED }), actor)).toMatchObject({
+          ok: false,
+          code: 'TRANSITION_FORBIDDEN',
+        });
+      }
+    });
+
+    it('an admin drag Entregue → Em andamento is still a rejection', () => {
+      expect(actionForMove(S.DELIVERED, S.IN_PROGRESS)).toBe(A.REJECT);
+    });
+  });
+
   describe('AI pre-review gate', () => {
     const inProgress = (over: Partial<TransitionContext> = {}) =>
       ctx({ state: S.IN_PROGRESS, hasSubmissionForRevision: true, ...over });
+
+    it('after a recall, a swapped analysed file asks for the pre-review again', () => {
+      const stale = inProgress({
+        aiReviewRequired: true,
+        aiReviewStatus: 'DONE',
+        aiReviewStale: true,
+      });
+      expect(evaluateTransition(A.DELIVER, stale, partner)).toMatchObject({
+        ok: false,
+        code: 'AI_REVIEW_REQUIRED',
+        message: expect.stringContaining('trocou o arquivo analisado'),
+      });
+      expect(availableActions(stale, partner)).toEqual([A.DELIVER]);
+      expect(
+        evaluateTransition(A.DELIVER, { ...stale, aiReviewStale: false }, partner),
+      ).toMatchObject({ ok: true });
+    });
 
     it.each([null, 'QUEUED', 'PROCESSING', 'FAILED'] as const)(
       'blocks DELIVER while the AI review is %s',

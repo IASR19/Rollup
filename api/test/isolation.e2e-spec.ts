@@ -67,6 +67,8 @@ const PARTNER_ROUTES = [
   'POST /api/files/:id/complete',
   'DELETE /api/files/:id/upload',
   'GET /api/files/:id/download',
+  // Own task's submissions of the current revision, while in progress (FilesService.remove).
+  'DELETE /api/files/:id',
   // Issues on their own activities; their own bell.
   'GET /api/issues',
   'POST /api/issues',

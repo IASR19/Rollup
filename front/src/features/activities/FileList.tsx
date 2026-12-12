@@ -23,7 +23,7 @@ export function FileList({
 }: {
   files: FileItem[];
   zipName: string;
-  /** Admin only: logical delete. */
+  /** Logical delete (admin; the executor only on its own current revision while in progress). */
   onDelete?: (file: FileItem) => Promise<unknown>;
   empty?: string;
 }) {

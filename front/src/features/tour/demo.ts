@@ -18,7 +18,7 @@ function inDays(n: number): string {
 export function demoActivity(): ActivityCard {
   return {
     id: `${DEMO_PREFIX}activity`,
-    site: { id: `${DEMO_PREFIX}site`, siteCode: 'EX001', clientCode: 'EX-001', name: 'Site de exemplo', uf: 'SP', city: 'Cidade exemplo' },
+    site: { id: `${DEMO_PREFIX}site`, siteCode: 'EX001', clientCode: 'EX-001', name: 'Site de exemplo', uf: 'SP', city: 'Cidade exemplo', kind: null, coverage: null },
     project: { id: `${DEMO_PREFIX}project`, name: 'Projeto de exemplo', confidential: false },
     projectDeliverableId: `${DEMO_PREFIX}deliverable`,
     deliverable: { typeId: `${DEMO_PREFIX}type`, code: 'EX', name: 'Documento de exemplo' },

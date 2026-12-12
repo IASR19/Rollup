@@ -37,6 +37,11 @@ export interface AiReviewView {
   eligibleFileName: string | null;
   /** The file analysed (or to be analysed) by the existing request. */
   fileName?: string | null;
+  /**
+   * Done, but the delivery was taken back (RECALL) and the analysed file is no longer the one that
+   * would be delivered: the gate asks for the pre-review again (same row, reopened).
+   */
+  stale?: boolean;
   summary?: string | null;
   findings?: AiFindingView[];
 }

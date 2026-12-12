@@ -13,7 +13,8 @@ import { ACTION_LABEL, type ActivityCard, NEEDS_REASON, type TransitionAction } 
 
 const EXPLAIN: Partial<Record<TransitionAction, string>> = {
   START: 'A atividade passa para "Em andamento" e o envio de arquivos é liberado.',
-  DELIVER: 'A entrega vai para a revisão interna. Depois disso não é possível enviar mais arquivos nesta revisão.',
+  DELIVER: 'A entrega vai para a revisão interna. Enquanto a revisão não começar, você pode resgatá-la para ajustar os arquivos.',
+  RECALL: 'A entrega volta para "Em andamento", na mesma revisão: você pode tirar e enviar arquivos e entregar de novo. A equipe Rollup é avisada.',
   START_REVIEW: 'Marca que a revisão interna começou.',
   APPROVE: 'Aprovação interna: a data real é registrada como hoje e o próximo documento do site pode ser liberado.',
   SEND_TO_CLIENT: 'Registra que o documento aprovado foi enviado ao cliente.',

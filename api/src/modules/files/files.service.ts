@@ -627,13 +627,36 @@ export class FilesService {
     return { url, name: file.displayName, expiresInSeconds: DOWNLOAD_URL_SECONDS };
   }
 
+  /**
+   * Logical delete. Admin: any file but someone else's chat attachment. Executor: only a
+   * submission of its own task, of the revision being worked on, while the task is in progress
+   * (before delivering, or after taking the delivery back): what was delivered stays as it was.
+   */
   async remove(fileId: string, user: ClsUser) {
     const file = await this.repo().findOneBy({ id: fileId });
     // A chat attachment is not the admin's to manage (it belongs to a private conversation).
     if (!file || (file.kind === FileKind.CHAT_ATTACHMENT && file.createdBy !== user.id))
       throw new ResourceNotFoundException('Arquivo');
-    // Logical delete only: the object stays in the bucket (spec: nothing is really deleted).
-    await this.repo().update(file.id, { deletedAt: new Date(), deletedBy: user.id });
+    await withTransaction(this.ds, async (manager) => {
+      if (user.role !== UserRole.ADMIN) {
+        if (file.kind !== FileKind.SUBMISSION || !file.activityId)
+          throw new ResourceNotFoundException('Arquivo');
+        const a = await this.activityFor(manager, file.activityId, user);
+        if (!a) throw new ResourceNotFoundException('Arquivo');
+        // Under the task's lock: a delivery cannot happen between this check and the delete.
+        const [locked]: { state: string; revision: number }[] = await manager.query(
+          `SELECT state, revision FROM activities WHERE id = $1 FOR UPDATE`,
+          [a.id],
+        );
+        if (locked.state !== 'IN_PROGRESS' || locked.revision !== file.revision)
+          throw new BusinessException(
+            CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+            'Só dá para tirar arquivos da revisão atual com a tarefa em andamento. Se já entregou e a revisão não começou, resgate a entrega.',
+          );
+      }
+      // Logical delete only: the object stays in the bucket (spec: nothing is really deleted).
+      await manager.update(StoredFile, file.id, { deletedAt: new Date(), deletedBy: user.id });
+    });
     await this.audit.record('file.delete', 'file', file.id, {
       kind: file.kind,
       siteId: file.siteId,

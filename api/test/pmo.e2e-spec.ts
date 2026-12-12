@@ -64,7 +64,7 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
       .send({
         fileName: 'painel.xlsm',
         rows: [
-          row('E2E1', { kind: 'SN', metaMonth: '2026-12', poProject: 'NOK' }),
+          row('E2E1', { kind: 'SN', metaMonth: '2026-12', poProject: 'NOK', coverage: 'Indoor' }),
           row('E2E2'),
           row('E2E3', {
             stage: '08.LICENCIAMENTO',
@@ -107,6 +107,16 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
       solutionDone: 1,
       ppiDone: 1,
     });
+    // The board card carries SN/AS and the coverage of the sheet row the site came from.
+    const board = await admin.get(`/activities?projectId=${project.id}`).expect(200);
+    const siteOf = (code: string) =>
+      (
+        board.body.items as {
+          site: { clientCode: string; kind: string | null; coverage: string | null };
+        }[]
+      ).find((c) => c.site.clientCode === code)?.site;
+    expect(siteOf('E2E1')).toMatchObject({ kind: 'SN', coverage: 'Indoor' });
+    expect(siteOf('E2E2')).toMatchObject({ kind: 'AS', coverage: null });
     // The sheet validated WR and PPI (even before the stage number says so): both come as done.
     const solution = await ctx.ds.query(
       `SELECT s.client_code, dt.code, a.state FROM activities a
@@ -158,7 +168,13 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
       .send({
         fileName: 'painel-2.xlsm',
         rows: [
-          row('E2E1', { kind: 'SN', metaMonth: '2026-12', poProject: 'NOK', daysInStage: 11 }),
+          row('E2E1', {
+            kind: 'SN',
+            metaMonth: '2026-12',
+            poProject: 'NOK',
+            coverage: 'Indoor',
+            daysInStage: 11,
+          }),
           row('E2E2', {
             stage: '11.WR APROVAÇÃO',
             name: 'Site E2E2 novo nome',

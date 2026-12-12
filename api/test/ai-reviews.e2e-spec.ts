@@ -138,7 +138,12 @@ describe('AI pre-review (e2e)', () => {
       eligibleFileName: 'REQ001_PRE-SOLUCAO_REV00.xlsm',
     });
     const detail0 = await me.get(`/activities/${activityId}`).expect(200);
-    expect(detail0.body.aiReview).toEqual({ required: true, status: null, errorCode: null });
+    expect(detail0.body.aiReview).toEqual({
+      required: true,
+      status: null,
+      errorCode: null,
+      stale: false,
+    });
     // Listed (the page shows it disabled with the explanation), but refused by the server.
     expect(detail0.body.actions).toContain('DELIVER');
 
@@ -161,7 +166,12 @@ describe('AI pre-review (e2e)', () => {
     // Still waiting for the analysis: the delivery stays blocked.
     expect((await deliver(me, activityId)).body.errorCode).toBe('AI_REVIEW_REQUIRED');
     const detail = await me.get(`/activities/${activityId}`).expect(200);
-    expect(detail.body.aiReview).toEqual({ required: true, status: 'QUEUED', errorCode: null });
+    expect(detail.body.aiReview).toEqual({
+      required: true,
+      status: 'QUEUED',
+      errorCode: null,
+      stale: false,
+    });
     expect(detail.body.actions).toContain('DELIVER');
 
     const audits = await ctx.ds.query(
@@ -269,6 +279,7 @@ describe('AI pre-review (e2e)', () => {
       required: false,
       status: 'DONE',
       errorCode: null,
+      stale: false,
     });
 
     const categoryId = (await admin.get(`/projects/${project.id}`)).body.rejectionCategories[0].id;
@@ -286,6 +297,63 @@ describe('AI pre-review (e2e)', () => {
     expect(view.body).toMatchObject({ required: false, status: 'DONE' });
     await deliver(me, activityId).expect(200);
     expect(await rowsOf(activityId)).toHaveLength(1);
+  });
+
+  it('after a recall, swapping the analysed file asks for the pre-review again (same row)', async () => {
+    const { admin, me, exec, activityId } = await scenario('RCL');
+    const analysed = await submit(exec.session, activityId, 'solucao.xlsm');
+    await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+    await ctx.ds.query(
+      `UPDATE ai_reviews SET status = 'DONE', finished_at = now() WHERE activity_id = $1`,
+      [activityId],
+    );
+    const recall = () =>
+      me
+        .post(`/activities/${activityId}/transitions`)
+        .send({ action: 'RECALL', expectedState: 'DELIVERED' })
+        .expect(200);
+    await deliver(me, activityId).expect(200);
+
+    // Recalled, the analysed file kept (another kind of file added): delivers without a new analysis.
+    await recall();
+    await submit(exec.session, activityId, 'memorial.pdf');
+    await deliver(me, activityId).expect(200);
+
+    // Recalled, the analysed file removed and another one uploaded: the gate asks again.
+    await recall();
+    await me.delete(`/files/${analysed}`).expect(204);
+    const swapped = await submit(exec.session, activityId, 'solucao-corrigida.xlsm');
+    const blocked = await deliver(me, activityId);
+    expect(blocked.status).toBe(400);
+    expect(blocked.body).toMatchObject({ errorCode: 'AI_REVIEW_REQUIRED' });
+    expect(blocked.body.message).toContain('trocou o arquivo analisado');
+    const view = await me.get(`/activities/${activityId}/ai-review`).expect(200);
+    expect(view.body).toMatchObject({ required: true, status: 'DONE', stale: true });
+    expect((await me.get(`/activities/${activityId}`)).body.aiReview).toMatchObject({
+      required: true,
+      stale: true,
+    });
+
+    // Asked again on the same row, for the new file.
+    await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+    const rows = await rowsOf(activityId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: 'QUEUED', file_id: swapped });
+    expect((await deliver(me, activityId)).body.errorCode).toBe('AI_REVIEW_REQUIRED');
+    await ctx.ds.query(
+      `UPDATE ai_reviews SET status = 'DONE', finished_at = now() WHERE activity_id = $1`,
+      [activityId],
+    );
+    await deliver(me, activityId).expect(200);
+
+    // Stale again: the admin may release it without a new analysis.
+    await recall();
+    await submit(exec.session, activityId, 'solucao-v3.xlsm');
+    await admin
+      .post(`/activities/${activityId}/ai-review/waive`)
+      .send({ reason: 'Ajuste pequeno, conferido pela equipe.' })
+      .expect(200);
+    await deliver(me, activityId).expect(200);
   });
 
   it('a stuck analysis times out on read; only the admin retries or waives (with a reason)', async () => {

@@ -61,6 +61,9 @@ interface CardRow {
   site_name: string | null;
   uf: string;
   city: string | null;
+  /** From the linked PMO sheet row (null: site not pulled from the PMO). */
+  site_kind: string | null;
+  site_coverage: string | null;
   project_id: string;
   project_name: string;
   nickname: string;
@@ -95,6 +98,7 @@ interface CardRow {
   ai_review_required: boolean;
   ai_review_status: AiReviewStatus | null;
   ai_review_error_code: string | null;
+  ai_review_stale: boolean;
 }
 
 interface EventRow {
@@ -114,6 +118,7 @@ interface EventRow {
 
 const CARD_SELECT = (todayParam: string) => `
   SELECT a.id, a.site_id, s.site_code, s.client_code, s.name AS site_name, s.uf, s.city,
+         pmo.kind AS site_kind, pmo.coverage AS site_coverage,
          a.project_id, pr.name AS project_name, pr.nickname, pr.confidential, pr.dependency_trigger::text AS dependency_trigger,
          a.project_deliverable_id, a.deliverable_type_id, dt.code, dt.name AS deliverable_name,
          a.state, a.revision, a.rework_source, a.partner_id, pa.name AS partner_name,
@@ -131,7 +136,8 @@ const CARD_SELECT = (todayParam: string) => `
          EXISTS (SELECT 1 FROM files f WHERE f.activity_id = a.id AND f.revision = a.revision AND f.kind = 'SUBMISSION'
                    AND f.status = 'READY' AND f.deleted_at IS NULL) AS has_submission,
          ${AiReviewsService.isRequiredSql} AS ai_review_required,
-         ar.status::text AS ai_review_status, ar.error_code AS ai_review_error_code
+         ar.status::text AS ai_review_status, ar.error_code AS ai_review_error_code,
+         COALESCE(${AiReviewsService.staleSql}, false) AS ai_review_stale
     FROM activities a
     JOIN sites s ON s.id = a.site_id AND s.deleted_at IS NULL
     JOIN projects pr ON pr.id = a.project_id
@@ -145,7 +151,13 @@ const CARD_SELECT = (todayParam: string) => `
         JOIN deliverable_types dt2 ON dt2.id = a2.deliverable_type_id
        WHERE a2.site_id = a.site_id AND a2.deleted_at IS NULL AND pd2.position < pd.position
          AND a2.state <> 'NOT_APPLICABLE'
-       ORDER BY pd2.position DESC LIMIT 1) prev ON true`;
+       ORDER BY pd2.position DESC LIMIT 1) prev ON true
+    LEFT JOIN LATERAL (
+      -- SN/AS and coverage (Outdoor, Indoor…) of the PMO sheet row the site came from.
+      SELECT ps.kind, ps.scope->>'coverage' AS coverage FROM pmo_site_links l
+        JOIN pmo_sites ps ON ps.id = l.pmo_site_id AND ps.deleted_at IS NULL
+       WHERE l.site_id = a.site_id AND l.deleted_at IS NULL
+       ORDER BY l.synced_at DESC LIMIT 1) pmo ON true`;
 
 /** `data` of a STATE event: the new revision of a rework, the origin of a system action. */
 function eventData(newRevision: number | null, source: string | undefined) {
@@ -180,6 +192,7 @@ function contextOf(r: CardRow): TransitionContext {
     aiReviewRequired: r.ai_review_required,
     aiReviewStatus: r.ai_review_status,
     aiReviewErrorCode: r.ai_review_error_code,
+    aiReviewStale: r.ai_review_stale,
   };
 }
 
@@ -210,6 +223,8 @@ export class ActivitiesService {
         name: r.site_name,
         uf: r.uf,
         city: r.city,
+        kind: r.site_kind,
+        coverage: r.site_coverage,
       },
       project: {
         id: r.project_id,
@@ -532,6 +547,7 @@ export class ActivitiesService {
         required: row.ai_review_required,
         status: row.ai_review_status,
         errorCode: row.ai_review_error_code,
+        stale: row.ai_review_stale,
       },
       // The rest of the site pipeline (state only) so the partner knows what comes before/after.
       pipeline: pipeline.map((p) => ({
@@ -789,7 +805,10 @@ export class ActivitiesService {
     return res.to;
   }
 
-  /** Who hears about a transition: deliveries → admins; decisions → the partner (rework also by e-mail). */
+  /**
+   * Who hears about a transition: deliveries and recalls → admins (bell + e-mail); decisions → the
+   * partner (rework also by e-mail).
+   */
   private async announce(
     manager: EntityManager,
     row: CardRow,
@@ -810,7 +829,20 @@ export class ActivitiesService {
             body: `${what} — ${row.partner_name ?? 'parceiro'}`,
             link: `/admin/atividades/${row.id}`,
           },
-          undefined,
+          outbox,
+          user.id,
+        );
+        break;
+      case TransitionAction.RECALL:
+        await this.notifications.notifyAdmins(
+          manager,
+          {
+            kind: 'RECALLED',
+            title: 'Entrega resgatada pelo executor',
+            body: `${what} — ${row.partner_name ?? 'parceiro'}\nVoltou para "Em andamento" para ajustes; será entregue de novo.`,
+            link: `/admin/atividades/${row.id}`,
+          },
+          outbox,
           user.id,
         );
         break;

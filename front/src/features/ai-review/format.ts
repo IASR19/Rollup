@@ -55,13 +55,14 @@ export function findingNumber(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-/** The gate blocks the delivery until the review is done or waived. */
-export function aiReviewBlocksDelivery(a: { required: boolean; status: AiReviewStatus | null }): boolean {
-  return a.required && a.status !== 'DONE' && a.status !== 'WAIVED';
+/** The gate blocks the delivery until the review is done or waived (and, after a recall, still covers the file). */
+export function aiReviewBlocksDelivery(a: { required: boolean; status: AiReviewStatus | null; stale?: boolean }): boolean {
+  return a.required && ((a.status !== 'DONE' && a.status !== 'WAIVED') || !!a.stale);
 }
 
 /** Same text as the API's refusal (api/src/modules/pipeline/pipeline.rules.ts). */
-export function aiReviewBlockMessage(status: AiReviewStatus | null, errorCode?: string | null): string {
+export function aiReviewBlockMessage(status: AiReviewStatus | null, errorCode?: string | null, stale = false): string {
+  if (stale) return 'Você trocou o arquivo analisado pela IA depois de resgatar a entrega. Peça a pré-revisão de novo para o arquivo atual.';
   if (status === 'FAILED')
     return errorCode === 'FILE_UNREADABLE'
       ? 'A pré-revisão da IA não conseguiu ler o arquivo. Envie outro arquivo e peça a pré-revisão de novo.'

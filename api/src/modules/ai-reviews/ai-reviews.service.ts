@@ -44,6 +44,7 @@ interface TaskRow {
   /** File extensions the activity type's pre-review reads (`deliverable_types.ai_file_extensions`). */
   extensions: string[];
   required: boolean;
+  recalled: boolean;
 }
 
 interface ReviewRow {
@@ -66,11 +67,38 @@ interface ReviewRow {
 @Injectable()
 export class AiReviewsService {
   /**
+   * The first delivery was taken back by the executor (RECALL) before any review decision (alias
+   * `a`): delivering again counts as the first delivery for the pre-review (decision I113).
+   */
+  static readonly recalledSql = `(EXISTS (SELECT 1 FROM activity_events ev
+        WHERE ev.activity_id = a.id AND ev.kind = 'STATE' AND ev.action = 'RECALL')
+      AND NOT EXISTS (SELECT 1 FROM reviews rv WHERE rv.activity_id = a.id))`;
+
+  /**
+   * Latest ready delivery file of the current revision with an analysed extension (aliases `a`,
+   * `dt`): the SQL twin of `eligibleFile`.
+   */
+  static readonly eligibleFileIdSql = `(SELECT f.id FROM files f
+        WHERE f.activity_id = a.id AND f.revision = a.revision AND f.kind = 'SUBMISSION'
+          AND f.status = 'READY' AND f.deleted_at IS NULL AND f.extension = ANY(dt.ai_file_extensions)
+        ORDER BY f.uploaded_at DESC NULLS LAST, f.created_at DESC, f.id DESC
+        LIMIT 1)`;
+
+  /**
+   * A done pre-review that no longer covers the delivery (aliases `a`, `dt`, `ar`): after a
+   * recall, the analysed file was removed or a newer one was uploaded.
+   */
+  static readonly staleSql = `(ar.status = 'DONE' AND ${AiReviewsService.recalledSql}
+      AND ar.file_id IS DISTINCT FROM ${AiReviewsService.eligibleFileIdSql})`;
+
+  /**
    * Whether the task needs the pre-review before delivering (aliases: `a` activities,
-   * `pd` project_deliverables, `dt` deliverable_types). Only before the first delivery, with the
+   * `pd` project_deliverables, `dt` deliverable_types). Only before the first delivery (or a recalled
+   * one, see `recalledSql`), with the
    * flag on in the project's pipeline, premises uploaded and an analysed (AI capable) activity type.
    */
-  static readonly isRequiredSql = `(pd.ai_review_enabled AND a.first_delivered_at IS NULL
+  static readonly isRequiredSql = `(pd.ai_review_enabled
+      AND (a.first_delivered_at IS NULL OR ${AiReviewsService.recalledSql})
       AND a.project_id IN (SELECT fp.project_id FROM files fp WHERE fp.kind = 'PREMISES'
                              AND fp.status = 'READY' AND fp.deleted_at IS NULL)
       AND dt.ai_review_capable)`;
@@ -90,7 +118,8 @@ export class AiReviewsService {
     const rows: TaskRow[] = await manager.query(
       `SELECT a.id, a.state, a.project_id, a.partner_id, a.revision, dt.code,
               dt.ai_file_extensions AS extensions,
-              ${AiReviewsService.isRequiredSql} AS required
+              ${AiReviewsService.isRequiredSql} AS required,
+              ${AiReviewsService.recalledSql} AS recalled
          FROM activities a
          JOIN sites s ON s.id = a.site_id AND s.deleted_at IS NULL
          JOIN projects pr ON pr.id = a.project_id
@@ -157,6 +186,7 @@ export class AiReviewsService {
       scopePartial: review.scope_partial,
       eligibleFileName,
       fileName: review.file_name,
+      stale: isStale(review, task, eligible),
     };
     const owner =
       user.role === UserRole.PARTNER && !!user.partnerId && user.partnerId === task.partner_id;
@@ -249,14 +279,17 @@ export class AiReviewsService {
       // The task lock serialises concurrent requests; the unique index is the last defense.
       const t = await this.task(manager, id, user, true);
       const existing = await this.reviewOf(manager, id, true);
-      const reopen = existing?.status === 'FAILED' && existing.error_code === 'FILE_UNREADABLE';
+      const file = await this.eligibleFile(manager, t);
+      // Asked again on the same row: the file could not be read, or (after a recall) it was swapped.
+      const reopen =
+        (existing?.status === 'FAILED' && existing.error_code === 'FILE_UNREADABLE') ||
+        (!!existing && isStale(existing, t, file));
       if (existing && !reopen) throw alreadyUsed();
       if (!t.required)
         throw new BusinessException(
           CommonErrorCodes.AI_REVIEW_NOT_REQUIRED,
           'Esta tarefa não passa pela pré-revisão da IA.',
         );
-      const file = await this.eligibleFile(manager, t);
       if (!file)
         throw new BusinessException(
           CommonErrorCodes.AI_REVIEW_FILE_MISSING,
@@ -348,7 +381,9 @@ export class AiReviewsService {
     const task = await withTransaction(this.ds, async (manager) => {
       const t = await this.task(manager, id, user, true);
       const existing = await this.reviewOf(manager, id, true);
-      if (existing?.status === 'DONE' || existing?.status === 'WAIVED')
+      // A done review that no longer covers the delivery (swapped after a recall) can be waived.
+      const stale = !!existing && isStale(existing, t, await this.eligibleFile(manager, t));
+      if ((existing?.status === 'DONE' && !stale) || existing?.status === 'WAIVED')
         throw new BusinessException(
           CommonErrorCodes.TRANSITION_NOT_ALLOWED,
           existing.status === 'DONE'
@@ -397,6 +432,15 @@ export class AiReviewsService {
     });
     return this.render(task, user);
   }
+}
+
+/** Same rule as `AiReviewsService.staleSql`. */
+function isStale(
+  review: Pick<ReviewRow, 'status' | 'file_id'>,
+  task: Pick<TaskRow, 'recalled'>,
+  eligible: { id: string } | null,
+): boolean {
+  return review.status === 'DONE' && task.recalled && review.file_id !== (eligible?.id ?? null);
 }
 
 function alreadyUsed() {

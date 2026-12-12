@@ -40,7 +40,7 @@ vi.mock('@/shared/api/client', async (original) => ({
 function detail(aiReview: ActivityDetail['aiReview']): ActivityDetail {
   return {
     id: 'a1',
-    site: { id: 's1', siteCode: 'UTU001', clientCode: 'C-1', name: null, uf: 'SP', city: null, scope: null, scopeDetail: null, towerOwner: null },
+    site: { id: 's1', siteCode: 'UTU001', clientCode: 'C-1', name: null, uf: 'SP', city: null, kind: null, coverage: null, scope: null, scopeDetail: null, towerOwner: null },
     project: { id: 'pr1', name: 'Apelido', confidential: false },
     projectDeliverableId: 'pd1',
     deliverable: { typeId: 't1', code: 'PRE-SOLUCAO', name: 'Pré-Solução' },

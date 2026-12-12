@@ -33,6 +33,7 @@ function describe(e: ActivityHistoryItem): string {
       if (e.action === 'AUTO') return e.toState === 'TODO' ? 'Pronta para entrega' : 'Voltou a aguardar a etapa anterior';
       if (e.action === 'REJECT') return `Reprovado na revisão interna (${revisionLabel(e.revision)})`;
       if (e.action === 'CLIENT_RETURN') return `Devolvido pelo cliente (${revisionLabel(e.revision)})`;
+      if (e.action === 'RECALL') return 'Entrega resgatada pelo executor para ajustes';
       return `${e.fromState ? STATE_LABEL[e.fromState] : '—'} → ${e.toState ? STATE_LABEL[e.toState] : '—'}${e.data?.source === 'ADMIN_MOVE' ? ' (movida no quadro pela equipe Rollup)' : ''}`;
     case 'ASSIGN':
       return e.data === null ? 'Executor definido' : e.data.to ? 'Executor alterado' : 'Executor removido';
@@ -314,6 +315,8 @@ export default function ActivityPage() {
   // An executor only on its own task (a task with no executor matches nobody).
   const isOwnTask = !!ownPartner && a.partner?.id === ownPartner;
   const canUpload = a.state === 'IN_PROGRESS' && (canEdit || isOwnTask);
+  // The executor may remove its own files of the revision being worked on (server-enforced).
+  const canRemoveCurrent = canEdit || (isOwnTask && a.state === 'IN_PROGRESS');
   const backTo = seesAll ? `${base}/quadro?projectId=${a.project.id}` : '/parceiro';
 
   return (
@@ -343,7 +346,7 @@ export default function ActivityPage() {
           const button = (
             <Button
               key={act}
-              variant={act === 'REJECT' || act === 'CLIENT_RETURN' ? 'outline' : 'cta'}
+              variant={act === 'REJECT' || act === 'CLIENT_RETURN' || act === 'RECALL' ? 'outline' : 'cta'}
               disabled={needsFile || needsReview}
               onClick={() => setAction(act)}
               sx={act === 'REJECT' || act === 'CLIENT_RETURN' ? { color: tokens.danger } : undefined}
@@ -352,7 +355,7 @@ export default function ActivityPage() {
             </Button>
           );
           const blocked = needsReview
-            ? aiReviewBlockMessage(a.aiReview.status, a.aiReview.errorCode)
+            ? aiReviewBlockMessage(a.aiReview.status, a.aiReview.errorCode, a.aiReview.stale)
             : needsFile
               ? `Envie o arquivo da ${revisionLabel(a.revision)} para entregar.`
               : null;
@@ -402,7 +405,7 @@ export default function ActivityPage() {
               <FileList
                 files={current}
                 zipName={`${a.site.siteCode}_${a.deliverable.code}_${revisionLabel(a.revision)}.zip`}
-                onDelete={canEdit ? removeFile : undefined}
+                onDelete={canRemoveCurrent ? removeFile : undefined}
                 empty="Nenhum arquivo nesta revisão."
               />
               {previous.map(([rev, files]) => (
@@ -430,7 +433,13 @@ export default function ActivityPage() {
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
               {canEdit && (
                 // The first attachment marks the site package as ready: board cards change too.
-                <PackageUploader siteId={a.site.id} fixedActivityId={a.id} fields={a.attachmentFields} allowed={a.allowedExtensions} onUploaded={() => void qc.invalidateQueries({ queryKey: activityKeys.all })} />
+                <PackageUploader
+                  siteId={a.site.id}
+                  fixedActivityId={a.id}
+                  fields={a.attachmentFields}
+                  allowed={a.allowedExtensions}
+                  onUploaded={() => void qc.invalidateQueries({ queryKey: activityKeys.all })}
+                />
               )}
               <PackageView
                 files={a.inputPackage}

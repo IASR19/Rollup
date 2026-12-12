@@ -7,6 +7,8 @@ export interface ActivityAiReview {
   status: AiReviewStatus | null;
   /** Why it failed (FILE_UNREADABLE: the executor uploads another file and asks again). */
   errorCode?: string | null;
+  /** Done, but after a recall the analysed file was swapped: asked again before delivering. */
+  stale?: boolean;
 }
 
 export interface AiFindingView {
@@ -29,6 +31,8 @@ export interface AiReviewView {
   scopePartial?: boolean;
   eligibleFileName: string | null;
   fileName?: string | null;
+  /** Same as ActivityAiReview.stale. */
+  stale?: boolean;
   summary?: string | null;
   findings?: AiFindingView[];
 }

@@ -1,7 +1,7 @@
 import type { ActivityAiReview } from '@/features/ai-review/types';
 import type { ActivityState } from '@/features/projects/types';
 
-export type TransitionAction = 'START' | 'DELIVER' | 'START_REVIEW' | 'APPROVE' | 'REJECT' | 'SEND_TO_CLIENT' | 'CLIENT_APPROVE' | 'CLIENT_RETURN';
+export type TransitionAction = 'START' | 'DELIVER' | 'START_REVIEW' | 'APPROVE' | 'REJECT' | 'SEND_TO_CLIENT' | 'CLIENT_APPROVE' | 'CLIENT_RETURN' | 'RECALL';
 
 export const ACTION_LABEL: Record<TransitionAction, string> = {
   START: 'Iniciar',
@@ -12,6 +12,7 @@ export const ACTION_LABEL: Record<TransitionAction, string> = {
   SEND_TO_CLIENT: 'Marcar como enviado ao cliente',
   CLIENT_APPROVE: 'Registrar aprovação do cliente',
   CLIENT_RETURN: 'Registrar devolução do cliente',
+  RECALL: 'Resgatar entrega',
 };
 
 /** Same table as the API (pipeline.rules.ts): the state each action leaves from / goes to. */
@@ -25,6 +26,8 @@ const FROM: Record<TransitionAction, ActivityState[]> = {
   SEND_TO_CLIENT: ['APPROVED'],
   CLIENT_APPROVE: ['SENT_TO_CLIENT'],
   CLIENT_RETURN: ['SENT_TO_CLIENT'],
+  // Executor takes back a delivery nobody has started reviewing (listed last: drags keep REJECT).
+  RECALL: ['DELIVERED'],
 };
 
 const TO: Record<TransitionAction, ActivityState> = {
@@ -36,6 +39,7 @@ const TO: Record<TransitionAction, ActivityState> = {
   SEND_TO_CLIENT: 'SENT_TO_CLIENT',
   CLIENT_APPROVE: 'CLIENT_APPROVED',
   CLIENT_RETURN: 'IN_PROGRESS',
+  RECALL: 'IN_PROGRESS',
 };
 
 /** Kanban: the action a drag from one column to another means. Dropping on "Em andamento" from a
@@ -90,7 +94,18 @@ export interface FileItem {
 
 export interface ActivityCard {
   id: string;
-  site: { id: string; siteCode: string; clientCode: string; name: string | null; uf: string; city: string | null };
+  site: {
+    id: string;
+    siteCode: string;
+    clientCode: string;
+    name: string | null;
+    uf: string;
+    city: string | null;
+    /** SN or AS, from the PMO sheet; null when the site did not come from it. */
+    kind: string | null;
+    /** Coverage from the PMO sheet: Outdoor, Indoor, SmallCell… (null: not from the PMO). */
+    coverage: string | null;
+  };
   project: { id: string; name: string; confidential: boolean };
   projectDeliverableId: string;
   deliverable: { typeId: string; code: string; name: string };

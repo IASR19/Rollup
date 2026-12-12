@@ -8,6 +8,9 @@
  *     → Devolvido pelo cliente (volta para Em execução, revisão +1)
  *     → Aprovado pelo cliente
  *
+ * While nobody has started reviewing it (Entregue), the executor may take a delivery back to
+ * Em execução (RECALL) to change its files and deliver again, in the same revision.
+ *
  * Steps may run in parallel: a blocked step can be started early, but it can only be DELIVERED
  * once its delivery is released — automatically when the previous step is approved, or by hand
  * (admin). Per site, a step can be marked as already completed (before Rollup) or not applicable.
@@ -102,6 +105,8 @@ export enum TransitionAction {
   SEND_TO_CLIENT = 'SEND_TO_CLIENT',
   CLIENT_APPROVE = 'CLIENT_APPROVE',
   CLIENT_RETURN = 'CLIENT_RETURN',
+  /** Executor takes back a delivery nobody has started reviewing (listed last: board drags keep REJECT). */
+  RECALL = 'RECALL',
 }
 
 export const ACTION_LABEL: Record<TransitionAction, string> = {
@@ -113,6 +118,7 @@ export const ACTION_LABEL: Record<TransitionAction, string> = {
   SEND_TO_CLIENT: 'Marcar como enviado ao cliente',
   CLIENT_APPROVE: 'Registrar aprovação do cliente',
   CLIENT_RETURN: 'Registrar devolução do cliente',
+  RECALL: 'Resgatar entrega',
 };
 
 export type DependencyTriggerValue = 'INTERNAL_APPROVAL' | 'CLIENT_APPROVAL';
@@ -146,6 +152,8 @@ export interface TransitionContext {
   aiReviewStatus: AiReviewStatus | null;
   /** Why it failed (`FILE_UNREADABLE`: the executor may upload another file and ask again). */
   aiReviewErrorCode?: string | null;
+  /** Done, but after a recall the analysed file was swapped: the pre-review is asked again. */
+  aiReviewStale?: boolean;
 }
 
 export type AiReviewStatus = 'QUEUED' | 'PROCESSING' | 'DONE' | 'FAILED' | 'WAIVED';
@@ -196,6 +204,7 @@ const FROM: Record<TransitionAction, ActivityState[]> = {
   SEND_TO_CLIENT: [ActivityState.APPROVED],
   CLIENT_APPROVE: [ActivityState.SENT_TO_CLIENT],
   CLIENT_RETURN: [ActivityState.SENT_TO_CLIENT],
+  RECALL: [ActivityState.DELIVERED],
 };
 
 const TO: Record<TransitionAction, ActivityState> = {
@@ -207,6 +216,7 @@ const TO: Record<TransitionAction, ActivityState> = {
   SEND_TO_CLIENT: ActivityState.SENT_TO_CLIENT,
   CLIENT_APPROVE: ActivityState.CLIENT_APPROVED,
   CLIENT_RETURN: ActivityState.IN_PROGRESS,
+  RECALL: ActivityState.IN_PROGRESS,
 };
 
 function fail(code: TransitionErrorCode, message: string): TransitionResult {
@@ -217,7 +227,10 @@ function fail(code: TransitionErrorCode, message: string): TransitionResult {
 export function aiReviewBlockMessage(
   status: AiReviewStatus | null,
   errorCode?: string | null,
+  stale = false,
 ): string {
+  if (stale)
+    return 'Você trocou o arquivo analisado pela IA depois de resgatar a entrega. Peça a pré-revisão de novo para o arquivo atual.';
   if (status === 'FAILED')
     return errorCode === 'FILE_UNREADABLE'
       ? 'A pré-revisão da IA não conseguiu ler o arquivo. Envie outro arquivo e peça a pré-revisão de novo.'
@@ -260,6 +273,10 @@ export function evaluateTransition(
           'Somente a revisão interna pode aprovar ou reprovar entregas.',
         );
       break;
+    case TransitionAction.RECALL:
+      if (!ownsActivity)
+        return fail('TRANSITION_FORBIDDEN', 'Só o executor da atividade pode resgatar a entrega.');
+      break;
     default:
       if (!actor.isAdmin)
         return fail(
@@ -289,10 +306,13 @@ export function evaluateTransition(
       if (override)
         return { ok: true, to: TO[action], revisionIncrement: false, reworkSource: null };
       if (!ctx.deliveryReleased) return fail('DELIVERY_NOT_RELEASED', notReleasedMessage(ctx));
-      if (ctx.aiReviewRequired && ctx.aiReviewStatus !== 'DONE' && ctx.aiReviewStatus !== 'WAIVED')
+      if (
+        ctx.aiReviewRequired &&
+        ((ctx.aiReviewStatus !== 'DONE' && ctx.aiReviewStatus !== 'WAIVED') || ctx.aiReviewStale)
+      )
         return fail(
           'AI_REVIEW_REQUIRED',
-          aiReviewBlockMessage(ctx.aiReviewStatus, ctx.aiReviewErrorCode),
+          aiReviewBlockMessage(ctx.aiReviewStatus, ctx.aiReviewErrorCode, ctx.aiReviewStale),
         );
       if (!ctx.hasSubmissionForRevision)
         return fail('SUBMISSION_REQUIRED', 'Para entregar, envie o arquivo da revisão atual.');
