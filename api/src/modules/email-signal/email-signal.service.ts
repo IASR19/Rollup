@@ -31,6 +31,7 @@ interface Row {
   scope_detail: string | null;
   pmo_scope: unknown;
   deadline: string | null;
+  price_cents: number;
 }
 
 /** "Sinalizar via e-mail": one executor's demand rendered with the project's template. */
@@ -51,6 +52,8 @@ export class EmailSignalService {
       count: m.count,
       executor: m.executor,
       missingRecipient: m.to.length === 0,
+      // A document of this demand without a value: the e-mail says "a definir".
+      missingPrice: m.missingPrice,
     };
   }
 
@@ -86,12 +89,21 @@ export class EmailSignalService {
       scope: r.scope,
       workType: workTypeFrom(r.pmo_scope, r.scope_detail),
       deadline: r.deadline,
+      priceCents: r.price_cents,
     }));
+    const prices: { document: string; priceCents: number }[] = await this.ds.query(
+      `SELECT dt.name AS document, pd.price_cents AS "priceCents"
+         FROM project_deliverables pd JOIN deliverable_types dt ON dt.id = pd.deliverable_type_id
+        WHERE pd.project_id = $1 AND pd.deleted_at IS NULL
+        ORDER BY pd.position`,
+      [first.project_id],
+    );
     const vars = {
       projeto: first.project_name,
       codinome: first.nickname,
       executor: first.executor,
       rows: signalRows,
+      prices,
     };
     const to: string[] = (
       await this.ds.query(
@@ -111,6 +123,7 @@ export class EmailSignalService {
       count: rows.length,
       executor: first.executor,
       fileName: emlFileName(signalRows),
+      missingPrice: signalRows.some((r) => r.priceCents <= 0),
     };
   }
 
@@ -138,7 +151,7 @@ export class EmailSignalService {
               CASE WHEN pr.confidential THEN pr.nickname ELSE pr.name END AS project_name,
               s.site_code, s.client_code, s.name AS site_name, s.city, s.uf, t.month AS target,
               dt.name AS document, sc.name AS scope, s.scope_detail, ps.scope AS pmo_scope,
-              to_char(${dueDateSql()}, 'YYYY-MM-DD') AS deadline
+              to_char(${dueDateSql()}, 'YYYY-MM-DD') AS deadline, pd.price_cents
          FROM activities a
          JOIN projects pr ON pr.id = a.project_id
          JOIN partners pa ON pa.id = a.partner_id

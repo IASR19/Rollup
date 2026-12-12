@@ -1,5 +1,7 @@
 import { randomBytes } from 'crypto';
 
+import { formatBrl } from '../../shared/helpers/money';
+
 /** Columns the demand table can show, in the default order (decision I109). */
 export const EMAIL_COLUMNS = [
   { key: 'SIGLA', title: 'Sigla' },
@@ -11,6 +13,7 @@ export const EMAIL_COLUMNS = [
   { key: 'SCOPE', title: 'Escopo' },
   { key: 'WORK_TYPE', title: 'Tipo de obra' },
   { key: 'DEADLINE', title: 'Deadline' },
+  { key: 'VALUE', title: 'Valor' },
 ] as const;
 
 export type EmailColumn = (typeof EMAIL_COLUMNS)[number]['key'];
@@ -24,7 +27,21 @@ export const DEFAULT_TEMPLATE: {
   columns: EmailColumn[];
 } = {
   subject: '[{projeto}] Demanda de {documento} - Site {site}',
-  body: 'Olá, {executor}.\n\nSegue a demanda:\n\n{tabela}\n\nQualquer dúvida, estamos à disposição.',
+  body: [
+    'Olá, {executor}.',
+    '',
+    'Você tem uma nova demanda em {projeto}. Seguem os detalhes:',
+    '',
+    '{tabela}',
+    '',
+    'Valores acordados por documento:',
+    '',
+    '{valores}',
+    '',
+    'De acordo com a tabela de valores acordada, você vai receber {valor} por esta demanda. O pagamento segue o fechamento mensal, depois da aprovação do cliente.',
+    '',
+    'Os prazos, o escopo e os anexos estão no Rollup, em Minhas atividades. Qualquer dúvida, estamos à disposição.',
+  ].join('\n'),
   cc: [],
   columns: [...EMAIL_COLUMN_KEYS],
 };
@@ -43,6 +60,8 @@ export interface SignalRow {
   workType: string | null;
   /** Effective due date, YYYY-MM-DD. */
   deadline: string | null;
+  /** What the executor receives for this document (decision I61); 0 = not set yet. */
+  priceCents: number;
 }
 
 export interface SignalVars {
@@ -50,10 +69,16 @@ export interface SignalVars {
   codinome: string;
   executor: string;
   rows: SignalRow[];
+  /** The project's agreed value of each document, in pipeline order. */
+  prices: { document: string; priceCents: number }[];
 }
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const BLANK = '—';
+const UNSET = 'a definir';
+const price = (cents: number) => (cents > 0 ? formatBrl(cents) : UNSET);
+/** In a table cell the amount stays on one line ("R$" never apart from the number). */
+const priceCell = (cents: number) => price(cents).replace(/ /g, '\u00a0');
 
 const monthLabel = (ym: string | null) => {
   const m = ym ? /^(\d{4})-(\d{2})$/.exec(ym) : null;
@@ -80,6 +105,7 @@ function cell(r: SignalRow, column: EmailColumn): string {
     SCOPE: r.scope,
     WORK_TYPE: r.workType,
     DEADLINE: dateLabel(r.deadline),
+    VALUE: priceCell(r.priceCents),
   }[column];
   return value?.trim() || BLANK;
 }
@@ -99,15 +125,35 @@ function values(v: SignalVars): Record<string, string> {
     site: sites.length === 1 ? sites[0] : `${sites.length} sites`,
     sigla: joinPt(distinct(v.rows.map((r) => r.siteCode))),
     quantidade: String(v.rows.length),
+    valor: total(v.rows),
   };
 }
 
+/** What the demand pays: the sum of the documents with a value, flagging the ones without. */
+function total(rows: SignalRow[]): string {
+  const cents = rows.reduce((sum, r) => sum + r.priceCents, 0);
+  if (!cents) return UNSET;
+  return rows.some((r) => r.priceCents <= 0)
+    ? `${formatBrl(cents)} + valor ${UNSET}`
+    : formatBrl(cents);
+}
+
 /** Replaces the known {fields}; an unknown one stays as typed. `wrap` escapes each value. */
-function fill(tpl: string, vals: Record<string, string>, wrap: (s: string) => string = (s) => s) {
+function fill(
+  tpl: string,
+  vals: Record<string, string>,
+  wrap: (value: string, name: string) => string = (value) => value,
+) {
   return tpl.replace(/\{([a-z]+)\}/g, (all, name: string) =>
-    name in vals ? wrap(vals[name]) : all,
+    name in vals ? wrap(vals[name], name) : all,
   );
 }
+
+/** HTML of a text part: escaped, the amount in bold, line breaks kept. */
+const htmlText = (part: string, vals: Record<string, string>) =>
+  fill(escapeHtml(part), vals, (value, name) =>
+    name === 'valor' ? `<strong>${escapeHtml(value)}</strong>` : escapeHtml(value),
+  ).replace(/\r?\n/g, '<br>');
 
 export function renderSubject(tpl: string, v: SignalVars): string {
   return fill(tpl, values(v)).replace(/[\r\n]+/g, ' ');
@@ -127,24 +173,32 @@ const TH =
   'background:#a6a6a6;color:#ffffff;font-weight:bold;text-align:center;border:1px solid #7f7f7f;padding:6px 12px';
 const TD = 'text-align:center;border:1px solid #7f7f7f;padding:4px 12px';
 
-function tableHtml(rows: SignalRow[], columns: EmailColumn[]): string {
-  const titles = columns.map((k) => EMAIL_COLUMNS.find((c) => c.key === k)!.title);
+function tableHtml(titles: string[], lines: string[][]): string {
   const head = titles.map((t) => `<th style="${TH}">${escapeHtml(t)}</th>`).join('');
-  const body = rows
-    .map((r, i) => {
+  const body = lines
+    .map((line, i) => {
       const bg = i % 2 === 1 ? ';background:#d9d9d9' : '';
-      const tds = columns.map((k) => `<td style="${TD}${bg}">${escapeHtml(cell(r, k))}</td>`);
-      return `<tr>${tds.join('')}</tr>`;
+      return `<tr>${line.map((c) => `<td style="${TD}${bg}">${escapeHtml(c)}</td>`).join('')}</tr>`;
     })
     .join('');
   return `<table style="${TABLE}" cellpadding="0" cellspacing="0"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-function tableText(rows: SignalRow[], columns: EmailColumn[]): string {
-  const titles = columns.map((k) => EMAIL_COLUMNS.find((c) => c.key === k)!.title);
-  return [titles, ...rows.map((r) => columns.map((k) => cell(r, k)))]
-    .map((line) => line.join(' | '))
-    .join('\n');
+const tableText = (titles: string[], lines: string[][]) =>
+  [titles, ...lines].map((line) => line.join(' | ')).join('\n');
+
+/** The tables a body can carry: the demand ({tabela}) and the agreed values ({valores}). */
+function blocks(v: SignalVars, columns: EmailColumn[]): Record<string, [string[], string[][]]> {
+  return {
+    '{tabela}': [
+      columns.map((k) => EMAIL_COLUMNS.find((c) => c.key === k)!.title),
+      v.rows.map((r) => columns.map((k) => cell(r, k))),
+    ],
+    '{valores}': [
+      ['Documento', 'Valor'],
+      v.prices.map((p) => [p.document, priceCell(p.priceCents)]),
+    ],
+  };
 }
 
 /** The body as HTML (escaped text, line breaks, the styled table) and as plain text. */
@@ -154,11 +208,11 @@ export function renderBody(
   columns: EmailColumn[],
 ): { html: string; text: string } {
   const vals = values(v);
-  const parts = tpl.split('{tabela}');
-  const html = parts
-    .map((p) => escapeHtml(fill(p, vals)).replace(/\r?\n/g, '<br>'))
-    .join(tableHtml(v.rows, columns));
-  const text = parts.map((p) => fill(p, vals)).join(tableText(v.rows, columns));
+  const tables = blocks(v, columns);
+  // Odd items are the table markers kept by the capturing split; even items are text.
+  const parts = tpl.split(/(\{tabela\}|\{valores\})/);
+  const html = parts.map((p, i) => (i % 2 ? tableHtml(...tables[p]) : htmlText(p, vals))).join('');
+  const text = parts.map((p, i) => (i % 2 ? tableText(...tables[p]) : fill(p, vals))).join('');
   return {
     html: `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${html}</div>`,
     text,

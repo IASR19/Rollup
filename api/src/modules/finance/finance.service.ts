@@ -11,6 +11,7 @@ import {
 import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { centsToDecimal, toCsv } from '../../shared/csv/csv';
 import { todaySaoPaulo } from '../../shared/helpers/business-days';
+import { formatBrl } from '../../shared/helpers/money';
 import { withTransaction } from '../../shared/helpers/transaction';
 import { overdueSql } from '../activities/activity.sql';
 import { AuditService } from '../audit/audit.service';
@@ -38,12 +39,6 @@ const MONTHS = [
 export function monthLabel(month: string): string {
   const [y, m] = month.split('-');
   return `${MONTHS[Number(m) - 1]}/${y}`;
-}
-
-export function formatBrl(cents: number): string {
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
-    .format(cents / 100)
-    .replace(/\s/g, ' ');
 }
 
 function formatDateBr(date: string): string {

@@ -94,10 +94,10 @@ export function TemplateForm({ initial }: { initial: EmailTemplate }) {
       return next;
     });
   const restoreDefault = () => {
-    setSubject('[{projeto}] Demanda de {documento} - Site {site}');
-    setBody('Olá, {executor}.\n\nSegue a demanda:\n\n{tabela}\n\nQualquer dúvida, estamos à disposição.');
-    setOrder(DEFAULT_ORDER);
-    setChecked(new Set(DEFAULT_ORDER));
+    setSubject(initial.defaults.subject);
+    setBody(initial.defaults.body);
+    setOrder(initialOrder(initial.defaults.columns));
+    setChecked(new Set(initial.defaults.columns));
   };
   const submit = () =>
     save.mutate(

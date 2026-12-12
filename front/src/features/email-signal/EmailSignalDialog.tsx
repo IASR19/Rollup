@@ -48,6 +48,11 @@ export function EmailSignalDialog({ target, onClose }: { target: SignalTarget; o
                 em Executores.
               </Note>
             )}
+            {p.missingPrice && (
+              <Note tone="yellow">
+                Há documento desta demanda sem valor no projeto: o e-mail mostra “a definir”. Defina os valores em Projetos → Configuração.
+              </Note>
+            )}
             <Between label="Para" value={p.to.join('; ') || '—'} />
             <Between label="Cc" value={p.cc.join('; ') || '— (sem cópia: ajuste em Controle de e-mail)'} />
             <Between label="Assunto" value={p.subject} />

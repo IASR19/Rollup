@@ -15,7 +15,15 @@ export interface TemplateView {
   body: string;
   cc: string[];
   columns: EmailColumn[];
+  /** The default template, for "Restaurar padrão" on the screen. */
+  defaults: { subject: string; body: string; columns: EmailColumn[] };
 }
+
+const DEFAULTS = {
+  subject: DEFAULT_TEMPLATE.subject,
+  body: DEFAULT_TEMPLATE.body,
+  columns: DEFAULT_TEMPLATE.columns,
+};
 
 /** Per-project e-mail templates (Controle de e-mail, superadmin only). */
 @Injectable()
@@ -54,6 +62,7 @@ export class EmailTemplatesService {
       return {
         projectId,
         custom: false,
+        defaults: DEFAULTS,
         ...DEFAULT_TEMPLATE,
         cc: [],
         columns: [...DEFAULT_TEMPLATE.columns],
@@ -61,6 +70,7 @@ export class EmailTemplatesService {
     return {
       projectId,
       custom: true,
+      defaults: DEFAULTS,
       subject: t.subject,
       body: t.body,
       cc: t.cc,

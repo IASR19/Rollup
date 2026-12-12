@@ -21,6 +21,7 @@ const row = (over: Partial<SignalRow> = {}): SignalRow => ({
   scope: 'Swap',
   workType: 'Lógico',
   deadline: '2027-01-15',
+  priceCents: 24000,
   ...over,
 });
 
@@ -29,6 +30,12 @@ const vars = (rows: SignalRow[]): SignalVars => ({
   codinome: 'Projeto Aurora',
   executor: 'Diego',
   rows,
+  prices: [
+    { document: 'Pré-Solução', priceCents: 24000 },
+    { document: 'PPI', priceCents: 24000 },
+    { document: 'BOQ', priceCents: 20000 },
+    { document: 'PDI', priceCents: 3000 },
+  ],
 });
 
 /** Decodes every base64 body part of an .eml (the parts are separated by the boundary). */
@@ -38,7 +45,7 @@ const decodedParts = (eml: string) =>
   );
 
 describe('email-signal rules', () => {
-  it('has the nine columns in the agreed order and a default template using all of them', () => {
+  it('has the ten columns in the agreed order and a default template using all of them', () => {
     expect(EMAIL_COLUMNS.map((c) => c.title)).toEqual([
       'Sigla',
       'Código do cliente',
@@ -49,6 +56,7 @@ describe('email-signal rules', () => {
       'Escopo',
       'Tipo de obra',
       'Deadline',
+      'Valor',
     ]);
     expect(DEFAULT_TEMPLATE.columns).toEqual(EMAIL_COLUMNS.map((c) => c.key));
     expect(DEFAULT_TEMPLATE.subject).toBe('[{projeto}] Demanda de {documento} - Site {site}');
@@ -89,6 +97,34 @@ describe('email-signal rules', () => {
     expect(html.match(/>—</g)).toHaveLength(3);
     expect(text).toContain('Sigla | Cidade/UF | Meta | Deadline | Tipo de obra');
     expect(text).toContain('CEIIP | Independência/CE | jan/2027 | 15/01/2027 | Lógico');
+  });
+
+  it("tells the executor what each document pays and the demand's total", () => {
+    const rows = [row(), row({ siteCode: 'CEXXB', document: 'PDI', priceCents: 3000 })];
+    const { html, text } = renderBody('{tabela}\n{valores}\nTotal: {valor}', vars(rows), [
+      'SIGLA',
+      'VALUE',
+    ]);
+    expect(html).toContain('>R$\u00a0240,00<');
+    expect(html).toContain('>R$\u00a030,00<');
+    expect(html).toContain('Total: <strong>R$ 270,00</strong>');
+    // The agreed values: every document of the project, in pipeline order.
+    const tables = html.split('<table').length - 1;
+    expect(tables).toBe(2);
+    expect(text).toContain('Documento | Valor');
+    expect(text).toContain('BOQ | R$\u00a0200,00');
+    expect(renderSubject('{valor}', vars([row({ priceCents: 0 })]))).toBe('a definir');
+    expect(renderSubject('{valor}', vars([row(), row({ siteCode: 'X', priceCents: 0 })]))).toBe(
+      'R$ 240,00 + valor a definir',
+    );
+    expect(renderBody('{tabela}', vars([row({ priceCents: 0 })]), ['VALUE']).html).toContain(
+      '>a\u00a0definir<',
+    );
+  });
+
+  it('suggests a body that shows the demand, the agreed values and what the executor receives', () => {
+    for (const field of ['{executor}', '{projeto}', '{tabela}', '{valores}', '{valor}'])
+      expect(DEFAULT_TEMPLATE.body).toContain(field);
   });
 
   it('escapes what the template and the data say', () => {

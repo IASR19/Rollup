@@ -13,6 +13,7 @@ export const EMAIL_COLUMNS = [
   { key: 'SCOPE', title: 'Escopo' },
   { key: 'WORK_TYPE', title: 'Tipo de obra' },
   { key: 'DEADLINE', title: 'Deadline' },
+  { key: 'VALUE', title: 'Valor' },
 ] as const;
 
 export type EmailColumn = (typeof EMAIL_COLUMNS)[number]['key'];
@@ -26,7 +27,9 @@ export const PLACEHOLDERS: { name: string; help: string }[] = [
   { name: '{sigla}', help: 'sigla do site' },
   { name: '{executor}', help: 'nome do executor' },
   { name: '{quantidade}', help: 'número de tarefas' },
+  { name: '{valor}', help: 'quanto o executor recebe pela demanda' },
   { name: '{tabela}', help: 'a tabela da demanda (só no corpo)' },
+  { name: '{valores}', help: 'a tabela de valores acordados do projeto (só no corpo)' },
 ];
 
 export interface EmailTemplate {
@@ -36,6 +39,8 @@ export interface EmailTemplate {
   body: string;
   cc: string[];
   columns: EmailColumn[];
+  /** The default template ("Restaurar padrão"). */
+  defaults: { subject: string; body: string; columns: EmailColumn[] };
 }
 
 export interface TemplateProject {
@@ -53,6 +58,8 @@ export interface SignalPreview {
   count: number;
   executor: string;
   missingRecipient: boolean;
+  /** A document of this demand has no value in the project yet ("a definir"). */
+  missingPrice: boolean;
 }
 
 /** Whose demand: by task, or by site (bulk assign on the site list). */

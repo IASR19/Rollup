@@ -40,6 +40,12 @@ beforeEach(() => {
   calls.download = [];
 });
 
+const base = {
+  projectId: 'pr1',
+  custom: true,
+  defaults: { subject: 'Padrão {site}', body: 'Corpo padrão {tabela} {valores} {valor}', columns: ['SIGLA', 'VALUE'] as ('SIGLA' | 'VALUE')[] },
+};
+
 describe('Controle de e-mail', () => {
   it('reads the copy list split by ; , spaces and lines', () => {
     expect(parseEmails('a@x.com; b@x.com,c@x.com\n d@x.com  ')).toEqual(['a@x.com', 'b@x.com', 'c@x.com', 'd@x.com']);
@@ -48,7 +54,7 @@ describe('Controle de e-mail', () => {
   it('saves the checked columns in the order set with the arrows', async () => {
     wrap(
       <TemplateForm
-        initial={{ projectId: 'pr1', custom: false, subject: 'S', body: '{tabela}', cc: ['time@x.com'], columns: ['SIGLA', 'CLIENT_CODE', 'SITE'] }}
+        initial={{ ...base, subject: 'S', body: '{tabela}', cc: ['time@x.com'], columns: ['SIGLA', 'CLIENT_CODE', 'SITE'] }}
       />,
     );
     // Unchecked columns come after the chosen ones: check Deadline, uncheck Código do cliente.
@@ -63,6 +69,16 @@ describe('Controle de e-mail', () => {
   });
 });
 
+describe('Restaurar padrão', () => {
+  it('brings back the default text and columns the API sent', async () => {
+    wrap(<TemplateForm initial={{ ...base, subject: 'Meu', body: 'Meu corpo {tabela}', cc: [], columns: ['DEADLINE'] }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Restaurar padrão' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar modelo' }));
+    await screen.findByText('Modelo de e-mail salvo.', undefined, WAIT);
+    expect(calls.put[0]).toEqual({ subject: 'Padrão {site}', body: 'Corpo padrão {tabela} {valores} {valor}', cc: [], columns: ['SIGLA', 'VALUE'] });
+  });
+});
+
 describe('Sinalizar via e-mail', () => {
   it('shows who gets it, warns when the executor has no login, and downloads the draft', async () => {
     calls.preview = {
@@ -73,11 +89,13 @@ describe('Sinalizar via e-mail', () => {
       count: 2,
       executor: 'Executor A',
       missingRecipient: true,
+      missingPrice: true,
     };
     wrap(<EmailSignalDialog target={{ partnerId: 'p1', activityIds: ['a1', 'a2'] }} onClose={() => {}} />);
     await screen.findByText('[Vivo Sirius] Demanda de Pré-Solução - Site CE588624', undefined, WAIT);
     expect(screen.getByText('time@x.com')).toBeTruthy();
     expect(screen.getByText(/não tem login no Rollup/)).toBeTruthy();
+    expect(screen.getByText(/sem valor no projeto/)).toBeTruthy();
     expect(screen.getByText('Executor A · 2 tarefas')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Abrir no Outlook' }));
     await vi.waitFor(() => expect(calls.download).toHaveLength(1), WAIT);

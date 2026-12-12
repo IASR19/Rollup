@@ -43,7 +43,8 @@ enviado pela pessoa.
   `{tabela}` (só no corpo). Campo desconhecido fica como está.
 - Colunas (chave → título): `SIGLA` Sigla · `CLIENT_CODE` Código do cliente · `SITE` Site ·
   `CITY_UF` Cidade/UF · `TARGET` Meta (mês, "jan/2027") · `DOCUMENT` Documento · `SCOPE` Escopo ·
-  `WORK_TYPE` Tipo de obra · `DEADLINE` Deadline (DD/MM/AAAA, prazo efetivo da tarefa).
+  `WORK_TYPE` Tipo de obra · `DEADLINE` Deadline (DD/MM/AAAA, prazo efetivo da tarefa) · `VALUE` Valor (valor do documento pago ao executor, I61; "a definir" sem valor).
+- Valores (pedido em 2026-12-11): `{valor}` = total da demanda para o executor; `{valores}` = tabela Documento × Valor de todo o pipeline do projeto. O corpo padrão mostra a demanda, os valores acordados e quanto o executor vai receber.
 - Tipo de obra: `pmo_sites.scope->>'workType'` pelo vínculo `pmo_site_links`; sem vínculo, o trecho
   "Tipo de obra: X" do `scope_detail`; senão vazio.
 - Visual da tabela (como a imagem do usuário): cabeçalho cinza com texto branco em negrito, tudo

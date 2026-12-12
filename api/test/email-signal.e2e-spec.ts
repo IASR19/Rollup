@@ -90,7 +90,7 @@ describe('Controle de e-mail (e2e)', () => {
       subject: '[{projeto}] Demanda de {documento} - Site {site}',
       cc: [],
     });
-    expect(fresh.body.columns).toHaveLength(9);
+    expect(fresh.body.columns).toHaveLength(10);
 
     const tpl = {
       subject: '[Vivo Sirius] Demanda de {documento} - Site {site}',
@@ -230,6 +230,41 @@ describe('Controle de e-mail (e2e)', () => {
       .get(`/email-signal/preview?partnerId=${executor.id}&activityIds=${cards[0].id}`)
       .expect(200);
     expect(one.body.count).toBe(1);
+  });
+
+  it('shows the agreed values and what this executor receives, warning when one is missing', async () => {
+    const { project, a, of } = await demand();
+    const setPrices = (cents: number[]) =>
+      superAdmin()
+        .put(`/projects/${project.id}/pipeline`)
+        .send({
+          items: project.pipeline.map((p, i) => ({
+            deliverableTypeId: p.deliverableTypeId,
+            slaBusinessDays: 5,
+            priceCents: cents[i],
+          })),
+        })
+        .expect(200);
+    const preview = () =>
+      admin()
+        .get(`/email-signal/preview?partnerId=${a.id}&activityIds=${of('CEIIP').join(',')}`)
+        .expect(200);
+
+    // Default template: the demand, the agreed values and the total for this executor.
+    await setPrices([24000, 0]);
+    const partial = await preview();
+    expect(partial.body.missingPrice).toBe(true);
+    expect(partial.body.html).toContain('<strong>R$ 240,00 + valor a definir</strong>');
+
+    await setPrices([24000, 3000]);
+    const full = await preview();
+    expect(full.body.missingPrice).toBe(false);
+    expect(full.body.html).toContain('Valores acordados por documento');
+    expect(full.body.html).toContain(`>${project.pipeline[1].name}<`);
+    expect(full.body.html).toContain('>R$\u00a030,00<');
+    expect(full.body.html).toContain(
+      'você vai receber <strong>R$ 270,00</strong> por esta demanda',
+    );
   });
 
   it('refuses what is not one demand, and the PMO', async () => {
