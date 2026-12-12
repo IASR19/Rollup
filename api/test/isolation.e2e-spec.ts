@@ -79,6 +79,8 @@ const PARTNER_ROUTES = [
   // Rollup Bot: only the caller's own conversations, about projects they work on (ChatService).
   'GET /api/chat/projects',
   'PUT /api/chat/project',
+  // Session list: only the caller's own conversations of the project (user_id in the query).
+  'GET /api/chat/projects/:projectId/conversations',
   'GET /api/chat/projects/:projectId/messages',
   'POST /api/chat/projects/:projectId/messages',
   'POST /api/chat/projects/:projectId/read',
