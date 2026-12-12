@@ -44,5 +44,6 @@ export function demoActivity(): ActivityCard {
     deliveryReleasedAt: null,
     deliveryReleaseSource: null,
     actions: [],
+    moves: [],
   };
 }

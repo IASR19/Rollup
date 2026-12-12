@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { actionForMove, formatBytes, targetState } from './types';
+import { actionForMove, formatBytes, movePath, targetState } from './types';
 import { missingParts, resumeKey } from './upload';
 
 describe('Kanban moves', () => {
@@ -12,6 +12,14 @@ describe('Kanban moves', () => {
     expect(actionForMove('SENT_TO_CLIENT', 'IN_PROGRESS')).toBe('CLIENT_RETURN');
     expect(actionForMove('TODO', 'APPROVED')).toBeNull();
     expect(actionForMove('BLOCKED', 'TODO')).toBeNull();
+  });
+
+  it('admin move: the steps recorded between two columns (same as the API)', () => {
+    expect(movePath('BLOCKED', 'TODO')).toEqual([]);
+    expect(movePath('TODO', 'APPROVED')).toEqual(['START', 'DELIVER', 'APPROVE']);
+    expect(movePath('DELIVERED', 'IN_REVIEW')).toEqual(['START_REVIEW']);
+    expect(movePath('APPROVED', 'IN_PROGRESS')).toBeNull();
+    expect(movePath('TODO', 'TODO')).toBeNull();
   });
 
   it('knows where each action lands', () => {

@@ -20,6 +20,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useArea } from '@/context/area';
 import { activityKeys, useBoard, useTransition } from '@/features/activities/queries';
+import { MoveDialog } from '@/features/activities/MoveDialog';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { AssignedNote } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityCard, actionForMove, NEEDS_REASON, targetState, type TransitionAction } from '@/features/activities/types';
@@ -260,6 +261,8 @@ export default function BoardPage() {
   const [search, setSearch] = useState(params.get('search') ?? '');
   const [dragged, setDragged] = useState<ActivityCard | null>(null);
   const [pending, setPending] = useState<{ card: ActivityCard; action: TransitionAction } | null>(null);
+  // Admin moving a card in the executor's place (the executor forgot to).
+  const [moving, setMoving] = useState<{ card: ActivityCard; to: ActivityState } | null>(null);
   // Assignment by selection (tasks first, people later): null = not selecting.
   const [selection, setSelection] = useState<Set<string> | null>(null);
   const [assignTo, setAssignTo] = useState('');
@@ -338,7 +341,7 @@ export default function BoardPage() {
     return map;
   }, [board.data]);
 
-  const allowedTargets = useMemo(() => new Set(dragged ? dragged.actions.map(targetState) : []), [dragged]);
+  const allowedTargets = useMemo(() => new Set(dragged ? [...dragged.actions.map(targetState), ...dragged.moves] : []), [dragged]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -352,6 +355,11 @@ export default function BoardPage() {
     setDragged(null);
     const to = e.over?.id as ActivityState | undefined;
     if (!to || to === card.state) return;
+    // Forward moves by an admin: any later column, in the executor's place (one e-mail to the executor).
+    if (card.moves.includes(to)) {
+      setMoving({ card, to });
+      return;
+    }
     const action = actionForMove(card.state, to);
     if (!action || !card.actions.includes(action)) {
       toast(`Não é possível mover de "${STATE_LABEL[card.state]}" para "${STATE_LABEL[to]}".`, 'warning');
@@ -553,6 +561,8 @@ export default function BoardPage() {
         A tarefa sai do quadro, do site e dos relatórios, e não é criada de novo. Arquivos e histórico ficam guardados. O executor é avisado, e o que ele já entregou nela deixa de
         contar para pagamento. Tarefas que já entraram num pagamento ao executor não são excluídas.
       </ConfirmDialog>
+
+      {moving && <MoveDialog card={moving.card} to={moving.to} onClose={() => setMoving(null)} />}
 
       {pending && (
         <TransitionDialog

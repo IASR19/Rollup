@@ -26,6 +26,7 @@ import {
   DeleteActivitiesDto,
   FlowDto,
   ForecastDto,
+  MoveActivityDto,
   TransitionDto,
   UpdateActivityDto,
 } from './dto/activity.dto';
@@ -115,6 +116,18 @@ export class ActivitiesController {
     @CurrentUser() user: ClsUser,
   ) {
     return this.activities.update(id, dto, user);
+  }
+
+  /** Board: the admin moves the card to a later column in the executor's place. */
+  @Post(':id/move')
+  @HttpCode(200)
+  @RequireAdmin()
+  move(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MoveActivityDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.activities.move(id, dto, user);
   }
 
   /** Releases the delivery before the previous step is approved (parallel work). */

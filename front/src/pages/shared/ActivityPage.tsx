@@ -33,7 +33,7 @@ function describe(e: ActivityHistoryItem): string {
       if (e.action === 'AUTO') return e.toState === 'TODO' ? 'Pronta para entrega' : 'Voltou a aguardar a etapa anterior';
       if (e.action === 'REJECT') return `Reprovado na revisão interna (${revisionLabel(e.revision)})`;
       if (e.action === 'CLIENT_RETURN') return `Devolvido pelo cliente (${revisionLabel(e.revision)})`;
-      return `${e.fromState ? STATE_LABEL[e.fromState] : '—'} → ${e.toState ? STATE_LABEL[e.toState] : '—'}`;
+      return `${e.fromState ? STATE_LABEL[e.fromState] : '—'} → ${e.toState ? STATE_LABEL[e.toState] : '—'}${e.data?.source === 'ADMIN_MOVE' ? ' (movida no quadro pela equipe Rollup)' : ''}`;
     case 'ASSIGN':
       return e.data === null ? 'Executor definido' : e.data.to ? 'Executor alterado' : 'Executor removido';
     case 'DATES': {

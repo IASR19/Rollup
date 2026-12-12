@@ -153,6 +153,11 @@ export type AiReviewStatus = 'QUEUED' | 'PROCESSING' | 'DONE' | 'FAILED' | 'WAIV
 export interface TransitionInput {
   rejectionCategoryId?: string | null;
   reason?: string | null;
+  /**
+   * Admin moving the card in the executor's place (board): the executor-side requirements (input
+   * package, release, file, AI pre-review) are waived. Ignored for anyone but an admin.
+   */
+  override?: boolean;
 }
 
 export type TransitionResult =
@@ -237,6 +242,7 @@ export function evaluateTransition(
   input: TransitionInput = {},
 ): TransitionResult {
   const ownsActivity = actor.partnerId !== null && actor.partnerId === ctx.partnerId;
+  const override = actor.isAdmin && input.override === true;
 
   // Who may perform each action.
   switch (action) {
@@ -273,13 +279,15 @@ export function evaluateTransition(
     case TransitionAction.START:
       if (!ctx.partnerId)
         return fail('PARTNER_NOT_ASSIGNED', 'Atribua um executor antes de iniciar a atividade.');
-      if (!ctx.inputPackageReady)
+      if (!ctx.inputPackageReady && !override)
         return fail(
           'INPUT_PACKAGE_NOT_READY',
           'O pacote de entrada deste site ainda não foi marcado como pronto.',
         );
       return { ok: true, to: TO[action], revisionIncrement: false };
     case TransitionAction.DELIVER:
+      if (override)
+        return { ok: true, to: TO[action], revisionIncrement: false, reworkSource: null };
       if (!ctx.deliveryReleased) return fail('DELIVERY_NOT_RELEASED', notReleasedMessage(ctx));
       if (ctx.aiReviewRequired && ctx.aiReviewStatus !== 'DONE' && ctx.aiReviewStatus !== 'WAIVED')
         return fail(
@@ -311,6 +319,68 @@ export function actionForMove(from: ActivityState, to: ActivityState): Transitio
     if (FROM[action].includes(from) && TO[action] === to) return action;
   }
   return null;
+}
+
+/** Board column names (mirrored in front/src/features/projects/types.ts), used in e-mails. */
+export const BOARD_LABEL: Record<ActivityState, string> = {
+  BLOCKED: 'Aguardando liberação',
+  TODO: 'A fazer',
+  IN_PROGRESS: 'Em andamento',
+  DELIVERED: 'Entregue',
+  IN_REVIEW: 'Em revisão',
+  APPROVED: 'Aprovado',
+  SENT_TO_CLIENT: 'Enviado ao cliente',
+  CLIENT_APPROVED: 'Aprovado pelo cliente',
+  PRE_COMPLETED: 'Já concluída',
+  NOT_APPLICABLE: 'Não se aplica',
+};
+
+/** The forward actions, in the order the work goes (rejections and returns are not moves). */
+const FORWARD: TransitionAction[] = [
+  TransitionAction.START,
+  TransitionAction.DELIVER,
+  TransitionAction.START_REVIEW,
+  TransitionAction.APPROVE,
+  TransitionAction.SEND_TO_CLIENT,
+  TransitionAction.CLIENT_APPROVE,
+];
+
+/**
+ * Admin move on the board: the forward actions that take a card from `from` to `to` (shortest
+ * path, so Entregue → Aprovado approves without a review step). `[]` = Aguardando liberação →
+ * A fazer, which is the manual release. null = not a forward move.
+ */
+export function movePath(from: ActivityState, to: ActivityState): TransitionAction[] | null {
+  if (from === ActivityState.BLOCKED && to === ActivityState.TODO) return [];
+  const queue: { state: ActivityState; path: TransitionAction[] }[] = [{ state: from, path: [] }];
+  const seen = new Set<ActivityState>([from]);
+  while (queue.length) {
+    const { state, path } = queue.shift()!;
+    for (const action of FORWARD) {
+      if (!FROM[action].includes(state) || seen.has(TO[action])) continue;
+      const next = [...path, action];
+      if (TO[action] === to) return next;
+      seen.add(TO[action]);
+      queue.push({ state: TO[action], path: next });
+    }
+  }
+  return null;
+}
+
+/**
+ * Columns an admin may drop a card on in the executor's place. Work that someone must do (start,
+ * deliver) needs an executor assigned: the move is told to that executor.
+ */
+export function availableMoves(ctx: TransitionContext, actor: Actor): ActivityState[] {
+  if (!actor.isAdmin) return [];
+  return STATE_ORDER.filter((to) => {
+    const path = movePath(ctx.state, to);
+    if (!path) return false;
+    const needsExecutor = path.some(
+      (a) => a === TransitionAction.START || a === TransitionAction.DELIVER,
+    );
+    return !needsExecutor || ctx.partnerId !== null;
+  });
 }
 
 /** Actions available to `actor` right now (used for buttons and allowed drop targets). */

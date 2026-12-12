@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import type { ActivityState } from '@/features/projects/types';
 import { api } from '@/shared/api/client';
 
 import type { ActivityDetail, ActivityList, ActivitySummary, TransitionAction } from './types';
@@ -50,6 +51,20 @@ export interface TransitionInput {
 }
 
 /** Applies a transition; every activity list and the site views are refreshed afterwards. */
+/** Board: the admin moves a card to a later column in the executor's place (the executor gets an e-mail). */
+export function useMoveActivity() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: string; to: ActivityState; expectedState: ActivityState }) => api.post<ActivityDetail>(`/activities/${id}/move`, body),
+    onSuccess: (res) => {
+      qc.setQueryData(activityKeys.detail(res.id), res);
+    },
+    onSettled: async () => {
+      await Promise.all([qc.invalidateQueries({ queryKey: activityKeys.all }), qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: ['site'] })]);
+    },
+  });
+}
+
 export function useTransition() {
   const qc = useQueryClient();
   return useMutation({

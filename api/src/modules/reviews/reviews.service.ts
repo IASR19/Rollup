@@ -46,7 +46,8 @@ export class ReviewsService {
 
   /**
    * Writes the review of a decision and links the reviewer's pending attachments to it.
-   * Internal decisions must answer every checklist item; approving requires all of them met.
+   * Internal decisions must answer every checklist item; approving requires all of them met,
+   * except when an admin moves the card on the board (`override`): no checklist is recorded.
    */
   async record(
     manager: EntityManager,
@@ -56,13 +57,14 @@ export class ReviewsService {
       rejectionCategoryId?: string | null;
       reason?: string | null;
       checklist?: { itemId: string; ok: boolean }[];
+      override?: boolean;
     },
     actorId: string,
   ) {
     const decision = DECISIONS[action];
     if (!decision) return null;
     let checklist: ChecklistAnswer[] | null = null;
-    if (decision.stage === ReviewStage.INTERNAL) {
+    if (decision.stage === ReviewStage.INTERNAL && !input.override) {
       const items = await this.checklistFor(a.project_id, a.deliverable_type_id, manager);
       if (items.length) {
         const answers = new Map((input.checklist ?? []).map((c) => [c.itemId, c.ok]));

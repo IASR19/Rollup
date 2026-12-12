@@ -3,7 +3,9 @@ import {
   ActivityState as S,
   Actor,
   availableActions,
+  availableMoves,
   evaluateTransition,
+  movePath,
   predecessorSatisfied,
   revisionLabel,
   ReworkSource,
@@ -369,6 +371,73 @@ describe('pipeline rules', () => {
           partner,
         ),
       ).toMatchObject({ code: 'SUBMISSION_REQUIRED' });
+    });
+  });
+
+  describe("admin moves the card in the executor's place (board)", () => {
+    it('finds the forward path between two columns', () => {
+      expect(movePath(S.BLOCKED, S.TODO)).toEqual([]);
+      expect(movePath(S.TODO, S.IN_PROGRESS)).toEqual([A.START]);
+      expect(movePath(S.TODO, S.DELIVERED)).toEqual([A.START, A.DELIVER]);
+      expect(movePath(S.DELIVERED, S.APPROVED)).toEqual([A.APPROVE]);
+      expect(movePath(S.BLOCKED, S.CLIENT_APPROVED)).toEqual([
+        A.START,
+        A.DELIVER,
+        A.APPROVE,
+        A.SEND_TO_CLIENT,
+        A.CLIENT_APPROVE,
+      ]);
+    });
+
+    it('never moves backwards or to the same column', () => {
+      expect(movePath(S.APPROVED, S.IN_PROGRESS)).toBeNull();
+      expect(movePath(S.DELIVERED, S.TODO)).toBeNull();
+      expect(movePath(S.TODO, S.TODO)).toBeNull();
+      expect(movePath(S.TODO, S.BLOCKED)).toBeNull();
+    });
+
+    it('waives the executor-side requirements only for an admin override', () => {
+      const waiting = ctx({
+        state: S.IN_PROGRESS,
+        deliveryReleased: false,
+        aiReviewRequired: true,
+        hasSubmissionForRevision: false,
+      });
+      expect(evaluateTransition(A.DELIVER, waiting, admin)).toMatchObject({ ok: false });
+      expect(evaluateTransition(A.DELIVER, waiting, admin, { override: true })).toMatchObject({
+        ok: true,
+        to: S.DELIVERED,
+      });
+      expect(evaluateTransition(A.DELIVER, waiting, partner, { override: true })).toMatchObject({
+        ok: false,
+      });
+      const noPackage = ctx({ inputPackageReady: false });
+      expect(evaluateTransition(A.START, noPackage, admin, { override: true })).toMatchObject({
+        ok: true,
+      });
+      // The executor is never waived: someone must be told and paid.
+      expect(
+        evaluateTransition(A.START, ctx({ partnerId: null }), admin, { override: true }),
+      ).toMatchObject({ code: 'PARTNER_NOT_ASSIGNED' });
+    });
+
+    it('lists the columns an admin may drop on', () => {
+      expect(availableMoves(ctx({ state: S.TODO }), admin)).toEqual([
+        S.IN_PROGRESS,
+        S.DELIVERED,
+        S.IN_REVIEW,
+        S.APPROVED,
+        S.SENT_TO_CLIENT,
+        S.CLIENT_APPROVED,
+      ]);
+      // Without an executor only the release (A fazer) is possible.
+      expect(availableMoves(ctx({ state: S.BLOCKED, partnerId: null }), admin)).toEqual([S.TODO]);
+      expect(availableMoves(ctx({ state: S.APPROVED, partnerId: null }), admin)).toEqual([
+        S.SENT_TO_CLIENT,
+        S.CLIENT_APPROVED,
+      ]);
+      expect(availableMoves(ctx(), partner)).toEqual([]);
+      expect(availableMoves(ctx(), reviewer)).toEqual([]);
     });
   });
 

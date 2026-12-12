@@ -67,6 +67,7 @@ function detail(aiReview: ActivityDetail['aiReview']): ActivityDetail {
     deliveryReleaseSource: null,
     // The API lists DELIVER while the AI pre-review is pending (and refuses it).
     actions: ['DELIVER'],
+    moves: [],
     pipeline: [],
     submissions: [],
     inputPackage: [],

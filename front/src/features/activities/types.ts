@@ -49,6 +49,26 @@ export function targetState(action: TransitionAction): ActivityState {
   return TO[action];
 }
 
+const FORWARD: TransitionAction[] = ['START', 'DELIVER', 'START_REVIEW', 'APPROVE', 'SEND_TO_CLIENT', 'CLIENT_APPROVE'];
+
+/** Same as the API (pipeline.rules.ts): the forward actions an admin move records (shortest path; [] = release). */
+export function movePath(from: ActivityState, to: ActivityState): TransitionAction[] | null {
+  if (from === 'BLOCKED' && to === 'TODO') return [];
+  const queue: { state: ActivityState; path: TransitionAction[] }[] = [{ state: from, path: [] }];
+  const seen = new Set<ActivityState>([from]);
+  while (queue.length) {
+    const { state, path } = queue.shift()!;
+    for (const action of FORWARD) {
+      if (!FROM[action].includes(state) || seen.has(TO[action])) continue;
+      const next = [...path, action];
+      if (TO[action] === to) return next;
+      seen.add(TO[action]);
+      queue.push({ state: TO[action], path: next });
+    }
+  }
+  return null;
+}
+
 /** Actions that need a category and a reason. */
 export const NEEDS_REASON: TransitionAction[] = ['REJECT', 'CLIENT_RETURN'];
 
@@ -97,6 +117,8 @@ export interface ActivityCard {
   deliveryReleasedAt: string | null;
   deliveryReleaseSource: 'AUTO' | 'MANUAL' | null;
   actions: TransitionAction[];
+  /** Columns an admin may move the card to in the executor's place (board); empty for everyone else. */
+  moves: ActivityState[];
 }
 
 export interface ActivityHistoryItem {

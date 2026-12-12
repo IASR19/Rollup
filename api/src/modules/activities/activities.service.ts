@@ -24,10 +24,13 @@ import {
   Actor,
   AiReviewStatus,
   availableActions,
+  availableMoves,
+  BOARD_LABEL,
   DependencyTriggerValue,
   evaluateTransition,
   FLOW_EDITABLE_STATES,
   FlowStatus,
+  movePath,
   revisionLabel,
   STATE_LABEL,
   TransitionAction,
@@ -45,6 +48,7 @@ import {
   BOARD_LIMIT,
   DeleteActivitiesDto,
   ForecastDto,
+  MoveActivityDto,
   TransitionDto,
   UpdateActivityDto,
 } from './dto/activity.dto';
@@ -237,6 +241,8 @@ export class ActivitiesService {
       /** The step this one waits for while the delivery is not released. */
       blockedBy: r.delivery_released_at === null ? r.prev_name : null,
       actions: availableActions(contextOf(r), actorOf(user)),
+      /** Columns an admin may move the card to in the executor's place (board). */
+      moves: availableMoves(contextOf(r), actorOf(user)),
     };
   }
 
@@ -622,77 +628,12 @@ export class ActivitiesService {
             'Categoria de reprovação inválida.',
           );
       }
-      const res = evaluateTransition(dto.action, contextOf(row), actorOf(user), dto);
-      if (!res.ok) throw new BusinessException(CommonErrorCodes[res.code], res.message);
-
-      const today = todaySaoPaulo();
-      const set: string[] = ['state = $2', 'updated_at = now()', 'updated_by = $3'];
-      const params: unknown[] = [id, res.to, user.id];
-      switch (dto.action) {
-        case TransitionAction.START:
-          set.push('started_at = COALESCE(started_at, now())');
-          break;
-        case TransitionAction.DELIVER:
-          set.push(
-            'first_delivered_at = COALESCE(first_delivered_at, now())',
-            'last_delivered_at = now()',
-            'rework_source = NULL',
-          );
-          break;
-        case TransitionAction.APPROVE:
-          set.push(
-            'approved_at = now()',
-            `actual_date = COALESCE(actual_date, $${params.push(today)}::date)`,
-          );
-          break;
-        case TransitionAction.SEND_TO_CLIENT:
-          set.push('sent_at = now()');
-          break;
-        case TransitionAction.CLIENT_APPROVE:
-          set.push('client_approved_at = now()');
-          break;
-        case TransitionAction.REJECT:
-        case TransitionAction.CLIENT_RETURN:
-          // Back to work on a new revision: the completion date is no longer valid.
-          set.push(
-            'revision = revision + 1',
-            `rework_source = $${params.push(res.reworkSource)}`,
-            'actual_date = NULL',
-            'approved_at = NULL',
-          );
-          break;
-        default:
-          break;
-      }
-      await manager.query(`UPDATE activities SET ${set.join(', ')} WHERE id = $1`, params);
-      await manager.query(
-        `INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, from_state, to_state, revision, action,
-                                      reason, rejection_category_id, data, created_by)
-         VALUES ($1, $2, $3, $4, 'STATE', $5, $6, $7, $8, $9, $10, $11, $12)`,
-        [
-          id,
-          row.project_id,
-          row.site_id,
-          row.partner_id,
-          row.state,
-          res.to,
-          row.revision,
-          dto.action,
-          dto.reason ?? null,
-          dto.rejectionCategoryId ?? null,
-          eventData(res.revisionIncrement ? row.revision + 1 : null, opts.source),
-          user.id,
-        ],
-      );
-      await this.reviews.record(manager, row, dto.action, dto, user.id);
-      await this.announce(manager, row, dto, user, outbox);
-      // Unblocks the next deliverable / refreshes the site stage.
-      await this.sync.syncSites(manager, [row.site_id], user.id);
+      const to = await this.applyStep(manager, row, dto.action, dto, user, outbox, opts.source);
       await this.audit.record(
         'activity.transition',
         'activity',
         id,
-        { action: dto.action, from: row.state, to: res.to, revision: row.revision },
+        { action: dto.action, from: row.state, to, revision: row.revision },
         manager,
       );
       return { id, action: dto.action, label: ACTION_LABEL[dto.action] };
@@ -701,17 +642,165 @@ export class ActivitiesService {
     return { ...result, activity: await this.get(id, user) };
   }
 
+  /**
+   * Admin moves the card to a later column of the board in the executor's place (the executor
+   * forgot): each step in between is recorded as a normal action marked ADMIN_MOVE, without the
+   * executor-side requirements (file, AI pre-review, input package, checklist). The executor gets
+   * one e-mail saying from where to where, and who moved it.
+   */
+  async move(id: string, dto: MoveActivityDto, user: ClsUser) {
+    const outbox: Outbox = [];
+    await withTransaction(this.ds, async (manager) => {
+      let row = await this.loadCard(id, user, manager, true);
+      if (row.state !== dto.expectedState)
+        throw new ConflictException(
+          CommonErrorCodes.STALE_STATE,
+          `Esta atividade mudou para "${STATE_LABEL[row.state]}" enquanto você olhava. Atualize a tela.`,
+          { state: row.state },
+        );
+      const from = row.state;
+      if (!availableMoves(contextOf(row), actorOf(user)).includes(dto.to))
+        throw new BusinessException(
+          CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+          movePath(from, dto.to) && !row.partner_id
+            ? 'Atribua um executor antes de mover esta tarefa.'
+            : `Não é possível mover de "${BOARD_LABEL[from]}" para "${BOARD_LABEL[dto.to]}".`,
+        );
+      const path = movePath(from, dto.to)!;
+      // Delivering (or Aguardando liberação → A fazer) needs the delivery released, as by hand.
+      if (!row.delivery_released_at && (!path.length || path.includes(TransitionAction.DELIVER))) {
+        await this.planning.release(manager, [id], user.id);
+        row = await this.loadCard(id, user, manager, true);
+      }
+      for (const action of movePath(row.state, dto.to) ?? []) {
+        await this.applyStep(manager, row, action, { override: true }, user, outbox, 'ADMIN_MOVE');
+        row = await this.loadCard(id, user, manager, true);
+      }
+      if (row.state !== dto.to)
+        throw new BusinessException(
+          CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+          `Não foi possível mover para "${BOARD_LABEL[dto.to]}".`,
+        );
+      await this.notifications.notifyPartner(
+        manager,
+        row.partner_id,
+        {
+          kind: 'MOVED',
+          title: `Tarefa movida para "${BOARD_LABEL[dto.to]}"`,
+          body: `${row.site_code} · ${row.deliverable_name} (${revisionLabel(row.revision)})\n${user.name}, da equipe Rollup, moveu esta tarefa de "${BOARD_LABEL[from]}" para "${BOARD_LABEL[dto.to]}".`,
+          link: `/parceiro/atividades/${row.id}`,
+        },
+        outbox,
+      );
+      await this.audit.record(
+        'activity.move',
+        'activity',
+        id,
+        { from, to: dto.to, path, revision: row.revision },
+        manager,
+      );
+    });
+    await this.notifications.flush(outbox);
+    return this.get(id, user);
+  }
+
+  /**
+   * One pipeline action on a locked card, with all its effects: dates, the STATE event, the
+   * review, the notices and the site sync. `override` (admin move) waives the executor-side
+   * requirements and replaces the per-step notices with the single e-mail of `move`.
+   */
+  private async applyStep(
+    manager: EntityManager,
+    row: CardRow,
+    action: TransitionAction,
+    dto: Omit<TransitionDto, 'action' | 'expectedState'> & { override?: boolean },
+    user: ClsUser,
+    outbox: Outbox,
+    source?: 'AI_REVIEW' | 'ADMIN_MOVE',
+  ) {
+    const id = row.id;
+    const res = evaluateTransition(action, contextOf(row), actorOf(user), dto);
+    if (!res.ok) throw new BusinessException(CommonErrorCodes[res.code], res.message);
+
+    const today = todaySaoPaulo();
+    const set: string[] = ['state = $2', 'updated_at = now()', 'updated_by = $3'];
+    const params: unknown[] = [id, res.to, user.id];
+    switch (action) {
+      case TransitionAction.START:
+        set.push('started_at = COALESCE(started_at, now())');
+        break;
+      case TransitionAction.DELIVER:
+        set.push(
+          'first_delivered_at = COALESCE(first_delivered_at, now())',
+          'last_delivered_at = now()',
+          'rework_source = NULL',
+        );
+        break;
+      case TransitionAction.APPROVE:
+        set.push(
+          'approved_at = now()',
+          `actual_date = COALESCE(actual_date, $${params.push(today)}::date)`,
+        );
+        break;
+      case TransitionAction.SEND_TO_CLIENT:
+        set.push('sent_at = now()');
+        break;
+      case TransitionAction.CLIENT_APPROVE:
+        set.push('client_approved_at = now()');
+        break;
+      case TransitionAction.REJECT:
+      case TransitionAction.CLIENT_RETURN:
+        // Back to work on a new revision: the completion date is no longer valid.
+        set.push(
+          'revision = revision + 1',
+          `rework_source = $${params.push(res.reworkSource)}`,
+          'actual_date = NULL',
+          'approved_at = NULL',
+        );
+        break;
+      default:
+        break;
+    }
+    await manager.query(`UPDATE activities SET ${set.join(', ')} WHERE id = $1`, params);
+    // Real clock: the steps of one admin move keep their order in the history.
+    await manager.query(
+      `INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, from_state, to_state, revision, action,
+                                    reason, rejection_category_id, data, created_by, created_at)
+       VALUES ($1, $2, $3, $4, 'STATE', $5, $6, $7, $8, $9, $10, $11, $12, clock_timestamp())`,
+      [
+        id,
+        row.project_id,
+        row.site_id,
+        row.partner_id,
+        row.state,
+        res.to,
+        row.revision,
+        action,
+        dto.reason ?? null,
+        dto.rejectionCategoryId ?? null,
+        eventData(res.revisionIncrement ? row.revision + 1 : null, source),
+        user.id,
+      ],
+    );
+    await this.reviews.record(manager, row, action, dto, user.id);
+    if (!dto.override) await this.announce(manager, row, action, dto, user, outbox);
+    // Unblocks the next deliverable / refreshes the site stage.
+    await this.sync.syncSites(manager, [row.site_id], user.id);
+    return res.to;
+  }
+
   /** Who hears about a transition: deliveries → admins; decisions → the partner (rework also by e-mail). */
   private async announce(
     manager: EntityManager,
     row: CardRow,
-    dto: TransitionDto,
+    action: TransitionAction,
+    dto: Pick<TransitionDto, 'reason'>,
     user: ClsUser,
     outbox: Outbox,
   ) {
     const what = `${row.site_code} · ${row.deliverable_name} (${revisionLabel(row.revision)})`;
     const partnerLink = `/parceiro/atividades/${row.id}`;
-    switch (dto.action) {
+    switch (action) {
       case TransitionAction.DELIVER:
         await this.notifications.notifyAdmins(
           manager,
@@ -733,7 +822,7 @@ export class ActivitiesService {
           {
             kind: 'REWORK',
             title:
-              dto.action === TransitionAction.REJECT
+              action === TransitionAction.REJECT
                 ? 'Entrega reprovada'
                 : 'Documento devolvido pelo cliente',
             body: `${what}: ${dto.reason ?? ''}\nEnvie a ${revisionLabel(row.revision + 1)}.`,
@@ -746,8 +835,7 @@ export class ActivitiesService {
       case TransitionAction.CLIENT_APPROVE:
         await this.notifications.notifyPartner(manager, row.partner_id, {
           kind: 'APPROVED',
-          title:
-            dto.action === TransitionAction.APPROVE ? 'Entrega aprovada' : 'Aprovado pelo cliente',
+          title: action === TransitionAction.APPROVE ? 'Entrega aprovada' : 'Aprovado pelo cliente',
           body: what,
           link: partnerLink,
         });

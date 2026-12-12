@@ -184,6 +184,16 @@ export class DeleteActivitiesDto {
   activityIds: string[];
 }
 
+/** Admin moves a card to a later column of the board in the executor's place. */
+export class MoveActivityDto {
+  @IsEnum(ActivityState)
+  to: ActivityState;
+
+  /** State the admin saw; a different current state means someone acted meanwhile (409). */
+  @IsEnum(ActivityState)
+  expectedState: ActivityState;
+}
+
 /** Cards returned at once by the board (filters narrow bigger projects). */
 export const BOARD_LIMIT = 3000;
 
