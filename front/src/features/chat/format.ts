@@ -18,6 +18,25 @@ export function isImage(name: string) {
   return ['png', 'jpg', 'jpeg'].includes(extensionOf(name));
 }
 
+const PASTED_IMAGE_EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg' };
+
+/**
+ * Files pasted into the field (Ctrl+V). A print comes from the clipboard as "image.png" (or with no
+ * extension): it gets a dated name ("print-20261212-170412.png") so several prints stay apart.
+ * A file copied from the file explorer keeps its own name.
+ */
+export function pastedFiles(files: ArrayLike<File>, now = new Date()): File[] {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return Array.from(files).map((file, i) => {
+    const ext = PASTED_IMAGE_EXT[file.type];
+    const generic = /^image\.(png|jpe?g)$/i.test(file.name) || !CHAT_EXTENSIONS.includes(extensionOf(file.name));
+    if (!ext || !generic) return file;
+    const name = `print-${stamp}${i > 0 ? `-${i + 1}` : ''}.${ext}`;
+    return new File([file], name, { type: file.type, lastModified: now.getTime() });
+  });
+}
+
 /** Why a picked file cannot go with the question (null: it can). */
 export function attachmentProblem(file: Pick<File, 'name' | 'size'>): string | null {
   const ext = extensionOf(file.name);

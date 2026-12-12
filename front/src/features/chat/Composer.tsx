@@ -1,13 +1,13 @@
 import { Box, CircularProgress, IconButton, InputBase } from '@mui/material';
 import { FileSpreadsheet, FileText, Paperclip, SendHorizontal, X } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
 
 import { uploadFile } from '@/features/activities/upload';
 import { errorMessage } from '@/shared/api/client';
 import { useToast } from '@/shared/ui/Toast';
 import { tokens } from '@/theme/tokens';
 
-import { attachmentProblem, CHAT_ACCEPT, CHAT_MAX_FILES, CHAT_TEXT_MAX, extensionOf, isImage } from './format';
+import { attachmentProblem, CHAT_ACCEPT, CHAT_MAX_FILES, CHAT_TEXT_MAX, extensionOf, isImage, pastedFiles } from './format';
 
 interface Pending {
   key: string;
@@ -54,10 +54,10 @@ export function Composer({
 
   const patch = (key: string, change: Partial<Pending>) => setFiles((list) => list.map((f) => (f.key === key ? { ...f, ...change } : f)));
 
-  const add = (picked: FileList | null) => {
+  const add = (picked: ArrayLike<File> | null) => {
     if (!picked?.length) return;
     const room = CHAT_MAX_FILES - files.length;
-    const chosen = [...picked];
+    const chosen = Array.from(picked);
     if (chosen.length > room) notify(`Até ${CHAT_MAX_FILES} anexos por mensagem.`, 'warning');
     for (const file of chosen.slice(0, Math.max(room, 0))) {
       const problem = attachmentProblem(file);
@@ -107,6 +107,14 @@ export function Composer({
     for (const f of files) if (f.preview) URL.revokeObjectURL(f.preview);
     setFiles([]);
     setText('');
+  };
+
+  // Ctrl+V with a print (or files copied from the explorer) attaches them; plain text pastes as usual.
+  const onPaste = (e: ClipboardEvent) => {
+    const pasted = e.clipboardData?.files;
+    if (!pasted?.length) return;
+    e.preventDefault();
+    add(pastedFiles(pasted));
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -194,7 +202,7 @@ export function Composer({
         />
         <IconButton
           aria-label="Anexar foto, PDF ou planilha"
-          title="Anexar foto, PDF ou planilha"
+          title="Anexar foto, PDF ou planilha (ou cole um print com Ctrl+V)"
           disabled={blocked || files.length >= CHAT_MAX_FILES}
           onClick={() => picker.current?.click()}
           sx={{ color: tokens.muted, mb: 0.25 }}
@@ -205,6 +213,7 @@ export function Composer({
           value={text}
           onChange={(e) => setText(e.target.value.slice(0, CHAT_TEXT_MAX))}
           onKeyDown={onKey}
+          onPaste={onPaste}
           placeholder={blocked ? 'Rollup Bot está respondendo…' : 'Escreva sua dúvida…'}
           disabled={blocked}
           multiline

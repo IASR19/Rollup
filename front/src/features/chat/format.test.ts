@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest';
 
-import { attachmentProblem, bubbleTime, canRetry, dayLabel, failureText, fileSize } from './format';
+import { attachmentProblem, bubbleTime, canRetry, dayLabel, failureText, fileSize, pastedFiles } from './format';
+
+describe('pastedFiles', () => {
+  const now = new Date(2026, 11, 12, 17, 4, 12);
+  it('names a clipboard print with the date, numbering the extra ones', () => {
+    const out = pastedFiles([new File(['a'], 'image.png', { type: 'image/png' }), new File(['b'], 'blob', { type: 'image/jpeg' })], now);
+    expect(out.map((f) => f.name)).toEqual(['print-20261212-170412.png', 'print-20261212-170412-2.jpg']);
+    expect(out[0].type).toBe('image/png');
+    expect(out[0].size).toBe(1);
+  });
+
+  it('keeps the name of a file copied from the explorer, and leaves other types to the check', () => {
+    const photo = new File(['a'], 'quadro.jpg', { type: 'image/jpeg' });
+    const sheet = new File(['a'], 'medicoes.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const webp = new File(['a'], 'image.webp', { type: 'image/webp' });
+    expect(pastedFiles([photo, sheet, webp], now)).toEqual([photo, sheet, webp]);
+  });
+});
 
 describe('attachmentProblem', () => {
   it('accepts prints, PDFs and spreadsheets', () => {
