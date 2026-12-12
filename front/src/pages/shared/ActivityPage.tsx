@@ -12,6 +12,7 @@ import { FileList, UploadBox } from '@/features/activities/FileList';
 import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
 import { activityKeys, useActivity } from '@/features/activities/queries';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
+import { EmailSignalButton } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityDetail, type ActivityHistoryItem, type FileItem, type TransitionAction } from '@/features/activities/types';
 import { useLookups } from '@/features/projects/queries';
 import { ScopeDetail } from '@/features/projects/ScopeDetail';
@@ -199,6 +200,11 @@ function ExecutorPanel({ activity }: { activity: ActivityDetail }) {
         <Box sx={{ fontSize: 14, fontWeight: activity.partner ? 700 : 400, color: activity.partner ? tokens.ink : tokens.muted }}>
           {activity.partner?.name ?? 'Ninguém atribuído ainda'}
         </Box>
+        {activity.partner && (
+          <Box>
+            <EmailSignalButton size="small" target={{ partnerId: activity.partner.id, activityIds: [activity.id] }} />
+          </Box>
+        )}
         {editable ? (
           <>
             <SelectInput

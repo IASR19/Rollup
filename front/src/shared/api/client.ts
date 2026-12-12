@@ -155,7 +155,9 @@ export async function download(path: string, query?: RequestOptions['query'], fi
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename ?? 'arquivo';
+  // Without a name from the caller, the one the API gave (Content-Disposition).
+  const given = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1];
+  a.download = filename ?? given ?? 'arquivo';
   document.body.appendChild(a);
   a.click();
   a.remove();

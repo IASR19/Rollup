@@ -1,0 +1,278 @@
+import { UserRole } from '../src/common/types/cls-user';
+import {
+  createPartner,
+  createProject,
+  http,
+  setupApp,
+  teardown,
+  TestContext,
+  userSession,
+} from './helpers';
+
+interface Card {
+  id: string;
+  site: { id: string; siteCode: string };
+}
+
+/** Controle de e-mail (superadmin) and "Sinalizar via e-mail" (admin), decision I109. */
+describe('Controle de e-mail (e2e)', () => {
+  let ctx: TestContext;
+  let otherAdmin: Awaited<ReturnType<typeof userSession>>;
+
+  beforeAll(async () => {
+    ctx = await setupApp();
+    otherAdmin = await userSession(ctx, UserRole.ADMIN);
+  });
+  afterAll(() => teardown(ctx));
+
+  const superAdmin = () => http(ctx.app, ctx.admin);
+  const admin = () => http(ctx.app, otherAdmin.session);
+
+  /** A project with two sites (all steps), the first site to `a`, the second to `b`. */
+  async function demand() {
+    const project = await createProject(ctx, { name: `Vivo Sirius ${Date.now()}` });
+    await superAdmin()
+      .post('/sites/import/commit')
+      .send({
+        projectId: project.id,
+        rows: [
+          {
+            line: 2,
+            clientCode: 'CE588624',
+            siteCode: 'CEIIP',
+            uf: 'CE',
+            name: 'INDEPENDÊNCIA',
+            city: 'Independência',
+          },
+          {
+            line: 3,
+            clientCode: 'CE588630',
+            siteCode: 'CEXXB',
+            uf: 'CE',
+            name: 'LINHA BASE',
+            city: 'Morada Nova',
+          },
+        ],
+      })
+      .expect(200);
+    const cards = (await superAdmin().get(`/activities?projectId=${project.id}`).expect(200)).body
+      .items as Card[];
+    const a = await createPartner(ctx, 'Executor A');
+    const b = await createPartner(ctx, 'Executor B');
+    const of = (code: string) => cards.filter((c) => c.site.siteCode === code).map((c) => c.id);
+    for (const [partner, ids] of [
+      [a, of('CEIIP')],
+      [b, of('CEXXB')],
+    ] as const)
+      await superAdmin()
+        .post('/activities/assign')
+        .send({ projectId: project.id, activityIds: ids, partnerId: partner.id })
+        .expect(200);
+    return { project, cards, a, b, of };
+  }
+
+  it('only the superadmin manages the templates; the default one shows until saved', async () => {
+    const project = await createProject(ctx);
+    for (const url of ['/email-templates', `/email-templates/${project.id}`])
+      expect((await admin().get(url)).status).toBe(403);
+    expect((await admin().put(`/email-templates/${project.id}`).send({})).status).toBe(403);
+
+    const list = await superAdmin().get('/email-templates').expect(200);
+    expect(list.body.items).toContainEqual({
+      id: project.id,
+      name: project.name,
+      active: true,
+      custom: false,
+    });
+    const fresh = await superAdmin().get(`/email-templates/${project.id}`).expect(200);
+    expect(fresh.body).toMatchObject({
+      custom: false,
+      subject: '[{projeto}] Demanda de {documento} - Site {site}',
+      cc: [],
+    });
+    expect(fresh.body.columns).toHaveLength(9);
+
+    const tpl = {
+      subject: '[Vivo Sirius] Demanda de {documento} - Site {site}',
+      body: 'Prezado {executor},\n{tabela}',
+      cc: ['Time1@Exemplo.test', 'time2@exemplo.test', 'time1@exemplo.test'],
+      columns: ['SIGLA', 'CLIENT_CODE', 'DEADLINE'],
+    };
+    const saved = await superAdmin().put(`/email-templates/${project.id}`).send(tpl).expect(200);
+    expect(saved.body).toMatchObject({
+      custom: true,
+      cc: ['time1@exemplo.test', 'time2@exemplo.test'],
+      columns: tpl.columns,
+    });
+    // Saving again updates the same template.
+    await superAdmin()
+      .put(`/email-templates/${project.id}`)
+      .send({ ...tpl, subject: 'Outro' })
+      .expect(200);
+    expect((await superAdmin().get(`/email-templates/${project.id}`)).body.subject).toBe('Outro');
+
+    for (const bad of [
+      { ...tpl, cc: ['não é e-mail'] },
+      { ...tpl, columns: ['NOPE'] },
+      { ...tpl, columns: ['SIGLA', 'SIGLA'] },
+      { ...tpl, columns: [] },
+      { ...tpl, subject: '' },
+    ])
+      expect((await superAdmin().put(`/email-templates/${project.id}`).send(bad)).status).toBe(400);
+    expect(
+      (await superAdmin().get('/email-templates/00000000-0000-4000-8000-000000000000')).status,
+    ).toBe(404);
+  });
+
+  it("builds one executor's demand, never another's, with the team in copy", async () => {
+    const { project, cards, a, b, of } = await demand();
+    const login = await userSession(ctx, UserRole.PARTNER, a.id);
+    await superAdmin()
+      .put(`/email-templates/${project.id}`)
+      .send({
+        subject: '[Vivo Sirius] Demanda de {documento} - Site {site}',
+        body: 'Olá, {executor}.\n{tabela}',
+        cc: ['time@exemplo.test'],
+        columns: ['SIGLA', 'CLIENT_CODE', 'CITY_UF', 'DOCUMENT'],
+      })
+      .expect(200);
+
+    // Every task of the project asked for, only A's come out.
+    const all = cards.map((c) => c.id).join(',');
+    const res = await admin()
+      .get(`/email-signal/preview?partnerId=${a.id}&activityIds=${all}`)
+      .expect(200);
+    expect(res.body).toMatchObject({
+      to: [login.email],
+      cc: ['time@exemplo.test'],
+      subject: `[Vivo Sirius] Demanda de ${project.pipeline.map((p) => p.name).join(' e ')} - Site CE588624`,
+      count: of('CEIIP').length,
+      executor: 'Executor A',
+      missingRecipient: false,
+    });
+    expect(res.body.html).toContain('>Independência/CE<');
+    expect(res.body.html).not.toContain('CEXXB');
+
+    // B has no login: nobody in "Para", the screen warns.
+    const bRes = await admin()
+      .get(
+        `/email-signal/preview?partnerId=${b.id}&siteIds=${cards.map((c) => c.site.id).join(',')}`,
+      )
+      .expect(200);
+    expect(bRes.body).toMatchObject({ to: [], missingRecipient: true, count: of('CEXXB').length });
+    expect(bRes.body.html).toContain('CEXXB');
+    expect(bRes.body.html).not.toContain('CEIIP');
+
+    // One step only, on the site list.
+    const step = project.pipeline[0].id;
+    const one = await admin()
+      .get(
+        `/email-signal/preview?partnerId=${b.id}&siteIds=${cards[0].site.id},${cards.at(-1)!.site.id}&projectDeliverableId=${step}`,
+      )
+      .expect(200);
+    expect(one.body.count).toBe(1);
+
+    const eml = await admin()
+      .get(`/email-signal/eml?partnerId=${a.id}&activityIds=${of('CEIIP').join(',')}`)
+      .buffer(true)
+      .parse((r, cb) => {
+        let data = '';
+        r.on('data', (c: Buffer) => (data += c.toString()));
+        r.on('end', () => cb(null, data));
+      })
+      .expect(200);
+    expect(eml.headers['content-type']).toContain('message/rfc822');
+    expect(eml.headers['content-disposition']).toBe('attachment; filename="CE588624.eml"');
+    expect(eml.headers['cache-control']).toBe('no-store');
+    expect(eml.body).toContain('X-Unsent: 1');
+    expect(eml.body).toContain(`To: ${login.email}`);
+    expect(eml.body).toContain('Cc: time@exemplo.test');
+  });
+
+  it('names a confidential project by its nickname and leaves finished work out by site', async () => {
+    const project = await createProject(ctx, { confidential: true, nickname: 'Projeto Aurora' });
+    await superAdmin()
+      .post('/sites/import/commit')
+      .send({
+        projectId: project.id,
+        rows: [{ line: 2, clientCode: 'CF-1', siteCode: 'CF001', uf: 'SP' }],
+      })
+      .expect(200);
+    const cards = (await superAdmin().get(`/activities?projectId=${project.id}`).expect(200)).body
+      .items as Card[];
+    const executor = await createPartner(ctx, 'Executor C');
+    await superAdmin()
+      .post('/activities/assign')
+      .send({ projectId: project.id, activityIds: cards.map((c) => c.id), partnerId: executor.id })
+      .expect(200);
+
+    const byTask = await admin()
+      .get(
+        `/email-signal/preview?partnerId=${executor.id}&activityIds=${cards.map((c) => c.id).join(',')}`,
+      )
+      .expect(200);
+    expect(byTask.body.subject).toBe(
+      `[Projeto Aurora] Demanda de ${project.pipeline.map((p) => p.name).join(' e ')} - Site CF-1`,
+    );
+    expect(byTask.body.subject).not.toContain(project.name);
+
+    // One step is not part of this site anymore: the e-mail by site leaves it out.
+    await superAdmin()
+      .put(`/activities/${cards[0].id}/flow`)
+      .send({ status: 'NOT_APPLICABLE' })
+      .expect(200);
+    const bySite = await admin()
+      .get(`/email-signal/preview?partnerId=${executor.id}&siteIds=${cards[0].site.id}`)
+      .expect(200);
+    expect(bySite.body.count).toBe(cards.length - 1);
+    // The task itself can still be signalled on its own.
+    const one = await admin()
+      .get(`/email-signal/preview?partnerId=${executor.id}&activityIds=${cards[0].id}`)
+      .expect(200);
+    expect(one.body.count).toBe(1);
+  });
+
+  it('refuses what is not one demand, and the PMO', async () => {
+    const { cards, a, of } = await demand();
+    const other = await demand();
+    const mixed = [...of('CEIIP'), ...other.of('CEIIP')];
+    // Two projects: same executor in both.
+    await superAdmin()
+      .post('/activities/assign')
+      .send({ projectId: other.project.id, activityIds: other.of('CEIIP'), partnerId: a.id })
+      .expect(200);
+    expect(
+      (await admin().get(`/email-signal/preview?partnerId=${a.id}&activityIds=${mixed.join(',')}`))
+        .status,
+    ).toBe(400);
+    // Nothing of this executor among the tasks.
+    expect(
+      (
+        await admin().get(
+          `/email-signal/preview?partnerId=${a.id}&activityIds=${of('CEXXB').join(',')}`,
+        )
+      ).status,
+    ).toBe(404);
+    // Tasks and sites, or neither.
+    const ids = cards.map((c) => c.id).join(',');
+    expect(
+      (
+        await admin().get(
+          `/email-signal/preview?partnerId=${a.id}&activityIds=${ids}&siteIds=${cards[0].site.id}`,
+        )
+      ).status,
+    ).toBe(400);
+    expect((await admin().get(`/email-signal/preview?partnerId=${a.id}`)).status).toBe(400);
+
+    const pmo = await userSession(ctx, UserRole.PMO);
+    for (const path of ['preview', 'eml'])
+      expect(
+        (
+          await http(ctx.app, pmo.session).get(
+            `/email-signal/${path}?partnerId=${a.id}&activityIds=${ids}`,
+          )
+        ).status,
+      ).toBe(403);
+    expect((await http(ctx.app, pmo.session).get('/email-templates')).status).toBe(403);
+  });
+});

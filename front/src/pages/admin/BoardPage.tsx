@@ -21,6 +21,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useArea } from '@/context/area';
 import { activityKeys, useBoard, useTransition } from '@/features/activities/queries';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
+import { AssignedNote } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityCard, actionForMove, NEEDS_REASON, targetState, type TransitionAction } from '@/features/activities/types';
 import { useLookups, useProject } from '@/features/projects/queries';
 import { type ActivityState, revisionLabel, STATE_LABEL, STATE_ORDER, STATE_TONE } from '@/features/projects/types';
@@ -262,6 +263,8 @@ export default function BoardPage() {
   // Assignment by selection (tasks first, people later): null = not selecting.
   const [selection, setSelection] = useState<Set<string> | null>(null);
   const [assignTo, setAssignTo] = useState('');
+  // The last assignment by selection: offers "Sinalizar via e-mail" to that executor.
+  const [assigned, setAssigned] = useState<{ partnerId: string; name: string; activityIds: string[] } | null>(null);
   const qc = useQueryClient();
   const assign = useMutation({
     mutationFn: (partnerId: string | null) => api.post<{ updated: number; skipped: number }>('/activities/assign', { projectId, activityIds: [...(selection ?? [])], partnerId }),
@@ -269,6 +272,7 @@ export default function BoardPage() {
       const name = lookups.data?.partners?.find((p) => p.id === partnerId)?.name;
       const n = res.updated === 1 ? '1 tarefa' : `${formatInt(res.updated)} tarefas`;
       toast(partnerId ? `${n} atribuída(s) a ${name ?? 'executor'}.` : `Executor removido de ${n}.`);
+      setAssigned(partnerId && res.updated ? { partnerId, name: name ?? 'o executor', activityIds: [...(selection ?? [])] } : null);
       setSelection(null);
       setAssignTo('');
       void qc.invalidateQueries({ queryKey: activityKeys.all });
@@ -454,6 +458,13 @@ export default function BoardPage() {
         <ErrorBlock error={board.error} onRetry={() => board.refetch()} />
       ) : (
         <>
+          {assigned && !selection && (
+            <AssignedNote
+              name={assigned.name}
+              target={{ partnerId: assigned.partnerId, activityIds: assigned.activityIds }}
+              onDismiss={() => setAssigned(null)}
+            />
+          )}
           <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', mb: 1.5, minHeight: 40 }}>
             {selection ? (
               <Panel sx={{ display: 'flex', gap: 1.25, alignItems: 'center', flexWrap: 'wrap', px: 1.5, py: 1, width: '100%' }}>

@@ -5,6 +5,7 @@ import {
   ChartColumnBig,
   Columns3,
   Cpu,
+  Mail,
   FolderKanban,
   FolderOpen,
   Gauge,
@@ -108,6 +109,11 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
           icon: <Cpu {...iconProps} />,
         },
         {
+          to: '/admin/email',
+          label: 'Controle de e-mail',
+          icon: <Mail {...iconProps} />,
+        },
+        {
           to: '/admin/cadastros',
           label: 'Cadastros',
           icon: <SlidersHorizontal {...iconProps} />,
@@ -147,11 +153,13 @@ const NAV: Record<Role, { title: string; items: NavItem[] }[]> = {
 };
 // The PMO reads the admin pages under /pmo, all but Financeiro and Gestão de IA (no money for the
 // PMO) and the Rollup Bot (admins and executors only).
-const NOT_FOR_PMO = ['/admin/financeiro', '/admin/ia', '/admin/chat'];
+const NOT_FOR_PMO = ['/admin/financeiro', '/admin/ia', '/admin/email', '/admin/chat'];
 NAV.PMO = NAV.ADMIN.map((group) => ({
   title: group.title === 'Administração' ? 'Consulta' : group.title,
   items: group.items.filter((item) => !NOT_FOR_PMO.includes(item.to)).map((item) => ({ ...item, to: item.to.replace(/^\/admin/, '/pmo') })),
 }));
+
+const SUPER_ADMIN_ONLY = ['/admin/ia', '/admin/email'];
 
 const isChat = (to: string) => to.endsWith('/chat');
 
@@ -164,10 +172,10 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const unread = useChatUnread(user?.role === 'ADMIN' || user?.role === 'PARTNER');
   const unseen = unread.data?.count ?? 0;
   if (!user) return null;
-  // Gestão de IA is the superadmin's alone.
+  // Gestão de IA and Controle de e-mail are the superadmin's alone.
   const groups = user.superAdmin
     ? NAV[user.role]
-    : NAV[user.role].map((g) => ({ ...g, items: g.items.filter((item) => item.to !== '/admin/ia') }));
+    : NAV[user.role].map((g) => ({ ...g, items: g.items.filter((item) => !SUPER_ADMIN_ONLY.includes(item.to)) }));
 
   return (
     <Box

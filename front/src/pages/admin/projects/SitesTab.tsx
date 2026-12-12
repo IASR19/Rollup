@@ -5,6 +5,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 
 import { useArea } from '@/context/area';
+import type { SignalTarget } from '@/features/email-signal/api';
+import { AssignedNote } from '@/features/email-signal/EmailSignalDialog';
 import { ExecutiveProjectMark } from '@/features/pmo/ExecutiveProjectMark';
 import { EXECUTIVE_LABEL, EXECUTIVE_STATUSES } from '@/features/pmo/types';
 import { useLookups, useScopes } from '@/features/projects/queries';
@@ -108,6 +110,11 @@ export function ActivityCell({ activity }: { activity?: SiteActivity }) {
 
 type BulkKind = 'SET_TARGET' | 'ASSIGN_PARTNER' | 'SET_DATES' | 'SET_FLOW' | 'RELEASE_DELIVERY' | 'PACKAGE_READY' | 'PACKAGE_NOT_READY' | 'DELETE';
 
+interface Assigned {
+  name: string;
+  target: SignalTarget;
+}
+
 function BulkDialog({
   kind,
   projectId,
@@ -123,7 +130,8 @@ function BulkDialog({
   pipeline: PipelineItem[];
   targets: { id: string; month: string }[];
   onClose: () => void;
-  onDone: () => void;
+  /** `assigned`: the executor just given these sites (offers the e-mail of the demand). */
+  onDone: (assigned?: Assigned) => void;
 }) {
   const toast = useToast();
   const lookups = useLookups();
@@ -164,7 +172,8 @@ function BulkDialog({
       const why = kind === 'SET_FLOW' ? 'já tiveram entrega ou já estavam assim' : kind === 'RELEASE_DELIVERY' ? 'já liberados ou já entregues' : 'já em produção ou entregues';
       const skipped = res.skipped ? ` ${plural(res.skipped, 'item ficou de fora', 'itens ficaram de fora')} (${why}).` : '';
       toast(`${plural(res.updated, 'registro atualizado', 'registros atualizados')}.${skipped}`);
-      onDone();
+      const to = kind === 'ASSIGN_PARTNER' && partnerId !== 'none' && res.updated ? lookups.data?.partners?.find((p) => p.id === partnerId) : undefined;
+      onDone(to ? { name: to.name, target: { partnerId: to.id, siteIds, projectDeliverableId: deliverable || null } } : undefined);
     },
   });
 
@@ -307,6 +316,7 @@ export default function SitesTab() {
   const scopes = useScopes();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulk, setBulk] = useState<BulkKind | null>(null);
+  const [assigned, setAssigned] = useState<Assigned | null>(null);
   const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState(params.get('search') ?? '');
 
@@ -567,6 +577,7 @@ export default function SitesTab() {
         )}
       </Panel>
 
+      {canEdit && assigned && <AssignedNote name={assigned.name} target={assigned.target} onDismiss={() => setAssigned(null)} />}
       {/* Selection, bulk actions and imports change the project: not for the PMO (read-only). */}
       {canEdit && (
         <Box
@@ -701,7 +712,12 @@ export default function SitesTab() {
       )}
 
       {bulk && (
-        <BulkDialog kind={bulk} projectId={project.id} siteIds={[...selected]} pipeline={pipeline} targets={targets} onClose={() => setBulk(null)} onDone={() => void refresh()} />
+        <BulkDialog kind={bulk} projectId={project.id} siteIds={[...selected]} pipeline={pipeline} targets={targets} onClose={() => setBulk(null)}
+          onDone={(a) => {
+            setAssigned(a ?? null);
+            void refresh();
+          }}
+        />
       )}
       {creating && <SiteFormDialog project={project} onClose={() => setCreating(false)} />}
     </>

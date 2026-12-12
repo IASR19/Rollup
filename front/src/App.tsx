@@ -25,6 +25,7 @@ const BoardPage = lazy(() => import('@/pages/admin/BoardPage'));
 const ActivityPage = lazy(() => import('@/pages/shared/ActivityPage'));
 const FinancePage = lazy(() => import('@/pages/admin/FinancePage'));
 const AiAdminPage = lazy(() => import('@/pages/admin/ai/AiAdminPage'));
+const EmailControlPage = lazy(() => import('@/pages/admin/EmailControlPage'));
 const ChatPage = lazy(() => import('@/pages/shared/ChatPage'));
 const DocsPage = lazy(() => import('@/pages/shared/DocsPage'));
 const PmoPage = lazy(() => import('@/pages/admin/PmoPage'));
@@ -54,6 +55,7 @@ export function App() {
             <Route path="financeiro" element={<FinancePage />} />
             <Route element={<RequireRole roles={['ADMIN']} superAdmin />}>
               <Route path="ia" element={<AiAdminPage />} />
+              <Route path="email" element={<EmailControlPage />} />
             </Route>
             <Route path="pmo" element={<PmoPage />} />
             <Route path="chat" element={<ChatPage />} />

@@ -6,6 +6,7 @@ import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 
 import { useArea } from '@/context/area';
 import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
+import { EmailSignalButton } from '@/features/email-signal/EmailSignalDialog';
 import { PmoSitePanel } from '@/features/pmo/PmoSitePanel';
 import { ScopeDetail } from '@/features/projects/ScopeDetail';
 import { useLookups } from '@/features/projects/queries';
@@ -118,6 +119,11 @@ function StepFlow({ siteId, a, partners }: { siteId: string; a: SiteActivity; pa
         <Button size="small" variant="outline" startIcon={<Unlock size={14} />} disabled={release.isPending} onClick={() => release.mutate()} sx={{ mb: 0.25 }}>
           Liberar entrega
         </Button>
+      )}
+      {a.partner && (
+        <Box sx={{ mb: 0.25 }}>
+          <EmailSignalButton size="small" target={{ partnerId: a.partner.id, activityIds: [a.id] }} />
+        </Box>
       )}
     </Box>
   );

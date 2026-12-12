@@ -21,6 +21,7 @@ import { AuxDocsModule } from './modules/aux-docs/aux-docs.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { ChatModule } from './modules/chat/chat.module';
 import { CronModule } from './modules/cron/cron.module';
+import { EmailSignalModule } from './modules/email-signal/email-signal.module';
 import { FilesModule } from './modules/files/files.module';
 import { FinanceModule } from './modules/finance/finance.module';
 import { IssuesModule } from './modules/issues/issues.module';
@@ -75,6 +76,7 @@ import { UsersModule } from './modules/users/users.module';
     AiReviewsModule,
     ChatModule,
     AiAdminModule,
+    EmailSignalModule,
     ActivitiesModule,
     IssuesModule,
   ],
