@@ -4,10 +4,12 @@ import { BaseEntity } from '../../../common/entities/base.entity';
 import { Project } from '../../projects/entities/project.entities';
 import { User } from '../../users/entities/user.entity';
 
-/** A person's Rollup Bot conversation about one project (one per person and project). */
+/**
+ * A person's Rollup Bot conversation (session) about one project. A person may keep several per
+ * project: each one is answered with its own history only.
+ */
 @Entity('chat_conversations')
-@Index('UQ_chat_conversations_user_project', ['userId', 'projectId'], {
-  unique: true,
+@Index('IDX_chat_conversations_user_project', ['userId', 'projectId', 'createdAt'], {
   where: 'deleted_at IS NULL',
 })
 export class ChatConversation extends BaseEntity {

@@ -15,7 +15,12 @@ import { Permission } from '../../common/auth/permissions';
 import { ClsUser } from '../../common/types/cls-user';
 import { CurrentUser, RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { ChatService } from './chat.service';
-import { ChatMessagesQuery, SelectChatProjectDto, SendChatMessageDto } from './dto/chat.dto';
+import {
+  ChatMessagesQuery,
+  ChatReadQuery,
+  SelectChatProjectDto,
+  SendChatMessageDto,
+} from './dto/chat.dto';
 
 /** Rollup Bot (admins and executors). Every route only reaches the caller's own conversations. */
 @ApiTags('chat')
@@ -34,6 +39,15 @@ export class ChatController {
   @Put('project')
   selectProject(@Body() dto: SelectChatProjectDto, @CurrentUser() user: ClsUser) {
     return this.chat.selectProject(user, dto.projectId);
+  }
+
+  /** The person's conversations (sessions) about the project, newest activity first. */
+  @Get('projects/:projectId/conversations')
+  conversations(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.chat.conversations(user, projectId);
   }
 
   @Get('projects/:projectId/messages')
@@ -56,8 +70,12 @@ export class ChatController {
 
   @Post('projects/:projectId/read')
   @HttpCode(204)
-  async read(@Param('projectId', ParseUUIDPipe) projectId: string, @CurrentUser() user: ClsUser) {
-    await this.chat.markRead(user, projectId);
+  async read(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Query() q: ChatReadQuery,
+    @CurrentUser() user: ClsUser,
+  ) {
+    await this.chat.markRead(user, projectId, q.conversationId);
   }
 
   @Post('messages/:id/retry')

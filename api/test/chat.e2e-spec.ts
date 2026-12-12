@@ -226,6 +226,96 @@ describe('Rollup Bot chat (e2e)', () => {
     }
   });
 
+  it('keeps separate conversations (sessions) per project, each with its own history', async () => {
+    const { me, project } = await scenario('CHF');
+    const conversations = async () =>
+      (await me.get(`/chat/projects/${project.id}/conversations`).expect(200)).body.items as {
+        id: string;
+        title: string;
+        pending: boolean;
+        unread: boolean;
+      }[];
+    // The daily limit comes with the list, so a conversation not sent yet can show it.
+    expect((await me.get(`/chat/projects/${project.id}/conversations`).expect(200)).body).toEqual({
+      items: [],
+      dailyLimit: expect.any(Number),
+      usedToday: 0,
+    });
+    expect((await me.get(`/chat/projects/${project.id}/messages`).expect(200)).body).toMatchObject({
+      conversationId: null,
+      messages: [],
+    });
+
+    const first = await me
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: 'Qual disjuntor\n uso na UPEU?' })
+      .expect(201);
+    const a = first.body.conversationId as string;
+    expect(a).toEqual(expect.any(String));
+
+    // A new conversation does not wait for the other one's answer and starts without its history.
+    const other = await me
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: 'O bloco de alarmes é padrão?', newConversation: true })
+      .expect(201);
+    const b = other.body.conversationId as string;
+    expect(b).not.toBe(a);
+    const inB = await me
+      .get(`/chat/projects/${project.id}/messages?conversationId=${b}`)
+      .expect(200);
+    expect(inB.body).toMatchObject({ conversationId: b, pending: true });
+    expect(inB.body.messages.map((m: { text: string }) => m.text)).toEqual([
+      'O bloco de alarmes é padrão?',
+    ]);
+    // Without a conversation id: the most recent one.
+    expect(
+      (await me.get(`/chat/projects/${project.id}/messages`).expect(200)).body.conversationId,
+    ).toBe(b);
+
+    // Continuing the first one goes into it (and still waits for its own pending question).
+    await me
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: 'E o de 32 A?', conversationId: a })
+      .expect(409);
+    await sql(`UPDATE chat_messages SET status = 'DONE' WHERE id = $1`, [first.body.id]);
+    await sql(
+      `INSERT INTO chat_messages (conversation_id, role, text, reply_to_id) VALUES ($1, 'BOT', 'Pelas premissas…', $2)`,
+      [a, first.body.id],
+    );
+    const followUp = await me
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: 'E o de 32 A?', conversationId: a })
+      .expect(201);
+    expect(followUp.body.conversationId).toBe(a);
+
+    const list = await conversations();
+    expect(
+      (await me.get(`/chat/projects/${project.id}/conversations`).expect(200)).body.usedToday,
+    ).toBe(3);
+    expect(list.map((c) => c.id)).toEqual([a, b]);
+    expect(list[0]).toMatchObject({
+      title: 'Qual disjuntor uso na UPEU?',
+      pending: true,
+      unread: true,
+    });
+    expect(list[1]).toMatchObject({ title: 'O bloco de alarmes é padrão?', unread: false });
+
+    // Reading one conversation clears only its mark.
+    await me.post(`/chat/projects/${project.id}/read?conversationId=${a}`).expect(204);
+    expect((await conversations())[0].unread).toBe(false);
+
+    // Nobody else reaches the conversation, not even through another project.
+    const admin = http(ctx.app, ctx.admin);
+    await admin.get(`/chat/projects/${project.id}/messages?conversationId=${a}`).expect(404);
+    await admin
+      .post(`/chat/projects/${project.id}/messages`)
+      .send({ text: 'Entrando', conversationId: a })
+      .expect(404);
+    expect(
+      (await admin.get(`/chat/projects/${project.id}/conversations`).expect(200)).body.items,
+    ).toEqual([]);
+  });
+
   it('fails a question waiting too long on read, marks new answers and counts them for the AI management', async () => {
     const { me, exec, project } = await scenario('CHE');
     const q = await me

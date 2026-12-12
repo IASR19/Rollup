@@ -1,12 +1,12 @@
-import { Box, ButtonBase, Menu, MenuItem } from '@mui/material';
-import { ChevronDown, FolderOpen } from 'lucide-react';
+import { Box, ButtonBase, Drawer, IconButton, Menu, MenuItem, type Theme, useMediaQuery } from '@mui/material';
+import { ChevronDown, FolderOpen, History, SquarePen } from 'lucide-react';
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { BOT_AVATAR, BotNotice, DayChip, FailedBubble, MessageBubble, TypingBubble } from '@/features/chat/ChatBubbles';
 import { Composer } from '@/features/chat/Composer';
-import { dayLabel } from '@/features/chat/format';
-import { flatten, useChatActions, useChatConversation, useChatProjects, useSelectChatProject } from '@/features/chat/queries';
-import type { ChatMessage, ChatProject } from '@/features/chat/types';
+import { bubbleTime, dayLabel } from '@/features/chat/format';
+import { flatten, useChatActions, useChatConversation, useChatConversations, useChatProjects, useSelectChatProject } from '@/features/chat/queries';
+import type { ChatConversationSummary, ChatMessage, ChatProject } from '@/features/chat/types';
 import { errorMessage } from '@/shared/api/client';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
@@ -32,7 +32,7 @@ function Avatar({ size }: { size: number }) {
   );
 }
 
-/** Rollup Bot: one conversation per person and project, WhatsApp-like. */
+/** Rollup Bot: conversations (sessions) per person and project, WhatsApp-like. */
 export default function ChatPage() {
   const projects = useChatProjects();
   const select = useSelectChatProject();
@@ -202,9 +202,196 @@ function ProjectSwitch({ project, projects, onSwitch }: { project: ChatProject; 
   );
 }
 
+/** The sessions of the project: "Nova conversa" and the list, newest activity first. */
+function ConversationList({ items, selected, onPick, onNew }: { items: ChatConversationSummary[]; selected: string | null; onPick: (id: string) => void; onNew: () => void }) {
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+      <Box sx={{ p: 1.25, borderBottom: `1px solid ${tokens.line}` }}>
+        <ButtonBase
+          onClick={onNew}
+          disabled={selected === null}
+          sx={{
+            width: '100%',
+            justifyContent: 'flex-start',
+            gap: 1,
+            px: 1.5,
+            height: 40,
+            borderRadius: `${tokens.radiusSm}px`,
+            border: `1px solid ${tokens.line}`,
+            background: tokens.white,
+            fontFamily: tokens.fontDisplay,
+            fontWeight: 700,
+            fontSize: 14,
+            color: tokens.ink,
+            '&:hover': { borderColor: tokens.primary, color: tokens.primary },
+            '&.Mui-disabled': { color: tokens.subtle },
+          }}
+        >
+          <SquarePen size={17} /> Nova conversa
+        </ButtonBase>
+      </Box>
+      <Box component="nav" aria-label="Conversas" sx={{ flex: 1, overflowY: 'auto', p: 0.75, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+        {selected === null && <ListItem title="Nova conversa" sub="ainda sem perguntas" active onClick={() => undefined} />}
+        {items.map((c) => (
+          <ListItem
+            key={c.id}
+            title={c.title}
+            sub={c.pending ? 'respondendo…' : bubbleTime(c.lastMessageAt)}
+            active={c.id === selected}
+            unread={c.unread && c.id !== selected}
+            onClick={() => onPick(c.id)}
+          />
+        ))}
+        {!items.length && selected !== null && <Box sx={{ fontSize: 13, color: tokens.muted, px: 1.25, py: 1 }}>Nenhuma conversa ainda.</Box>}
+      </Box>
+    </Box>
+  );
+}
+
+function ListItem({ title, sub, active, unread, onClick }: { title: string; sub: string; active: boolean; unread?: boolean; onClick: () => void }) {
+  return (
+    <ButtonBase
+      onClick={onClick}
+      aria-current={active ? 'true' : undefined}
+      sx={{
+        width: '100%',
+        flexDirection: 'column',
+        alignItems: 'stretch',
+        textAlign: 'left',
+        px: 1.25,
+        py: 1,
+        borderRadius: `${tokens.radiusSm}px`,
+        background: active ? tokens.highlight : 'transparent',
+        '&:hover': { background: active ? tokens.highlight : tokens.soft },
+      }}
+    >
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+        <Box
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: 13.5,
+            fontWeight: active || unread ? 700 : 500,
+            color: tokens.ink,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {title}
+        </Box>
+        {unread && <Box aria-label="nova resposta" sx={{ width: 8, height: 8, borderRadius: '50%', background: tokens.primary, flexShrink: 0 }} />}
+      </Box>
+      <Box sx={{ fontSize: 11.5, color: tokens.muted, mt: 0.25 }}>{sub}</Box>
+    </ButtonBase>
+  );
+}
+
+/**
+ * The chat of one project: the sessions on the side (a drawer on small screens) and the chosen
+ * one. Opens on the most recent session; "Nova conversa" starts one without the others' history,
+ * created by its first question.
+ */
 function Conversation({ project, projects, onSwitch }: { project: ChatProject; projects: ChatProject[]; onSwitch: (id: string) => void }) {
-  const conversation = useChatConversation(project.id);
-  const actions = useChatActions(project.id);
+  const list = useChatConversations(project.id);
+  /** undefined: the most recent session; null: a new one not sent yet. */
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
+  const [drawer, setDrawer] = useState(false);
+  const wide = useMediaQuery((t: Theme) => t.breakpoints.up('md'));
+  const items = list.data?.items;
+  const selected = chosen === undefined ? (items?.[0]?.id ?? null) : chosen;
+  // Pins the session it opened on: an answer arriving in another one reorders the list, and the
+  // screen must not jump to it.
+  useEffect(() => {
+    if (chosen === undefined && items) setChosen(items[0]?.id ?? null);
+  }, [chosen, items]);
+
+  if (list.isLoading)
+    return (
+      <>
+        <Header subtitle={project.name} />
+        <LoadingBlock />
+      </>
+    );
+  if (list.isError)
+    return (
+      <>
+        <Header subtitle={project.name} />
+        <ErrorBlock error={list.error} onRetry={() => void list.refetch()} />
+      </>
+    );
+
+  const pick = (id: string | null) => {
+    setChosen(id);
+    setDrawer(false);
+  };
+  const premises = project.premises === 1 ? '1 arquivo de premissas' : `${project.premises} arquivos de premissas`;
+  const typing = (items ?? []).some((c) => c.id === selected && c.pending);
+  const sessions = <ConversationList items={items ?? []} selected={selected} onPick={pick} onNew={() => pick(null)} />;
+  const unreadElsewhere = (items ?? []).some((c) => c.unread && c.id !== selected);
+  return (
+    <>
+      <Header
+        subtitle={typing ? 'digitando…' : premises}
+        action={
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            {!wide && (
+              <>
+                <IconButton
+                  aria-label="Nova conversa"
+                  title="Nova conversa"
+                  disabled={selected === null}
+                  onClick={() => pick(null)}
+                  sx={{ color: '#FFFFFF', '&.Mui-disabled': { color: 'rgba(255,255,255,.35)' } }}
+                >
+                  <SquarePen size={19} />
+                </IconButton>
+                <IconButton aria-label="Conversas" title="Conversas" onClick={() => setDrawer(true)} sx={{ color: '#FFFFFF', position: 'relative' }}>
+                  <History size={19} />
+                  {unreadElsewhere && <Box sx={{ position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: '50%', background: tokens.accent }} />}
+                </IconButton>
+              </>
+            )}
+            <ProjectSwitch project={project} projects={projects} onSwitch={onSwitch} />
+          </Box>
+        }
+      />
+      <Box sx={{ flex: 1, minHeight: 0, display: 'flex' }}>
+        {wide && <Box sx={{ width: 264, flexShrink: 0, borderRight: `1px solid ${tokens.line}`, background: tokens.soft }}>{sessions}</Box>}
+        <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          <Session
+            key={selected ?? 'new'}
+            project={project}
+            conversationId={selected}
+            limit={list.data ? { dailyLimit: list.data.dailyLimit, usedToday: list.data.usedToday } : undefined}
+            onCreated={(id) => setChosen(id)}
+          />
+        </Box>
+      </Box>
+      {!wide && (
+        <Drawer anchor="left" open={drawer} onClose={() => setDrawer(false)} PaperProps={{ sx: { width: 'min(320px, 86vw)', background: tokens.soft } }}>
+          {sessions}
+        </Drawer>
+      )}
+    </>
+  );
+}
+
+/** One session: its messages and the field to ask. */
+/** `limit`: the person's daily count from the session list (a new conversation has no page of its own). */
+function Session({
+  project,
+  conversationId,
+  limit,
+  onCreated,
+}: {
+  project: ChatProject;
+  conversationId: string | null;
+  limit?: { dailyLimit: number; usedToday: number };
+  onCreated: (id: string) => void;
+}) {
+  const conversation = useChatConversation(project.id, conversationId);
+  const actions = useChatActions(project.id, conversationId);
   const notify = useToast();
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -212,7 +399,8 @@ function Conversation({ project, projects, onSwitch }: { project: ChatProject; p
   const messages = useMemo(() => flatten(conversation.data?.pages), [conversation.data]);
   const head = conversation.data?.pages[0];
   const pending = head?.pending ?? false;
-  const limitReached = head ? head.usedToday >= head.dailyLimit : false;
+  const quota = head ?? limit;
+  const limitReached = quota ? quota.usedToday >= quota.dailyLimit : false;
   const lastId = messages[messages.length - 1]?.id;
   const lastUser = [...messages].reverse().find((m) => m.role === 'USER');
 
@@ -225,28 +413,18 @@ function Conversation({ project, projects, onSwitch }: { project: ChatProject; p
   // Everything on screen is seen: the menu's "new answer" mark goes away.
   const read = actions.read.mutate;
   useEffect(() => {
-    if (lastId) read();
-  }, [lastId, read]);
+    if (lastId && conversationId) read(conversationId);
+  }, [lastId, conversationId, read]);
 
-  if (conversation.isLoading)
-    return (
-      <>
-        <Header subtitle={project.name} />
-        <LoadingBlock />
-      </>
-    );
-  if (conversation.isError)
-    return (
-      <>
-        <Header subtitle={project.name} />
-        <ErrorBlock error={conversation.error} onRetry={() => void conversation.refetch()} />
-      </>
-    );
+  if (conversation.isLoading) return <LoadingBlock />;
+  if (conversation.isError) return <ErrorBlock error={conversation.error} onRetry={() => void conversation.refetch()} />;
 
   const send = async (text: string, fileIds: string[]) => {
     stick.current = true;
     try {
-      await actions.send.mutateAsync({ text, fileIds });
+      const sent = await actions.send.mutateAsync({ text, fileIds });
+      // The first question of a new conversation creates it: the list now shows it as chosen.
+      if (sent.conversationId !== conversationId) onCreated(sent.conversationId);
       return true;
     } catch (e) {
       notify(errorMessage(e), 'error');
@@ -265,10 +443,8 @@ function Conversation({ project, projects, onSwitch }: { project: ChatProject; p
     });
   };
 
-  const premises = project.premises === 1 ? '1 arquivo de premissas' : `${project.premises} arquivos de premissas`;
   return (
     <>
-      <Header subtitle={pending ? 'digitando…' : premises} action={<ProjectSwitch project={project} projects={projects} onSwitch={onSwitch} />} />
       <Box
         ref={scroller}
         onScroll={(e) => {
@@ -312,7 +488,7 @@ function Conversation({ project, projects, onSwitch }: { project: ChatProject; p
       </Box>
       {limitReached && !pending ? (
         <Box sx={{ borderTop: `1px solid ${tokens.line}`, background: tokens.soft, px: 2, py: 2, textAlign: 'center', fontSize: 14, color: tokens.muted }}>
-          Você chegou ao limite de {head!.dailyLimit} perguntas de hoje. Volta amanhã.
+          Você chegou ao limite de {quota!.dailyLimit} perguntas de hoje. Volta amanhã.
         </Box>
       ) : (
         <Composer projectId={project.id} blocked={pending} sending={actions.send.isPending} onSend={send} />

@@ -13,13 +13,16 @@ import { todaySaoPaulo } from '../../shared/helpers/business-days';
 import { withTransaction } from '../../shared/helpers/transaction';
 import { AuditService } from '../audit/audit.service';
 import { CatalogService } from '../catalog/catalog.service';
-import { CHAT_TIMEOUT_MINUTES } from './chat.rules';
+import { CHAT_CONVERSATIONS_LISTED, CHAT_TIMEOUT_MINUTES, conversationTitle } from './chat.rules';
 import { chatProjectAccessible, chatProjects } from './chat-access';
 import {
   ChatAttachmentView,
+  ChatConversationSummary,
+  ChatConversationsView,
   ChatConversationView,
   ChatMessagesQuery,
   ChatMessageView,
+  ChatSentView,
   SendChatMessageDto,
 } from './dto/chat.dto';
 
@@ -38,8 +41,9 @@ interface MessageRow {
 
 /**
  * Rollup Bot conversations. A conversation belongs to one person and one project and is read only
- * by its owner (admins included: nobody reads someone else's). Sending a question queues it for the
- * analysis service, which writes the answer.
+ * by its owner (admins included: nobody reads someone else's). A person may keep several per
+ * project (sessions): each is answered with its own history only. Sending a question queues it for
+ * the analysis service, which writes the answer.
  */
 @Injectable()
 export class ChatService {
@@ -107,12 +111,94 @@ export class ChatService {
     return rows.length;
   }
 
-  private async conversationId(manager: EntityManager, user: ClsUser, projectId: string) {
+  /** The person's conversation about the project with the newest activity (null: none yet). */
+  private async latestConversation(manager: EntityManager, user: ClsUser, projectId: string) {
     const rows: { id: string }[] = await manager.query(
-      `SELECT id FROM chat_conversations WHERE user_id = $1 AND project_id = $2 AND deleted_at IS NULL`,
+      `SELECT c.id FROM chat_conversations c
+        WHERE c.user_id = $1 AND c.project_id = $2 AND c.deleted_at IS NULL
+        ORDER BY coalesce((SELECT max(m.created_at) FROM chat_messages m
+                            WHERE m.conversation_id = c.id AND m.deleted_at IS NULL), c.created_at) DESC,
+                 c.created_at DESC, c.id DESC
+        LIMIT 1`,
       [user.id, projectId],
     );
     return rows[0]?.id ?? null;
+  }
+
+  /** A conversation of the person about the project (anyone else's, or another project's: 404). */
+  private async ownConversation(
+    manager: EntityManager,
+    user: ClsUser,
+    projectId: string,
+    conversationId: string,
+  ) {
+    const rows: { id: string }[] = await manager.query(
+      `SELECT id FROM chat_conversations
+        WHERE id = $1 AND user_id = $2 AND project_id = $3 AND deleted_at IS NULL`,
+      [conversationId, user.id, projectId],
+    );
+    if (!rows[0]) throw new ResourceNotFoundException('Conversa');
+    return rows[0].id;
+  }
+
+  private async newConversation(manager: EntityManager, user: ClsUser, projectId: string) {
+    const rows: { id: string }[] = await manager.query(
+      `INSERT INTO chat_conversations (user_id, project_id, created_by, updated_by)
+       VALUES ($1, $2, $1, $1) RETURNING id`,
+      [user.id, projectId],
+    );
+    return rows[0].id;
+  }
+
+  /**
+   * The person's conversations about the project, newest activity first (the session list), with
+   * the daily limit: a new conversation has no messages page to carry it.
+   */
+  async conversations(user: ClsUser, projectId: string): Promise<ChatConversationsView> {
+    await this.assertProject(this.ds.manager, user, projectId);
+    const settings = await this.catalog.settings();
+    const usedToday = await this.usedToday(this.ds.manager, user.id);
+    const rows: {
+      id: string;
+      created_at: Date;
+      last_message_at: Date;
+      first_text: string | null;
+      first_file: string | null;
+      pending: boolean;
+      unread: boolean;
+    }[] = await this.ds.query(
+      `SELECT c.id, c.created_at, coalesce(last.at, c.created_at) AS last_message_at,
+              first.text AS first_text, first_file.original_name AS first_file,
+              EXISTS (SELECT 1 FROM chat_messages p
+                       WHERE p.conversation_id = c.id AND p.role = 'USER' AND p.deleted_at IS NULL
+                         AND p.status IN ('QUEUED', 'PROCESSING')) AS pending,
+              EXISTS (SELECT 1 FROM chat_messages b
+                       WHERE b.conversation_id = c.id AND b.role = 'BOT' AND b.deleted_at IS NULL
+                         AND b.created_at > coalesce(c.last_read_at, '-infinity'::timestamptz)) AS unread
+         FROM chat_conversations c
+         LEFT JOIN LATERAL (SELECT max(m.created_at) AS at FROM chat_messages m
+                             WHERE m.conversation_id = c.id AND m.deleted_at IS NULL) last ON true
+         LEFT JOIN LATERAL (SELECT m.id, m.text FROM chat_messages m
+                             WHERE m.conversation_id = c.id AND m.role = 'USER' AND m.deleted_at IS NULL
+                             ORDER BY m.created_at, m.id LIMIT 1) first ON true
+         LEFT JOIN LATERAL (SELECT f.original_name FROM files f
+                             WHERE f.chat_message_id = first.id AND f.kind = 'CHAT_ATTACHMENT'
+                               AND f.deleted_at IS NULL
+                             ORDER BY f.created_at, f.id LIMIT 1) first_file ON true
+        WHERE c.user_id = $1 AND c.project_id = $2 AND c.deleted_at IS NULL
+        ORDER BY last_message_at DESC, c.created_at DESC, c.id DESC
+        LIMIT ${CHAT_CONVERSATIONS_LISTED}`,
+      [user.id, projectId],
+    );
+    const items: ChatConversationSummary[] = rows.map((r) => ({
+      id: r.id,
+      title: conversationTitle(r.first_text, r.first_file),
+      createdAt: r.created_at,
+      lastMessageAt: r.last_message_at,
+      pending: r.pending,
+      unread: r.unread,
+    }));
+    return { items, dailyLimit: settings.aiChatDailyLimit, usedToday };
   }
 
   /** Questions the person sent today (São Paulo), every project counted. */
@@ -172,7 +258,10 @@ export class ChatService {
     }));
   }
 
-  /** The person's conversation about the project, newest page (oldest first in the page). */
+  /**
+   * One conversation of the person about the project (the chosen one, else the most recent),
+   * newest page (oldest first in the page).
+   */
   async messages(
     user: ClsUser,
     projectId: string,
@@ -182,8 +271,15 @@ export class ChatService {
     const limit = q.limit ?? DEFAULT_PAGE;
     const settings = await this.catalog.settings();
     const usedToday = await this.usedToday(this.ds.manager, user.id);
-    const base = { projectId, dailyLimit: settings.aiChatDailyLimit, usedToday };
-    const conversation = await this.conversationId(this.ds.manager, user, projectId);
+    const conversation = q.conversationId
+      ? await this.ownConversation(this.ds.manager, user, projectId, q.conversationId)
+      : await this.latestConversation(this.ds.manager, user, projectId);
+    const base = {
+      projectId,
+      conversationId: conversation,
+      dailyLimit: settings.aiChatDailyLimit,
+      usedToday,
+    };
     if (!conversation) return { ...base, messages: [], hasMore: false, pending: false };
     await withTransaction(this.ds, (manager) => this.expireStale(manager, conversation));
 
@@ -211,8 +307,11 @@ export class ChatService {
     };
   }
 
-  /** Sends a question (text and/or files) and queues it for the analysis service. */
-  async send(user: ClsUser, projectId: string, dto: SendChatMessageDto): Promise<ChatMessageView> {
+  /**
+   * Sends a question (text and/or files) and queues it for the analysis service. It goes into the
+   * chosen conversation, a new one (`newConversation`), or else the most recent one.
+   */
+  async send(user: ClsUser, projectId: string, dto: SendChatMessageDto): Promise<ChatSentView> {
     const text = (dto.text ?? '').trim();
     const fileIds = [...new Set(dto.fileIds ?? [])];
     if (!text && !fileIds.length)
@@ -225,15 +324,15 @@ export class ChatService {
       await this.assertProject(manager, user, projectId);
       // One send at a time per person: the daily count and the pending check stay exact.
       await manager.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [user.id]);
-      await manager.query(
-        `INSERT INTO chat_conversations (user_id, project_id, created_by, updated_by)
-         VALUES ($1, $2, $1, $1)
-         ON CONFLICT (user_id, project_id) WHERE deleted_at IS NULL DO NOTHING`,
-        [user.id, projectId],
-      );
-      const conversation = await this.conversationId(manager, user, projectId);
-      await this.expireStale(manager, conversation);
-      await this.assertNothingPending(manager, conversation);
+      const existing = dto.newConversation
+        ? null
+        : dto.conversationId
+          ? await this.ownConversation(manager, user, projectId, dto.conversationId)
+          : await this.latestConversation(manager, user, projectId);
+      if (existing) {
+        await this.expireStale(manager, existing);
+        await this.assertNothingPending(manager, existing);
+      }
       if ((await this.usedToday(manager, user.id)) >= settings.aiChatDailyLimit)
         throw new BusinessException(
           CommonErrorCodes.CHAT_DAILY_LIMIT,
@@ -253,6 +352,8 @@ export class ChatService {
             'Um dos anexos não está disponível. Envie o arquivo de novo.',
           );
       }
+      // Created only now, so a refused question never leaves an empty conversation behind.
+      const conversation = existing ?? (await this.newConversation(manager, user, projectId));
       const inserted: MessageRow[] = await manager.query(
         `INSERT INTO chat_messages (conversation_id, role, text, status, requested_at, created_by, updated_by)
          VALUES ($1, 'USER', $2, 'QUEUED', now(), $3, $3)
@@ -273,7 +374,7 @@ export class ChatService {
         { conversationId: conversation, projectId, attachments: fileIds.length },
         manager,
       );
-      return (await this.views(manager, [message]))[0];
+      return { ...(await this.views(manager, [message]))[0], conversationId: conversation };
     });
   }
 
@@ -348,12 +449,14 @@ export class ChatService {
     });
   }
 
-  /** The owner saw the conversation up to now. */
-  async markRead(user: ClsUser, projectId: string) {
+  /** The owner saw the project's conversations up to now (all of them, or only the one given). */
+  async markRead(user: ClsUser, projectId: string, conversationId?: string) {
+    const params: unknown[] = [user.id, projectId];
+    const only = conversationId ? `AND id = $${params.push(conversationId)}` : '';
     await this.ds.query(
       `UPDATE chat_conversations SET last_read_at = now()
-        WHERE user_id = $1 AND project_id = $2 AND deleted_at IS NULL`,
-      [user.id, projectId],
+        WHERE user_id = $1 AND project_id = $2 AND deleted_at IS NULL ${only}`,
+      params,
     );
   }
 

@@ -1,4 +1,5 @@
 import {
+  conversationTitle,
   filesToResend,
   HistoryMessage,
   historyTurns,
@@ -86,5 +87,21 @@ describe('filesToResend', () => {
 
   it('nothing to send when nobody attached anything', () => {
     expect(filesToResend([user('1', 'a'), bot('2', 'r')], user('3', 'b'))).toEqual([]);
+  });
+});
+
+describe('conversationTitle', () => {
+  it('is the first question on one line, cut at 80 characters', () => {
+    expect(conversationTitle('  qual disjuntor\n devo usar? ', null)).toBe(
+      'qual disjuntor devo usar?',
+    );
+    const title = conversationTitle('a'.repeat(120), null);
+    expect(title).toHaveLength(80);
+    expect(title.endsWith('…')).toBe(true);
+  });
+
+  it('falls back to the first file, then to a generic name', () => {
+    expect(conversationTitle('   ', 'print-20261212.png')).toBe('print-20261212.png');
+    expect(conversationTitle(null, null)).toBe('Nova conversa');
   });
 });

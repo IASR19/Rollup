@@ -2,12 +2,13 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { api } from '@/shared/api/client';
 
-import type { ChatConversation, ChatMessage, ChatProjects } from './types';
+import type { ChatConversation, ChatConversations, ChatMessage, ChatProjects, ChatSent } from './types';
 
 export const chatKeys = {
   all: ['chat'] as const,
   projects: ['chat', 'projects'] as const,
-  conversation: (projectId: string) => ['chat', 'conversation', projectId] as const,
+  conversations: (projectId: string) => ['chat', 'conversations', projectId] as const,
+  conversation: (projectId: string, conversationId: string) => ['chat', 'conversation', projectId, conversationId] as const,
   unread: ['chat', 'unread'] as const,
 };
 
@@ -30,15 +31,26 @@ export function useSelectChatProject() {
   });
 }
 
+/** The person's conversations (sessions) about the project, newest activity first. */
+export function useChatConversations(projectId: string) {
+  return useQuery({
+    queryKey: chatKeys.conversations(projectId),
+    queryFn: () => api.get<ChatConversations>(`/chat/projects/${projectId}/conversations`),
+    // Follows the "respondendo…" and "nova resposta" marks of the other sessions.
+    refetchInterval: (q) => (q.state.data?.items.some((c) => c.pending) ? CHAT_POLL_MS : false),
+  });
+}
+
 /**
- * The conversation, newest page first (`pages[0]`); older pages are loaded on demand. Polled every
- * 2 s only while a question is pending.
+ * One conversation, newest page first (`pages[0]`); older pages are loaded on demand. Polled every
+ * 2 s only while a question is pending. `null`: a new conversation not sent yet (nothing to read).
  */
-export function useChatConversation(projectId: string) {
+export function useChatConversation(projectId: string, conversationId: string | null) {
   return useInfiniteQuery({
-    queryKey: chatKeys.conversation(projectId),
+    queryKey: chatKeys.conversation(projectId, conversationId ?? ''),
+    enabled: conversationId !== null,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => api.get<ChatConversation>(`/chat/projects/${projectId}/messages`, { limit: PAGE, before: pageParam }),
+    queryFn: ({ pageParam }) => api.get<ChatConversation>(`/chat/projects/${projectId}/messages`, { conversationId, limit: PAGE, before: pageParam }),
     getNextPageParam: (last) => (last.hasMore && last.messages.length ? last.messages[0].createdAt : undefined),
     refetchInterval: (q) => (q.state.data?.pages[0]?.pending ? CHAT_POLL_MS : false),
   });
@@ -52,21 +64,29 @@ export function flatten(pages: ChatConversation[] | undefined): ChatMessage[] {
     .flatMap((p) => p.messages);
 }
 
-export function useChatActions(projectId: string) {
+/** Actions on one conversation; `null` = the new one, created by its first question. */
+export function useChatActions(projectId: string, conversationId: string | null) {
   const qc = useQueryClient();
-  const refresh = () => qc.invalidateQueries({ queryKey: chatKeys.conversation(projectId) });
+  const refresh = (id: string | null = conversationId) => {
+    void qc.invalidateQueries({ queryKey: chatKeys.conversations(projectId) });
+    if (id) void qc.invalidateQueries({ queryKey: chatKeys.conversation(projectId, id) });
+  };
   return {
     send: useMutation({
-      mutationFn: (body: { text: string; fileIds: string[] }) => api.post<ChatMessage>(`/chat/projects/${projectId}/messages`, body),
-      onSettled: refresh,
+      mutationFn: (body: { text: string; fileIds: string[] }) =>
+        api.post<ChatSent>(`/chat/projects/${projectId}/messages`, conversationId ? { ...body, conversationId } : { ...body, newConversation: true }),
+      onSettled: (sent) => refresh(sent?.conversationId ?? conversationId),
     }),
     retry: useMutation({
       mutationFn: (messageId: string) => api.post<ChatMessage>(`/chat/messages/${messageId}/retry`),
-      onSettled: refresh,
+      onSettled: () => refresh(),
     }),
     read: useMutation({
-      mutationFn: () => api.post<void>(`/chat/projects/${projectId}/read`),
-      onSuccess: () => qc.invalidateQueries({ queryKey: chatKeys.unread }),
+      mutationFn: (id: string) => api.post<void>(`/chat/projects/${projectId}/read?conversationId=${encodeURIComponent(id)}`),
+      onSuccess: () => {
+        void qc.invalidateQueries({ queryKey: chatKeys.unread });
+        void qc.invalidateQueries({ queryKey: chatKeys.conversations(projectId) });
+      },
     }),
   };
 }

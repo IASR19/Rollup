@@ -12,6 +12,21 @@ export const CHAT_TIMEOUT_MINUTES = 3;
 export const CHAT_HISTORY_MESSAGES = 20;
 export const DEFAULT_CHAT_DAILY_LIMIT = 30;
 
+/** Conversations listed per person and project (newest activity first). */
+export const CHAT_CONVERSATIONS_LISTED = 50;
+export const CHAT_TITLE_MAX = 80;
+
+/**
+ * The name of a conversation in the list: its first question (one line, cut at 80 characters),
+ * else the first file sent with it.
+ */
+export function conversationTitle(firstText: string | null, firstFile: string | null): string {
+  const text = (firstText ?? '').replace(/\s+/g, ' ').trim();
+  if (text)
+    return text.length > CHAT_TITLE_MAX ? `${text.slice(0, CHAT_TITLE_MAX - 1).trimEnd()}…` : text;
+  return firstFile?.trim() || 'Nova conversa';
+}
+
 export function isChatAttachmentExtension(ext: string): boolean {
   return (CHAT_ATTACHMENT_EXTENSIONS as readonly string[]).includes(ext.toLowerCase());
 }
