@@ -86,7 +86,8 @@ describe('Activities, transitions and files (e2e)', () => {
     const siteId = (await admin.get(`/sites?projectId=${project.id}&search=FLX-1`)).body.items[0]
       .id as string;
 
-    // Input package: only the admin uploads it; then it is marked ready and the SLA clock starts.
+    // Input package: only the admin uploads it; the first attachment marks it ready and the SLA
+    // clock starts (no "Marcar como pronto" needed).
     const pkg = await upload(
       ctx,
       a.session,
@@ -103,9 +104,8 @@ describe('Activities, transitions and files (e2e)', () => {
       Buffer.from('pacote'),
     );
     expect(pkgOk.status).toBe(200);
-    await admin
-      .post('/sites/bulk')
-      .send({ projectId: project.id, siteIds: [siteId], action: 'PACKAGE_READY' });
+    const site = await admin.get(`/sites/${siteId}`).expect(200);
+    expect(site.body.inputPackageReadyAt).toEqual(expect.any(String));
 
     const mine = await http(ctx.app, a.session).get('/activities/mine');
     expect(mine.status).toBe(200);

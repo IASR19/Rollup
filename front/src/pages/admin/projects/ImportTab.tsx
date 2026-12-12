@@ -625,7 +625,7 @@ export default function ImportTab() {
             />
             <Note tone="green">
               Os sites novos já têm uma tarefa por etapa do pipeline. As que vieram com executor na planilha já foram atribuídas e o executor foi avisado; as demais ficam sem executor para atribuir
-              depois (Quadro ou lista de sites). Próximo passo: marcar os pacotes de entrada como prontos.
+              depois (Quadro ou lista de sites). Próximo passo: anexar o pacote de entrada de cada site (o primeiro anexo já o deixa pronto).
             </Note>
             <Box sx={{ display: 'flex', gap: 1.25, flexWrap: 'wrap' }}>
               <Button variant="cta" onClick={() => navigate(`/admin/projetos/${project.id}`)}>

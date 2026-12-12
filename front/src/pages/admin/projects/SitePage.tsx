@@ -6,6 +6,7 @@ import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 
 import { useArea } from '@/context/area';
 import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
+import { activityKeys } from '@/features/activities/queries';
 import { EmailSignalButton } from '@/features/email-signal/EmailSignalDialog';
 import { PmoSitePanel } from '@/features/pmo/PmoSitePanel';
 import { ScopeDetail } from '@/features/projects/ScopeDetail';
@@ -372,7 +373,7 @@ export default function SitePage() {
                   fields={s.attachmentFields}
                   tasks={s.activities.filter((a) => a.state !== 'NOT_APPLICABLE').map((a) => ({ id: a.id, name: a.deliverableName }))}
                   allowed={settings.data?.allowedExtensions}
-                  onUploaded={() => void qc.invalidateQueries({ queryKey: ['site', s.id] })}
+                  onUploaded={() => void Promise.all([qc.invalidateQueries({ queryKey: ['site', s.id] }), qc.invalidateQueries({ queryKey: activityKeys.all })])}
                 />
               )}
               <PackageView

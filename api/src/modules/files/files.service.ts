@@ -11,6 +11,7 @@ import {
   UnauthorizedOperationException,
 } from '../../common/exceptions';
 import { ClsUser, UserRole } from '../../common/types/cls-user';
+import { queryRows } from '../../shared/helpers/sql';
 import { withTransaction } from '../../shared/helpers/transaction';
 import { AuditService } from '../audit/audit.service';
 import { CatalogService } from '../catalog/catalog.service';
@@ -21,6 +22,7 @@ import {
 } from '../chat/chat.rules';
 import { chatProjectAccessible } from '../chat/chat-access';
 import { standardFileName } from '../pipeline/pipeline.rules';
+import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { partnerSeesProjectSql } from '../projects/project-access';
 import { CompleteUploadDto, StartUploadDto } from './dto/file.dto';
 import { FileKind, FileStatus, StoredFile } from './entities/stored-file.entity';
@@ -109,6 +111,7 @@ export class FilesService {
     @Inject(STORAGE_DRIVER) private readonly storage: StorageDriver,
     private readonly catalog: CatalogService,
     private readonly audit: AuditService,
+    private readonly sync: PipelineSyncService,
   ) {}
 
   private repo(manager?: EntityManager) {
@@ -446,6 +449,10 @@ export class FilesService {
         uploadedAt: new Date(),
         updatedBy: user.id,
       });
+      const packageReady =
+        file.kind === FileKind.INPUT_PACKAGE && file.siteId
+          ? await this.markPackageReady(manager, file.siteId, user.id)
+          : undefined;
       await this.audit.record(
         'file.upload',
         'file',
@@ -461,6 +468,7 @@ export class FilesService {
           }),
           ...(file.kind === FileKind.AUX_DOC && { folderId: file.auxFolderId, replaced }),
           ...(aiReviewTurnedOn !== undefined && { aiReviewTurnedOn }),
+          ...(packageReady && { packageReady }),
         },
         manager,
       );
@@ -469,6 +477,23 @@ export class FilesService {
   }
 
   /** Logical delete of the ready AUX_DOC files of the same folder with the same name (any case). */
+  /**
+   * The first attachment of the input package (whole site or one task) means the material is
+   * there: the site package becomes ready and the SLA clock starts, as "Marcar como pronto".
+   * Marking it pending again by hand stays possible; only a new upload marks it ready again.
+   */
+  private async markPackageReady(manager: EntityManager, siteId: string, actorId: string) {
+    const rows = await queryRows(
+      manager,
+      `UPDATE sites SET input_package_ready_at = now(), updated_at = now(), updated_by = $2
+        WHERE id = $1 AND input_package_ready_at IS NULL AND deleted_at IS NULL RETURNING id`,
+      [siteId, actorId],
+    );
+    if (!rows.length) return false;
+    await this.sync.syncSites(manager, [siteId], actorId);
+    return true;
+  }
+
   private async replaceAuxNamesake(manager: EntityManager, file: StoredFile, user: ClsUser) {
     // Two versions of one name finishing at once: the second waits and replaces the first.
     await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [

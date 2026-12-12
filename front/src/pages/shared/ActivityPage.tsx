@@ -379,7 +379,11 @@ export default function ActivityPage() {
             <Note>{a.state === 'PRE_COMPLETED' ? 'Esta etapa foi concluída antes do Rollup.' : 'Esta etapa não faz parte do fluxo deste site.'}</Note>
           )}
           {a.state === 'TODO' && !a.packageReady && (
-            <Note tone="yellow">O pacote de entrada deste site ainda não foi liberado. O prazo começa a contar quando ele ficar pronto.</Note>
+            <Note tone="yellow">
+              {canEdit
+                ? 'O pacote de entrada deste site ainda não está pronto. Anexe um arquivo em "Anexos da tarefa" e ele fica pronto sozinho. O prazo começa a contar a partir daí.'
+                : 'O pacote de entrada deste site ainda não foi liberado. O prazo começa a contar quando ele ficar pronto.'}
+            </Note>
           )}
           {a.reworkSource && a.state === 'IN_PROGRESS' && (
             <Note tone="red">
@@ -424,7 +428,10 @@ export default function ActivityPage() {
           <Panel>
             <PanelHead title="Anexos da tarefa" subtitle="Material de referência enviado pela equipe Rollup, por campo." />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-              {canEdit && <PackageUploader siteId={a.site.id} fixedActivityId={a.id} fields={a.attachmentFields} allowed={a.allowedExtensions} onUploaded={() => void refresh()} />}
+              {canEdit && (
+                // The first attachment marks the site package as ready: board cards change too.
+                <PackageUploader siteId={a.site.id} fixedActivityId={a.id} fields={a.attachmentFields} allowed={a.allowedExtensions} onUploaded={() => void qc.invalidateQueries({ queryKey: activityKeys.all })} />
+              )}
               <PackageView
                 files={a.inputPackage}
                 fields={a.attachmentFields}
