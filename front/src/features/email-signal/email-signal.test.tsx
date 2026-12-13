@@ -45,8 +45,10 @@ beforeEach(() => {
 
 const base = {
   projectId: 'pr1',
+  kind: 'DEMAND' as const,
   custom: true,
-  defaults: { subject: 'Padrão {site}', body: 'Corpo padrão {tabela} {valores} {valor}', columns: ['SIGLA', 'VALUE'] as ('SIGLA' | 'VALUE')[] },
+  to: [],
+  defaults: { subject: 'Padrão {site}', body: 'Corpo padrão {tabela} {valores} {valor}', columns: ['SIGLA', 'VALUE'] },
 };
 
 describe('Controle de e-mail', () => {
@@ -64,7 +66,40 @@ describe('Controle de e-mail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Subir Site' }));
     fireEvent.click(screen.getByRole('button', { name: 'Salvar modelo' }));
     await screen.findByText('Modelo de e-mail salvo.', undefined, WAIT);
-    expect(calls.put[0]).toEqual({ subject: 'S', body: '{tabela}', cc: ['time@x.com'], columns: ['SITE', 'SIGLA', 'DEADLINE'] });
+    expect(calls.put[0]).toEqual({ subject: 'S', body: '{tabela}', to: [], cc: ['time@x.com'], columns: ['SITE', 'SIGLA', 'DEADLINE'] });
+    // The demand goes to the executor: no recipient field.
+    expect(screen.queryByLabelText('Para')).toBeNull();
+  });
+
+  it('the report to the client has its recipients, its own columns and fields', async () => {
+    wrap(
+      <TemplateForm
+        initial={{
+          ...base,
+          kind: 'CLIENT_REPORT',
+          subject: 'Reporte {data}',
+          body: '{tabela}',
+          to: ['cliente@vivo.test'],
+          cc: [],
+          columns: ['ACTIVITY', 'SIGLA'],
+          defaults: { subject: 'R', body: '{tabela}', columns: ['ACTIVITY', 'SIGLA', 'SENT_DATE'] },
+        }}
+      />,
+    );
+    expect(screen.getByText('E-mail de reporte para Vivo')).toBeTruthy();
+    expect(screen.getByText('{resumo}')).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Valor' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Para'), { target: { value: 'cliente@vivo.test; outro@vivo.test' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Data real' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar modelo' }));
+    await screen.findByText('Modelo de e-mail salvo.', undefined, WAIT);
+    expect(calls.put[0]).toEqual({
+      subject: 'Reporte {data}',
+      body: '{tabela}',
+      to: ['cliente@vivo.test', 'outro@vivo.test'],
+      cc: [],
+      columns: ['ACTIVITY', 'SIGLA', 'SENT_DATE'],
+    });
   });
 });
 
@@ -74,7 +109,7 @@ describe('Restaurar padrão', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Restaurar padrão' }));
     fireEvent.click(screen.getByRole('button', { name: 'Salvar modelo' }));
     await screen.findByText('Modelo de e-mail salvo.', undefined, WAIT);
-    expect(calls.put[0]).toEqual({ subject: 'Padrão {site}', body: 'Corpo padrão {tabela} {valores} {valor}', cc: [], columns: ['SIGLA', 'VALUE'] });
+    expect(calls.put[0]).toEqual({ subject: 'Padrão {site}', body: 'Corpo padrão {tabela} {valores} {valor}', to: [], cc: [], columns: ['SIGLA', 'VALUE'] });
   });
 });
 
@@ -104,17 +139,18 @@ describe('Sinalizar via e-mail', () => {
 
 describe('Reporte diário ao cliente', () => {
   it('shows the report of the day and downloads its draft', async () => {
-    calls.preview = { date: todayLocal(), count: 6, cc: ['time@x.com'], subject: '[Vivo] Reporte diário — War rooms enviados para análise', html: '<p>tabela</p>' };
+    calls.preview = { date: todayLocal(), count: 6, to: ['cliente@vivo.test'], cc: ['time@x.com'], subject: '[Vivo] Reporte diário — War rooms enviados para análise', html: '<p>tabela</p>' };
     wrap(<ClientReportDialog projectId="pr1" onClose={() => {}} />);
     await screen.findByText('[Vivo] Reporte diário — War rooms enviados para análise', undefined, WAIT);
     expect(screen.getByText('6 atividades enviadas nesse dia')).toBeTruthy();
+    expect(screen.getByText('cliente@vivo.test')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Abrir no Outlook' }));
     await vi.waitFor(() => expect(calls.download).toHaveLength(1), WAIT);
     expect(calls.download[0]).toEqual(['/email-signal/client-report/eml', { projectId: 'pr1', date: todayLocal() }]);
   });
 
   it('a day with nothing sent: says so and offers no draft', async () => {
-    calls.preview = { date: '2020-01-01', count: 0, cc: [], subject: 'x', html: '' };
+    calls.preview = { date: '2020-01-01', count: 0, to: [], cc: [], subject: 'x', html: '' };
     wrap(<ClientReportDialog projectId="pr1" onClose={() => {}} />);
     await screen.findByText(/Nenhuma atividade deste projeto foi enviada ao cliente/, undefined, WAIT);
     expect((screen.getByRole('button', { name: 'Abrir no Outlook' }) as HTMLButtonElement).disabled).toBe(true);

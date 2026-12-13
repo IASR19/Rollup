@@ -9,11 +9,19 @@ import {
   RequireSuperAdmin,
 } from '../auth/decorators/permissions.decorator';
 import { ClientReportService } from './client-report.service';
-import { ClientReportQuery, EmailTemplateDto, SignalQuery } from './dto/email-signal.dto';
+import {
+  ClientReportQuery,
+  EmailTemplateDto,
+  SignalQuery,
+  TemplateKindQuery,
+} from './dto/email-signal.dto';
 import { EmailSignalService } from './email-signal.service';
 import { EmailTemplatesService } from './email-templates.service';
 
-/** Controle de e-mail: the per-project templates. Superadmin only (decision I109). */
+/**
+ * Controle de e-mail: the per-project templates, one per kind (?kind=DEMAND, the default, or
+ * CLIENT_REPORT). Superadmin only (decisions I109, I115).
+ */
 @ApiTags('email-templates')
 @ApiBearerAuth()
 @RequireAdmin()
@@ -28,17 +36,18 @@ export class EmailTemplatesController {
   }
 
   @Get(':projectId')
-  get(@Param('projectId', ParseUUIDPipe) projectId: string) {
-    return this.templates.get(projectId);
+  get(@Param('projectId', ParseUUIDPipe) projectId: string, @Query() q: TemplateKindQuery) {
+    return this.templates.get(projectId, q.kind ?? 'DEMAND');
   }
 
   @Put(':projectId')
   save(
     @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Query() q: TemplateKindQuery,
     @Body() dto: EmailTemplateDto,
     @CurrentUser() user: ClsUser,
   ) {
-    return this.templates.save(projectId, dto, user.id);
+    return this.templates.save(projectId, q.kind ?? 'DEMAND', dto, user.id);
   }
 }
 

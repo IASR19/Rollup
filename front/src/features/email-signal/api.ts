@@ -18,6 +18,21 @@ export const EMAIL_COLUMNS = [
 
 export type EmailColumn = (typeof EMAIL_COLUMNS)[number]['key'];
 
+/** Columns of the daily report to the client, in the default order (same keys as the API). */
+export const REPORT_COLUMNS = [
+  { key: 'ACTIVITY', title: 'Atividade' },
+  { key: 'SIGLA', title: 'Sigla' },
+  { key: 'CLIENT_CODE', title: 'Código do cliente' },
+  { key: 'CITY_UF', title: 'Cidade/UF' },
+  { key: 'KIND', title: 'Tipo de site' },
+  { key: 'TECHNOLOGIES', title: 'Tecnologias' },
+  { key: 'META_PLAN', title: 'Meta plan' },
+  { key: 'SENT_DATE', title: 'Data real' },
+] as const;
+
+/** The e-mails a project configures (same keys as the API). */
+export type EmailTemplateKind = 'DEMAND' | 'CLIENT_REPORT';
+
 /** Fields filled by the Rollup in the subject and body. */
 export const PLACEHOLDERS: { name: string; help: string }[] = [
   { name: '{projeto}', help: 'nome do projeto (o codinome, se confidencial)' },
@@ -32,15 +47,32 @@ export const PLACEHOLDERS: { name: string; help: string }[] = [
   { name: '{valores}', help: 'a tabela de valores acordados do projeto (só no corpo)' },
 ];
 
+/** Fields of the daily report to the client. */
+export const REPORT_PLACEHOLDERS: { name: string; help: string }[] = [
+  { name: '{projeto}', help: 'nome do projeto' },
+  { name: '{data}', help: 'dia do reporte (13/12/2026)' },
+  { name: '{quantidade}', help: 'número de atividades enviadas' },
+  { name: '{atividades}', help: '“war rooms” (ou “atividades”, se houver outros documentos), no singular quando é uma só' },
+  { name: '{enviados}', help: '“foram enviados” / “foi enviado” / “foram enviadas”…' },
+  { name: '{seguintes}', help: '“os seguintes” / “o seguinte” / “as seguintes”…' },
+  { name: '{cadasite}', help: '“de cada site” (ou “do site”, se for um só)' },
+  { name: '{resumo}', help: 'linha de total (“Total: 6 war rooms · 5 sites novos · 1 ampliação de site”)' },
+  { name: '{tabela}', help: 'a tabela das atividades (só no corpo)' },
+];
+
 export interface EmailTemplate {
   projectId: string;
+  kind: EmailTemplateKind;
   custom: boolean;
   subject: string;
   body: string;
+  /** Recipients (the report to the client; the demand goes to the executor). */
+  to: string[];
   cc: string[];
-  columns: EmailColumn[];
+  /** Keys of EMAIL_COLUMNS or REPORT_COLUMNS, by kind. */
+  columns: string[];
   /** The default template ("Restaurar padrão"). */
-  defaults: { subject: string; body: string; columns: EmailColumn[] };
+  defaults: { subject: string; body: string; columns: string[] };
 }
 
 export interface TemplateProject {
@@ -48,6 +80,8 @@ export interface TemplateProject {
   name: string;
   active: boolean;
   custom: boolean;
+  /** The kinds with a template of the project's own. */
+  customKinds: EmailTemplateKind[];
 }
 
 export interface SignalPreview {
@@ -82,20 +116,22 @@ export const parseEmails = (text: string) => text.split(/[\s,;]+/).filter(Boolea
 
 export const useTemplateProjects = () => useQuery({ queryKey: ['email-templates'], queryFn: () => api.get<{ items: TemplateProject[] }>('/email-templates') });
 
-export const useEmailTemplate = (projectId: string) =>
+export const useEmailTemplate = (projectId: string, kind: EmailTemplateKind) =>
   useQuery({
-    queryKey: ['email-templates', projectId],
-    queryFn: () => api.get<EmailTemplate>(`/email-templates/${projectId}`),
+    queryKey: ['email-templates', projectId, kind],
+    queryFn: () => api.get<EmailTemplate>(`/email-templates/${projectId}`, { kind }),
     enabled: Boolean(projectId),
   });
 
-export function useSaveEmailTemplate(projectId: string) {
+export function useSaveEmailTemplate(projectId: string, kind: EmailTemplateKind) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (t: Pick<EmailTemplate, 'subject' | 'body' | 'cc' | 'columns'>) => api.put<EmailTemplate>(`/email-templates/${projectId}`, t),
+    mutationFn: (t: Pick<EmailTemplate, 'subject' | 'body' | 'to' | 'cc' | 'columns'>) =>
+      api.put<EmailTemplate>(`/email-templates/${projectId}?kind=${kind}`, t),
     onSuccess: (saved) => {
-      qc.setQueryData(['email-templates', projectId], saved);
+      qc.setQueryData(['email-templates', projectId, kind], saved);
       void qc.invalidateQueries({ queryKey: ['email-templates'], exact: true });
+      if (kind === 'CLIENT_REPORT') void qc.invalidateQueries({ queryKey: ['client-report', projectId] });
     },
   });
 }
@@ -104,6 +140,7 @@ export function useSaveEmailTemplate(projectId: string) {
 export interface ClientReportPreview {
   date: string;
   count: number;
+  to: string[];
   cc: string[];
   subject: string;
   html: string;

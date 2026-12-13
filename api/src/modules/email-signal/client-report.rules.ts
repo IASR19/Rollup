@@ -1,9 +1,10 @@
 import { formatTechBands, parseInstalled } from '../pmo/pmo.rules';
-import { dateLabel, escapeHtml, tableHtml, tableText } from './email-signal.rules';
+import { dateLabel, fillBody, fillSubject } from './email-signal.rules';
 
 /**
- * "Reporte diário" to the client (decision I114): the activities sent to the client on one day,
- * in a short table of its own (never the executor's value or deadline).
+ * "Reporte diário" to the client (decisions I114, I115): the activities sent to the client on one
+ * day, in a short table of its own (never the executor's value or deadline), with the subject, body,
+ * recipients and columns of the project's report template.
  */
 
 /** The Pré-Solução is the client's war room (WR). */
@@ -33,7 +34,7 @@ export interface ReportVars {
   rows: ReportRow[];
 }
 
-/** The report's columns, fixed (the demand template of the project is for the executor). */
+/** Columns the report table can show, in the default order (never the executor's value). */
 export const REPORT_COLUMNS = [
   { key: 'ACTIVITY', title: 'Atividade' },
   { key: 'SIGLA', title: 'Sigla' },
@@ -44,7 +45,35 @@ export const REPORT_COLUMNS = [
   { key: 'META_PLAN', title: 'Meta plan' },
   { key: 'SENT_DATE', title: 'Data real' },
 ] as const;
-type ReportColumn = (typeof REPORT_COLUMNS)[number]['key'];
+export type ReportColumn = (typeof REPORT_COLUMNS)[number]['key'];
+export const REPORT_COLUMN_KEYS: readonly ReportColumn[] = REPORT_COLUMNS.map((c) => c.key);
+
+/** Used while a project has no report template of its own. */
+export const DEFAULT_REPORT_TEMPLATE: {
+  subject: string;
+  body: string;
+  columns: ReportColumn[];
+} = {
+  subject: '[{projeto}] Reporte diário — {quantidade} {atividades} para análise — {data}',
+  body: [
+    'Prezados,',
+    '',
+    'Segue o reporte diário do projeto {projeto}.',
+    '',
+    'Informamos que, em {data}, {enviados} para análise {seguintes} {atividades}:',
+    '',
+    '{tabela}',
+    '',
+    '{resumo}',
+    '',
+    'Pedimos, por gentileza, a análise e o retorno com a aprovação ou os apontamentos {cadasite}, para seguirmos com as próximas etapas.',
+    '',
+    'Ficamos à disposição para qualquer esclarecimento.',
+    '',
+    'Atenciosamente,',
+  ].join('\n'),
+  columns: [...REPORT_COLUMN_KEYS],
+};
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const BLANK = '—';
@@ -135,51 +164,38 @@ export function summaryLine(rows: ReportRow[]): string {
   return `Total: ${parts.join(' · ')}`;
 }
 
-export function reportSubject(v: ReportVars): string {
-  const what = noun(v.rows).replace(/^\d+ /, '');
-  const sent =
-    what === 'war room'
-      ? 'enviado'
-      : what === 'atividade'
-        ? 'enviada'
-        : what === 'atividades'
-          ? 'enviadas'
-          : 'enviados';
-  return `[${v.projeto}] Reporte diário — ${what.charAt(0).toUpperCase()}${what.slice(1)} ${sent} para análise — ${dateLabel(v.date)}`;
-}
-
-/** The e-mail body as HTML (inline styles, the styled table) and as plain text. */
-export function reportBody(v: ReportVars): { html: string; text: string } {
-  const titles = REPORT_COLUMNS.map((c) => c.title);
-  const lines = v.rows.map((r) => REPORT_COLUMNS.map((c) => reportCell(r, c.key)));
+/** The {fields} of the report, agreeing in gender and number with what was sent. */
+export function reportValues(v: ReportVars): Record<string, string> {
   const what = noun(v.rows).replace(/^\d+ /, '');
   const one = v.rows.length === 1;
   const fem = what.startsWith('atividade');
-  const sentWord = `${one ? 'foi' : 'foram'} ${fem ? 'enviada' : 'enviado'}${one ? '' : 's'}`;
-  const article = `${one ? (fem ? 'a' : 'o') : fem ? 'as' : 'os'} ${one ? 'seguinte' : 'seguintes'}`;
-  const before = [
-    'Prezados,',
-    '',
-    `Segue o reporte diário do projeto ${v.projeto}.`,
-    '',
-    `Informamos que, em ${dateLabel(v.date)}, ${sentWord} para análise ${article} ${what}:`,
-    '',
-  ];
-  const after = [
-    '',
-    summaryLine(v.rows),
-    '',
-    `Pedimos, por gentileza, a análise e o retorno com a aprovação ou os apontamentos ${one ? 'do site' : 'de cada site'}, para seguirmos com as próximas etapas.`,
-    '',
-    'Ficamos à disposição para qualquer esclarecimento.',
-    '',
-    'Atenciosamente,',
-  ];
-  const htmlLines = (list: string[]) => list.map(escapeHtml).join('<br>');
   return {
-    html: `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${htmlLines(before)}${tableHtml(titles, lines)}${htmlLines(after)}</div>`,
-    text: [...before, tableText(titles, lines), ...after].join('\n'),
+    projeto: v.projeto,
+    data: dateLabel(v.date) ?? v.date,
+    quantidade: String(v.rows.length),
+    atividades: what,
+    enviados: `${one ? 'foi' : 'foram'} ${fem ? 'enviada' : 'enviado'}${one ? '' : 's'}`,
+    seguintes: `${one ? (fem ? 'a' : 'o') : fem ? 'as' : 'os'} ${one ? 'seguinte' : 'seguintes'}`,
+    cadasite: one ? 'do site' : 'de cada site',
+    resumo: summaryLine(v.rows),
   };
+}
+
+export interface ReportTemplate {
+  subject: string;
+  body: string;
+  columns: readonly ReportColumn[];
+}
+
+export function reportSubject(tpl: ReportTemplate, v: ReportVars): string {
+  return fillSubject(tpl.subject, reportValues(v));
+}
+
+/** The e-mail body as HTML (inline styles, the styled table) and as plain text. */
+export function reportBody(tpl: ReportTemplate, v: ReportVars): { html: string; text: string } {
+  const titles = tpl.columns.map((k) => REPORT_COLUMNS.find((c) => c.key === k)!.title);
+  const lines = v.rows.map((r) => tpl.columns.map((k) => reportCell(r, k)));
+  return fillBody(tpl.body, reportValues(v), { '{tabela}': [titles, lines] });
 }
 
 /** reporte-diario-2026-12-13.eml */

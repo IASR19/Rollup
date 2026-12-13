@@ -2,6 +2,10 @@ import { randomBytes } from 'crypto';
 
 import { formatBrl } from '../../shared/helpers/money';
 
+/** The e-mails a project configures: the executor's demand and the daily report to the client. */
+export const EMAIL_TEMPLATE_KINDS = ['DEMAND', 'CLIENT_REPORT'] as const;
+export type EmailTemplateKind = (typeof EMAIL_TEMPLATE_KINDS)[number];
+
 /** Columns the demand table can show, in the default order (decision I109). */
 export const EMAIL_COLUMNS = [
   { key: 'SIGLA', title: 'Sigla' },
@@ -149,14 +153,41 @@ function fill(
   );
 }
 
-/** HTML of a text part: escaped, the amount in bold, line breaks kept. */
-const htmlText = (part: string, vals: Record<string, string>) =>
+/** HTML of a text part: escaped, the `bold` fields in bold, line breaks kept. */
+const htmlText = (part: string, vals: Record<string, string>, bold: string[]) =>
   fill(escapeHtml(part), vals, (value, name) =>
-    name === 'valor' ? `<strong>${escapeHtml(value)}</strong>` : escapeHtml(value),
+    bold.includes(name) ? `<strong>${escapeHtml(value)}</strong>` : escapeHtml(value),
   ).replace(/\r?\n/g, '<br>');
 
+/** A subject: the known {fields} filled, on one line. */
+export const fillSubject = (tpl: string, vals: Record<string, string>) =>
+  fill(tpl, vals).replace(/[\r\n]+/g, ' ');
+
+/**
+ * A body as HTML (escaped text, line breaks, the styled tables) and as plain text. `tables` maps a
+ * marker ("{tabela}") to its titles and lines.
+ */
+export function fillBody(
+  tpl: string,
+  vals: Record<string, string>,
+  tables: Record<string, [string[], string[][]]>,
+  bold: string[] = [],
+): { html: string; text: string } {
+  const markers = Object.keys(tables).map((m) => m.replace(/[{}]/g, '\\$&'));
+  // Odd items are the table markers kept by the capturing split; even items are text.
+  const parts = tpl.split(new RegExp(`(${markers.join('|')})`));
+  const html = parts
+    .map((p, i) => (i % 2 ? tableHtml(...tables[p]) : htmlText(p, vals, bold)))
+    .join('');
+  const text = parts.map((p, i) => (i % 2 ? tableText(...tables[p]) : fill(p, vals))).join('');
+  return {
+    html: `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${html}</div>`,
+    text,
+  };
+}
+
 export function renderSubject(tpl: string, v: SignalVars): string {
-  return fill(tpl, values(v)).replace(/[\r\n]+/g, ' ');
+  return fillSubject(tpl, values(v));
 }
 
 export const escapeHtml = (s: string) =>
@@ -207,16 +238,7 @@ export function renderBody(
   v: SignalVars,
   columns: EmailColumn[],
 ): { html: string; text: string } {
-  const vals = values(v);
-  const tables = blocks(v, columns);
-  // Odd items are the table markers kept by the capturing split; even items are text.
-  const parts = tpl.split(/(\{tabela\}|\{valores\})/);
-  const html = parts.map((p, i) => (i % 2 ? tableHtml(...tables[p]) : htmlText(p, vals))).join('');
-  const text = parts.map((p, i) => (i % 2 ? tableText(...tables[p]) : fill(p, vals))).join('');
-  return {
-    html: `<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${html}</div>`,
-    text,
-  };
+  return fillBody(tpl, values(v), blocks(v, columns), ['valor']);
 }
 
 /** RFC 2047 encoded words of at most ~45 bytes each, split on character boundaries. */

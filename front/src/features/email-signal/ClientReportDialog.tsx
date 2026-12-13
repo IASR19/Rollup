@@ -17,7 +17,8 @@ import { useClientReport } from './api';
 /**
  * "Reporte diário" to the client: the documents sent to the client on one day (today by default),
  * as an Outlook draft. Earlier days stay out, so documents still waiting for the client's answer
- * are not reported again (decision I114).
+ * are not reported again (decision I114). Recipients, text and columns come from the project's
+ * report template in Controle de e-mail (decision I115).
  */
 export function ClientReportDialog({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const [date, setDate] = useState(todayLocal());
@@ -54,7 +55,7 @@ export function ClientReportDialog({ projectId, onClose }: { projectId: string; 
             <Note tone="info">Nenhuma atividade deste projeto foi enviada ao cliente em {formatDay(p.date)}.</Note>
           ) : (
             <>
-              <Between label="Para" value="— (preencha os destinatários do cliente no Outlook)" />
+              <Between label="Para" value={p.to.join('; ') || '— (sem destinatários: ajuste em Controle de e-mail ou preencha no Outlook)'} />
               <Between label="Cc" value={p.cc.join('; ') || '— (sem cópia: ajuste em Controle de e-mail)'} />
               <Between label="Assunto" value={p.subject} />
               <Box

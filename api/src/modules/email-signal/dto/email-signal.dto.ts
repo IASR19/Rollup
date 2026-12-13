@@ -15,7 +15,12 @@ import {
   MinLength,
 } from 'class-validator';
 
-import { EMAIL_COLUMN_KEYS } from '../email-signal.rules';
+import { REPORT_COLUMN_KEYS } from '../client-report.rules';
+import {
+  EMAIL_COLUMN_KEYS,
+  EMAIL_TEMPLATE_KINDS,
+  type EmailTemplateKind,
+} from '../email-signal.rules';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
@@ -27,6 +32,19 @@ const list = ({ value }: { value: unknown }) =>
         .map((v) => v.trim())
         .filter(Boolean)
     : value;
+
+/** Lower-case, trimmed and without repeats (the list is typed as free text on the screen). */
+const emails = ({ value }: { value: unknown }) =>
+  Array.isArray(value)
+    ? [...new Set(value.map((v) => String(v).trim().toLowerCase()))].filter(Boolean)
+    : value;
+
+/** Which of the project's e-mails: the executor's demand (default) or the report to the client. */
+export class TemplateKindQuery {
+  @IsOptional()
+  @IsIn(EMAIL_TEMPLATE_KINDS, { message: 'Tipo de e-mail desconhecido.' })
+  kind?: EmailTemplateKind;
+}
 
 export class EmailTemplateDto {
   @Transform(trim)
@@ -40,20 +58,28 @@ export class EmailTemplateDto {
   @MaxLength(10000)
   body: string;
 
+  /** Recipients of the report to the client (the demand goes to the executor's own e-mail). */
+  @IsOptional()
   @IsArray()
   @ArrayMaxSize(50)
-  @Transform(({ value }: { value: unknown }) =>
-    Array.isArray(value)
-      ? [...new Set(value.map((v) => String(v).trim().toLowerCase()))].filter(Boolean)
-      : value,
-  )
+  @Transform(emails)
+  @IsEmail({}, { each: true, message: 'E-mail de destinatário inválido.' })
+  to?: string[];
+
+  @IsArray()
+  @ArrayMaxSize(50)
+  @Transform(emails)
   @IsEmail({}, { each: true, message: 'E-mail de cópia inválido.' })
   cc: string[];
 
+  /** Keys of the kind's table (the service checks them against the kind). */
   @IsArray()
   @ArrayMinSize(1, { message: 'Escolha ao menos uma coluna.' })
   @ArrayUnique({ message: 'Coluna repetida.' })
-  @IsIn(EMAIL_COLUMN_KEYS, { each: true, message: 'Coluna desconhecida.' })
+  @IsIn([...new Set([...EMAIL_COLUMN_KEYS, ...REPORT_COLUMN_KEYS])], {
+    each: true,
+    message: 'Coluna desconhecida.',
+  })
   columns: string[];
 }
 

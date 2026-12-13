@@ -1,5 +1,6 @@
 import {
   activityLabel,
+  DEFAULT_REPORT_TEMPLATE,
   kindLabel,
   metaPlanLabel,
   REPORT_COLUMNS,
@@ -9,6 +10,8 @@ import {
   summaryLine,
   technologiesFrom,
 } from './client-report.rules';
+
+const D = DEFAULT_REPORT_TEMPLATE;
 
 const row = (over: Partial<ReportRow> = {}): ReportRow => ({
   siteCode: 'PEAPG',
@@ -88,25 +91,29 @@ describe('client daily report', () => {
       date: '2026-12-13',
       rows: [row(), row({ documentCode: 'PPI' })],
     };
-    expect(reportSubject(v)).toBe(
-      '[VIVO Sirius] Reporte diário — Atividades enviadas para análise — 13/12/2026',
+    expect(reportSubject(D, v)).toBe(
+      '[VIVO Sirius] Reporte diário — 2 atividades para análise — 13/12/2026',
     );
-    expect(reportBody(v).text).toContain(
+    expect(reportBody(D, v).text).toContain(
       'Informamos que, em 13/12/2026, foram enviadas para análise as seguintes atividades:',
     );
   });
 
   it('writes the subject and the body for the client', () => {
     const one = { projeto: 'VIVO Sirius', date: '2026-12-13', rows: [row()] };
-    expect(reportSubject(one)).toBe(
-      '[VIVO Sirius] Reporte diário — War room enviado para análise — 13/12/2026',
+    expect(reportSubject(D, one)).toBe(
+      '[VIVO Sirius] Reporte diário — 1 war room para análise — 13/12/2026',
     );
+    expect(reportBody(D, one).text).toContain(
+      'Informamos que, em 13/12/2026, foi enviado para análise o seguinte war room:',
+    );
+    expect(reportBody(D, one).text).toContain('os apontamentos do site, para');
     const many = { ...one, rows: [row(), row({ siteCode: 'PEIDT', kind: 'AS', city: null })] };
-    expect(reportSubject(many)).toBe(
-      '[VIVO Sirius] Reporte diário — War rooms enviados para análise — 13/12/2026',
+    expect(reportSubject(D, many)).toBe(
+      '[VIVO Sirius] Reporte diário — 2 war rooms para análise — 13/12/2026',
     );
 
-    const body = reportBody(many);
+    const body = reportBody(D, many);
     expect(body.text).toContain('Prezados,');
     expect(body.text).toContain(
       'Informamos que, em 13/12/2026, foram enviados para análise os seguintes war rooms:',
@@ -122,10 +129,26 @@ describe('client daily report', () => {
     expect(body.text).toContain('WR | PEIDT | PE588700 | PE | Ampliação de site |');
     expect(body.html).toContain('<th style=');
     expect(body.html).toContain('Água Preta/PE');
+    expect(body.text).toContain('os apontamentos de cada site, para');
+  });
+
+  it("follows the project's template: its text and its columns, in its order", () => {
+    const tpl = {
+      subject: 'Reporte {projeto} {data}\n({quantidade})',
+      body: 'Olá.\n{tabela}\n{resumo} {desconhecido}',
+      columns: ['SENT_DATE', 'SIGLA'] as const,
+    };
+    const v = { projeto: 'VIVO Sirius', date: '2026-12-13', rows: [row()] };
+    expect(reportSubject(tpl, v)).toBe('Reporte VIVO Sirius 13/12/2026 (1)');
+    const body = reportBody(tpl, v);
+    expect(body.text).toBe(
+      'Olá.\nData real | Sigla\n13/12/2026 | PEAPG\nTotal: 1 war room · 1 site novo {desconhecido}',
+    );
+    expect(body.html).toContain('Olá.<br><table');
   });
 
   it('escapes what comes from the sheet', () => {
-    const body = reportBody({
+    const body = reportBody(D, {
       projeto: 'P<x>',
       date: '2026-12-13',
       rows: [row({ technologies: '<b>x</b>' })],

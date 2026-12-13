@@ -43,6 +43,7 @@ export class ClientReportService {
     return {
       date: m.date,
       count: m.count,
+      to: m.to,
       cc: m.cc,
       subject: m.subject,
       html: m.html,
@@ -52,8 +53,7 @@ export class ClientReportService {
   async eml(q: ClientReportQuery) {
     const m = await this.message(q);
     if (!m.count) throw new ResourceNotFoundException('Tarefa enviada ao cliente nesse dia');
-    // The client's addresses are filled in Outlook; the team's copy comes from the template.
-    return { fileName: reportFileName(m.date), content: buildEml({ ...m, to: [] }) };
+    return { fileName: reportFileName(m.date), content: buildEml(m) };
   }
 
   private async message(q: ClientReportQuery) {
@@ -74,16 +74,17 @@ export class ClientReportService {
       technologies: technologiesFrom(r.pmo_scope),
       sentDate: r.sent_date,
     }));
-    // Only the team's copy comes from the project's template; the table is the report's own.
-    const template = await this.templates.template(q.projectId);
+    // The project's report template: recipients, copy, text and columns (decision I115).
+    const template = await this.templates.reportTemplate(q.projectId);
     // Sent to the client itself: the project's real name (the nickname hides it from executors).
     const vars = { projeto: projects[0].name, date, rows };
-    const body = reportBody(vars);
+    const body = reportBody(template, vars);
     return {
       date,
       count: rows.length,
+      to: template.to,
       cc: template.cc,
-      subject: reportSubject(vars),
+      subject: reportSubject(template, vars),
       html: body.html,
       text: body.text,
     };

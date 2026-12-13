@@ -83,6 +83,7 @@ describe('Controle de e-mail (e2e)', () => {
       name: project.name,
       active: true,
       custom: false,
+      customKinds: [],
     });
     const fresh = await superAdmin().get(`/email-templates/${project.id}`).expect(200);
     expect(fresh.body).toMatchObject({
@@ -122,6 +123,70 @@ describe('Controle de e-mail (e2e)', () => {
     expect(
       (await superAdmin().get('/email-templates/00000000-0000-4000-8000-000000000000')).status,
     ).toBe(404);
+  });
+
+  it('the report to the client is a template of its own, with its recipients', async () => {
+    const project = await createProject(ctx);
+    const url = `/email-templates/${project.id}?kind=CLIENT_REPORT`;
+    const fresh = await superAdmin().get(url).expect(200);
+    expect(fresh.body).toMatchObject({ kind: 'CLIENT_REPORT', custom: false, to: [], cc: [] });
+    expect(fresh.body.subject).toContain('Reporte diário');
+    expect(fresh.body.columns).toEqual([
+      'ACTIVITY',
+      'SIGLA',
+      'CLIENT_CODE',
+      'CITY_UF',
+      'KIND',
+      'TECHNOLOGIES',
+      'META_PLAN',
+      'SENT_DATE',
+    ]);
+    expect(fresh.body.defaults.columns).toEqual(fresh.body.columns);
+
+    const report = {
+      subject: 'Reporte {data}',
+      body: 'Prezados,\n{tabela}',
+      to: ['Cliente@Vivo.test', 'cliente@vivo.test'],
+      cc: ['time@exemplo.test'],
+      columns: ['SIGLA', 'SENT_DATE'],
+    };
+    const saved = await superAdmin().put(url).send(report).expect(200);
+    expect(saved.body).toMatchObject({
+      kind: 'CLIENT_REPORT',
+      custom: true,
+      to: ['cliente@vivo.test'],
+      columns: ['SIGLA', 'SENT_DATE'],
+    });
+    // The demand stays the default one, and takes no recipient list (it goes to the executor).
+    const demandUrl = `/email-templates/${project.id}`;
+    expect((await superAdmin().get(demandUrl).expect(200)).body).toMatchObject({
+      kind: 'DEMAND',
+      custom: false,
+    });
+    const demand = await superAdmin()
+      .put(demandUrl)
+      .send({ subject: 'D', body: '{tabela}', to: ['x@y.test'], cc: [], columns: ['SIGLA'] })
+      .expect(200);
+    expect(demand.body.to).toEqual([]);
+    expect((await superAdmin().get(url)).body.subject).toBe('Reporte {data}');
+    const list = await superAdmin().get('/email-templates').expect(200);
+    expect(list.body.items).toContainEqual(
+      expect.objectContaining({
+        id: project.id,
+        custom: true,
+        customKinds: ['CLIENT_REPORT', 'DEMAND'],
+      }),
+    );
+
+    // Each kind takes only its own columns; an unknown kind is refused.
+    for (const [target, bad] of [
+      [url, { ...report, columns: ['VALUE'] }],
+      [url, { ...report, to: ['não é e-mail'] }],
+      [demandUrl, { ...report, columns: ['META_PLAN'] }],
+      [`/email-templates/${project.id}?kind=OTHER`, report],
+    ] as const)
+      expect((await superAdmin().put(target).send(bad)).status).toBe(400);
+    expect((await superAdmin().get(`/email-templates/${project.id}?kind=OTHER`)).status).toBe(400);
   });
 
   it("builds one executor's demand, never another's, with the team in copy", async () => {
@@ -269,14 +334,10 @@ describe('Controle de e-mail (e2e)', () => {
 
   it('daily report to the client: only what was sent that day, without values', async () => {
     const { project } = await demand();
+    // The demand's copy is for the executor's e-mail, never the report's.
     await superAdmin()
       .put(`/email-templates/${project.id}`)
-      .send({
-        subject: 'x',
-        body: '{tabela}',
-        cc: ['time@exemplo.test'],
-        columns: ['SIGLA', 'DOCUMENT', 'TARGET', 'VALUE'],
-      })
+      .send({ subject: 'x', body: '{tabela}', cc: ['demanda@exemplo.test'], columns: ['SIGLA'] })
       .expect(200);
     const board = (await superAdmin().get(`/activities?projectId=${project.id}`).expect(200)).body
       .items as {
@@ -300,10 +361,11 @@ describe('Controle de e-mail (e2e)', () => {
     const today = await admin()
       .get(`/email-signal/client-report/preview?projectId=${project.id}`)
       .expect(200);
-    expect(today.body).toMatchObject({ count: 1, cc: ['time@exemplo.test'] });
+    expect(today.body).toMatchObject({ count: 1, to: [], cc: [] });
     expect(today.body.subject).toMatch(
-      /^\[Vivo Sirius \d+\] Reporte diário — War room enviado para análise — \d{2}\/\d{2}\/\d{4}$/,
+      /^\[Vivo Sirius \d+\] Reporte diário — 1 war room para análise — \d{2}\/\d{2}\/\d{4}$/,
     );
+    expect(today.body.html).toContain('foi enviado para análise o seguinte war room:');
     expect(today.body.html).toContain('CEIIP');
     expect(today.body.html).not.toContain('CEXXB');
     expect(today.body.html).toContain('Meta plan');
@@ -323,6 +385,25 @@ describe('Controle de e-mail (e2e)', () => {
     expect(before.body.count).toBe(1);
     expect(before.body.html).toContain('CEXXB');
 
+    // The project's report template: recipients, copy, text and columns.
+    await superAdmin()
+      .put(`/email-templates/${project.id}?kind=CLIENT_REPORT`)
+      .send({
+        subject: 'Reporte {projeto} ({quantidade})',
+        body: 'Prezados,\n{tabela}',
+        to: ['cliente@vivo.test'],
+        cc: ['time@exemplo.test'],
+        columns: ['SIGLA', 'SENT_DATE'],
+      })
+      .expect(200);
+    const custom = await admin()
+      .get(`/email-signal/client-report/preview?projectId=${project.id}`)
+      .expect(200);
+    expect(custom.body).toMatchObject({ to: ['cliente@vivo.test'], cc: ['time@exemplo.test'] });
+    expect(custom.body.subject).toMatch(/^Reporte Vivo Sirius \d+ \(1\)$/);
+    expect(custom.body.html).toContain('Data real');
+    expect(custom.body.html).not.toContain('Meta plan');
+
     const eml = await admin()
       .get(`/email-signal/client-report/eml?projectId=${project.id}`)
       .buffer(true)
@@ -337,6 +418,7 @@ describe('Controle de e-mail (e2e)', () => {
       /^attachment; filename="reporte-diario-\d{4}-\d{2}-\d{2}\.eml"$/,
     );
     expect(eml.body).toContain('X-Unsent: 1');
+    expect(eml.body).toContain('To: cliente@vivo.test');
     expect(eml.body).toContain('Cc: time@exemplo.test');
 
     // A day with nothing sent: an empty preview, no draft.
