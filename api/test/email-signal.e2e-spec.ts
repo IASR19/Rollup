@@ -267,6 +267,106 @@ describe('Controle de e-mail (e2e)', () => {
     );
   });
 
+  it('daily report to the client: only what was sent that day, without values', async () => {
+    const { project } = await demand();
+    await superAdmin()
+      .put(`/email-templates/${project.id}`)
+      .send({
+        subject: 'x',
+        body: '{tabela}',
+        cc: ['time@exemplo.test'],
+        columns: ['SIGLA', 'DOCUMENT', 'TARGET', 'VALUE'],
+      })
+      .expect(200);
+    const board = (await superAdmin().get(`/activities?projectId=${project.id}`).expect(200)).body
+      .items as {
+      id: string;
+      state: string;
+      site: { siteCode: string };
+      deliverable: { code: string };
+    }[];
+    const wr = (code: string) =>
+      board.find((c) => c.site.siteCode === code && c.deliverable.code === 'PRE-SOLUCAO')!;
+    for (const code of ['CEIIP', 'CEXXB'])
+      await admin()
+        .post(`/activities/${wr(code).id}/move`)
+        .send({ to: 'SENT_TO_CLIENT', expectedState: wr(code).state })
+        .expect(200);
+    // CEXXB went to the client yesterday: still waiting for the answer, not part of today's report.
+    await ctx.ds.query(`UPDATE activities SET sent_at = sent_at - interval '1 day' WHERE id = $1`, [
+      wr('CEXXB').id,
+    ]);
+
+    const today = await admin()
+      .get(`/email-signal/client-report/preview?projectId=${project.id}`)
+      .expect(200);
+    expect(today.body).toMatchObject({ count: 1, cc: ['time@exemplo.test'] });
+    expect(today.body.subject).toMatch(
+      /^\[Vivo Sirius \d+\] Reporte diário — War room enviado para análise — \d{2}\/\d{2}\/\d{4}$/,
+    );
+    expect(today.body.html).toContain('CEIIP');
+    expect(today.body.html).not.toContain('CEXXB');
+    expect(today.body.html).toContain('Meta plan');
+    expect(today.body.html).toMatch(/<td[^>]*>WR<\/td>/);
+    expect(today.body.html).toContain('Data real');
+    expect(today.body.html).not.toContain('Valor');
+
+    const yesterday = (
+      await ctx.ds.query(
+        `SELECT to_char(sent_at AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') AS d FROM activities WHERE id = $1`,
+        [wr('CEXXB').id],
+      )
+    )[0].d as string;
+    const before = await admin()
+      .get(`/email-signal/client-report/preview?projectId=${project.id}&date=${yesterday}`)
+      .expect(200);
+    expect(before.body.count).toBe(1);
+    expect(before.body.html).toContain('CEXXB');
+
+    const eml = await admin()
+      .get(`/email-signal/client-report/eml?projectId=${project.id}`)
+      .buffer(true)
+      .parse((r, cb) => {
+        let data = '';
+        r.on('data', (c: Buffer) => (data += c.toString()));
+        r.on('end', () => cb(null, data));
+      })
+      .expect(200);
+    expect(eml.headers['content-type']).toContain('message/rfc822');
+    expect(eml.headers['content-disposition']).toMatch(
+      /^attachment; filename="reporte-diario-\d{4}-\d{2}-\d{2}\.eml"$/,
+    );
+    expect(eml.body).toContain('X-Unsent: 1');
+    expect(eml.body).toContain('Cc: time@exemplo.test');
+
+    // A day with nothing sent: an empty preview, no draft.
+    const empty = await admin()
+      .get(`/email-signal/client-report/preview?projectId=${project.id}&date=2020-01-01`)
+      .expect(200);
+    expect(empty.body.count).toBe(0);
+    expect(
+      (await admin().get(`/email-signal/client-report/eml?projectId=${project.id}&date=2020-01-01`))
+        .status,
+    ).toBe(404);
+    // Wrong format, a day that does not exist, a time in it: refused before reaching the database.
+    for (const date of ['13-12-2026', '2026-02-30', '2026-13-01', '2026-12-13T10:00:00Z'])
+      expect(
+        (
+          await admin().get(
+            `/email-signal/client-report/preview?projectId=${project.id}&date=${encodeURIComponent(date)}`,
+          )
+        ).status,
+      ).toBe(400);
+    const pmo = await userSession(ctx, UserRole.PMO);
+    expect(
+      (
+        await http(ctx.app, pmo.session).get(
+          `/email-signal/client-report/preview?projectId=${project.id}`,
+        )
+      ).status,
+    ).toBe(403);
+  });
+
   it('refuses what is not one demand, and the PMO', async () => {
     const { cards, a, of } = await demand();
     const other = await demand();

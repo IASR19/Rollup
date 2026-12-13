@@ -8,7 +8,8 @@ import {
   RequireAdmin,
   RequireSuperAdmin,
 } from '../auth/decorators/permissions.decorator';
-import { EmailTemplateDto, SignalQuery } from './dto/email-signal.dto';
+import { ClientReportService } from './client-report.service';
+import { ClientReportQuery, EmailTemplateDto, SignalQuery } from './dto/email-signal.dto';
 import { EmailSignalService } from './email-signal.service';
 import { EmailTemplatesService } from './email-templates.service';
 
@@ -47,7 +48,10 @@ export class EmailTemplatesController {
 @RequireAdmin()
 @Controller('email-signal')
 export class EmailSignalController {
-  constructor(private readonly signal: EmailSignalService) {}
+  constructor(
+    private readonly signal: EmailSignalService,
+    private readonly clientReport: ClientReportService,
+  ) {}
 
   @Get('preview')
   preview(@Query() q: SignalQuery) {
@@ -56,10 +60,24 @@ export class EmailSignalController {
 
   @Get('eml')
   async eml(@Query() q: SignalQuery, @Res() res: Response) {
-    const { fileName, content } = await this.signal.eml(q);
-    res.setHeader('Content-Type', 'message/rfc822');
-    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-    res.setHeader('Cache-Control', 'no-store');
-    res.send(content);
+    sendEml(res, await this.signal.eml(q));
   }
+
+  /** "Reporte diário": the documents sent to the client on one day, as a draft to the client. */
+  @Get('client-report/preview')
+  clientReportPreview(@Query() q: ClientReportQuery) {
+    return this.clientReport.preview(q);
+  }
+
+  @Get('client-report/eml')
+  async clientReportEml(@Query() q: ClientReportQuery, @Res() res: Response) {
+    sendEml(res, await this.clientReport.eml(q));
+  }
+}
+
+function sendEml(res: Response, { fileName, content }: { fileName: string; content: string }) {
+  res.setHeader('Content-Type', 'message/rfc822');
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(content);
 }

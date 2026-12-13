@@ -80,8 +80,7 @@ export const signalQuery = (t: SignalTarget) => ({
 /** "a@x.com; b@x.com\nc@x.com" → ["a@x.com", "b@x.com", "c@x.com"]. */
 export const parseEmails = (text: string) => text.split(/[\s,;]+/).filter(Boolean);
 
-export const useTemplateProjects = () =>
-  useQuery({ queryKey: ['email-templates'], queryFn: () => api.get<{ items: TemplateProject[] }>('/email-templates') });
+export const useTemplateProjects = () => useQuery({ queryKey: ['email-templates'], queryFn: () => api.get<{ items: TemplateProject[] }>('/email-templates') });
 
 export const useEmailTemplate = (projectId: string) =>
   useQuery({
@@ -100,6 +99,23 @@ export function useSaveEmailTemplate(projectId: string) {
     },
   });
 }
+
+/** "Reporte diário" to the client (same shape as the API's client-report preview). */
+export interface ClientReportPreview {
+  date: string;
+  count: number;
+  cc: string[];
+  subject: string;
+  html: string;
+}
+
+export const useClientReport = (projectId: string, date: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['client-report', projectId, date],
+    queryFn: () => api.get<ClientReportPreview>('/email-signal/client-report/preview', { projectId, date }),
+    enabled: enabled && Boolean(projectId),
+    staleTime: 0,
+  });
 
 export const useSignalPreview = (t: SignalTarget, enabled: boolean) =>
   useQuery({

@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TemplateForm } from '@/pages/admin/EmailControlPage';
 import { ToastProvider } from '@/shared/ui/Toast';
 
+import { todayLocal } from '@/lib/format';
+
 import { parseEmails } from './api';
+import { ClientReportDialog } from './ClientReportDialog';
 import { EmailSignalDialog } from './EmailSignalDialog';
 
 const WAIT = { timeout: 5000 };
@@ -52,11 +55,7 @@ describe('Controle de e-mail', () => {
   });
 
   it('saves the checked columns in the order set with the arrows', async () => {
-    wrap(
-      <TemplateForm
-        initial={{ ...base, subject: 'S', body: '{tabela}', cc: ['time@x.com'], columns: ['SIGLA', 'CLIENT_CODE', 'SITE'] }}
-      />,
-    );
+    wrap(<TemplateForm initial={{ ...base, subject: 'S', body: '{tabela}', cc: ['time@x.com'], columns: ['SIGLA', 'CLIENT_CODE', 'SITE'] }} />);
     // Unchecked columns come after the chosen ones: check Deadline, uncheck Código do cliente.
     fireEvent.click(screen.getByRole('checkbox', { name: 'Deadline' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Código do cliente' }));
@@ -100,5 +99,24 @@ describe('Sinalizar via e-mail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Abrir no Outlook' }));
     await vi.waitFor(() => expect(calls.download).toHaveLength(1), WAIT);
     expect(calls.download[0]).toEqual(['/email-signal/eml', { partnerId: 'p1', activityIds: 'a1,a2', siteIds: undefined, projectDeliverableId: undefined }]);
+  });
+});
+
+describe('Reporte diário ao cliente', () => {
+  it('shows the report of the day and downloads its draft', async () => {
+    calls.preview = { date: todayLocal(), count: 6, cc: ['time@x.com'], subject: '[Vivo] Reporte diário — War rooms enviados para análise', html: '<p>tabela</p>' };
+    wrap(<ClientReportDialog projectId="pr1" onClose={() => {}} />);
+    await screen.findByText('[Vivo] Reporte diário — War rooms enviados para análise', undefined, WAIT);
+    expect(screen.getByText('6 atividades enviadas nesse dia')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir no Outlook' }));
+    await vi.waitFor(() => expect(calls.download).toHaveLength(1), WAIT);
+    expect(calls.download[0]).toEqual(['/email-signal/client-report/eml', { projectId: 'pr1', date: todayLocal() }]);
+  });
+
+  it('a day with nothing sent: says so and offers no draft', async () => {
+    calls.preview = { date: '2020-01-01', count: 0, cc: [], subject: 'x', html: '' };
+    wrap(<ClientReportDialog projectId="pr1" onClose={() => {}} />);
+    await screen.findByText(/Nenhuma atividade deste projeto foi enviada ao cliente/, undefined, WAIT);
+    expect((screen.getByRole('button', { name: 'Abrir no Outlook' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

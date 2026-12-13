@@ -13,7 +13,7 @@ import {
 } from '@dnd-kit/core';
 import { Box, Button, InputAdornment, OutlinedInput } from '@mui/material';
 import { CalendarClock, Check, FileText, Search, Trash2, UserPlus, X } from 'lucide-react';
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -22,6 +22,7 @@ import { useArea } from '@/context/area';
 import { activityKeys, useBoard, useTransition } from '@/features/activities/queries';
 import { MoveDialog } from '@/features/activities/MoveDialog';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
+import { ClientReportButton } from '@/features/email-signal/ClientReportDialog';
 import { AssignedNote } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityCard, actionForMove, NEEDS_REASON, targetState, type TransitionAction } from '@/features/activities/types';
 import { useLookups, useProject } from '@/features/projects/queries';
@@ -228,6 +229,7 @@ function Column({
   selection,
   onToggle,
   readOnly,
+  action,
 }: {
   state: ActivityState;
   cards: ActivityCard[];
@@ -239,6 +241,8 @@ function Column({
   onToggle: (c: ActivityCard) => void;
   /** PMO: cards open the task and are never dragged. */
   readOnly: boolean;
+  /** A tool on the column header (the daily report on "Enviado ao cliente"). */
+  action?: ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: state, disabled: !allowed });
   const [shown, setShown] = useState(COLUMN_PAGE);
@@ -264,6 +268,7 @@ function Column({
       <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, px: 1.5, pt: 1.5, pb: 1 }}>
         <Box sx={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: tokens.muted }}>{STATE_LABEL[state]}</Box>
         <Box sx={{ fontSize: 12, fontWeight: 600, color: tokens.subtle, fontVariantNumeric: 'tabular-nums' }}>{formatInt(cards.length)}</Box>
+        {action && <Box sx={{ ml: 'auto', alignSelf: 'center' }}>{action}</Box>}
       </Box>
       <Box sx={{ overflowY: 'auto', px: 1, pb: 1, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
         {cards
@@ -576,6 +581,7 @@ export default function BoardPage() {
                   selection={selection}
                   onToggle={toggle}
                   readOnly={!canEdit}
+                  action={canEdit && s === 'SENT_TO_CLIENT' ? <ClientReportButton projectId={projectId} /> : undefined}
                 />
               ))}
             </Box>

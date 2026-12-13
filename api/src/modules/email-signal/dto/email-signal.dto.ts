@@ -4,11 +4,13 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsArray,
+  IsDateString,
   IsEmail,
   IsIn,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -80,4 +82,16 @@ export class SignalQuery {
   @IsOptional()
   @IsUUID('all')
   projectDeliverableId?: string;
+}
+
+/** "Reporte diário" to the client: one project, one day (São Paulo). */
+export class ClientReportQuery {
+  @IsUUID('all')
+  projectId: string;
+
+  /** YYYY-MM-DD (a real day: 2026-02-30 is refused); today when left out. */
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'Data inválida.' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Data inválida.' })
+  date?: string;
 }

@@ -84,7 +84,7 @@ const monthLabel = (ym: string | null) => {
   const m = ym ? /^(\d{4})-(\d{2})$/.exec(ym) : null;
   return m ? `${MONTHS[Number(m[2]) - 1]}/${m[1]}` : null;
 };
-const dateLabel = (ymd: string | null) => {
+export const dateLabel = (ymd: string | null) => {
   const m = ymd ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd) : null;
   return m ? `${m[3]}/${m[2]}/${m[1]}` : null;
 };
@@ -159,7 +159,7 @@ export function renderSubject(tpl: string, v: SignalVars): string {
   return fill(tpl, values(v)).replace(/[\r\n]+/g, ' ');
 }
 
-const escapeHtml = (s: string) =>
+export const escapeHtml = (s: string) =>
   s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -173,7 +173,7 @@ const TH =
   'background:#a6a6a6;color:#ffffff;font-weight:bold;text-align:center;border:1px solid #7f7f7f;padding:6px 12px';
 const TD = 'text-align:center;border:1px solid #7f7f7f;padding:4px 12px';
 
-function tableHtml(titles: string[], lines: string[][]): string {
+export function tableHtml(titles: string[], lines: string[][]): string {
   const head = titles.map((t) => `<th style="${TH}">${escapeHtml(t)}</th>`).join('');
   const body = lines
     .map((line, i) => {
@@ -184,7 +184,7 @@ function tableHtml(titles: string[], lines: string[][]): string {
   return `<table style="${TABLE}" cellpadding="0" cellspacing="0"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-const tableText = (titles: string[], lines: string[][]) =>
+export const tableText = (titles: string[], lines: string[][]) =>
   [titles, ...lines].map((line) => line.join(' | ')).join('\n');
 
 /** The tables a body can carry: the demand ({tabela}) and the agreed values ({valores}). */
