@@ -1,5 +1,5 @@
 import { Box, Checkbox, Table, TableBody, TableCell, TableHead, TableRow, useMediaQuery, useTheme } from '@mui/material';
-import type { KeyboardEvent, ReactNode } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { tokens } from '@/theme/tokens';
 
@@ -182,7 +182,7 @@ export function DataTable<T>({
   }
 
   return (
-    <Box sx={{ width: '100%', overflowX: 'auto' }}>
+    <ScrollX>
       <Table aria-label={ariaLabel} size="small">
         <TableHead>
           <TableRow>
@@ -227,7 +227,56 @@ export function DataTable<T>({
           ))}
         </TableBody>
       </Table>
-    </Box>
+    </ScrollX>
+  );
+}
+
+/**
+ * Horizontal scroll with a second scrollbar above the content, kept in step with the one below,
+ * so a wide table can be moved sideways without first going down to its last row.
+ * The top bar shows only when the content is wider than the box.
+ */
+function ScrollX({ children }: { children: ReactNode }) {
+  const top = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [overflows, setOverflows] = useState(false);
+
+  useEffect(() => {
+    const el = body.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      setWidth(el.scrollWidth);
+      setOverflows(el.scrollWidth > el.clientWidth + 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
+
+  // Each bar follows the other; the equality check stops the two handlers from echoing forever.
+  const follow = (from: HTMLDivElement | null, to: HTMLDivElement | null) => {
+    if (from && to && to.scrollLeft !== from.scrollLeft) to.scrollLeft = from.scrollLeft;
+  };
+
+  return (
+    <>
+      {overflows && (
+        <Box
+          ref={top}
+          aria-hidden
+          onScroll={() => follow(top.current, body.current)}
+          sx={{ width: '100%', overflowX: 'auto', overflowY: 'hidden' }}
+        >
+          <Box sx={{ width, height: '1px' }} />
+        </Box>
+      )}
+      <Box ref={body} onScroll={() => follow(body.current, top.current)} sx={{ width: '100%', overflowX: 'auto' }}>
+        {children}
+      </Box>
+    </>
   );
 }
 
