@@ -7,6 +7,7 @@ import {
   setupApp,
   teardown,
   TestContext,
+  uploadSmall,
   userSession,
 } from './helpers';
 
@@ -667,5 +668,129 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
     expect(notThere.body).toMatchObject({ total: 0, items: [] });
     const all = await admin.get('/pmo/sites?search=BRD').expect(200);
     expect(all.body.total).toBe(2);
+  });
+
+  it('"Fazer?": internal control with the reason, its history and e-mails attached; the admin writes, the PMO reads', async () => {
+    const admin = http(ctx.app, ctx.admin);
+    const pmo = http(ctx.app, (await userSession(ctx, UserRole.PMO)).session);
+    await admin
+      .post('/pmo/imports')
+      .send({ fileName: 'fazer.xlsm', rows: [row('WK1'), row('WK2')] })
+      .expect(200);
+    const listed = await byPmts('search=WK');
+    const wk1 = listed.get('WK1');
+    // Everything starts as "Fazer".
+    expect(wk1.work).toEqual({ decision: 'DO', at: null, by: null, notes: 0 });
+
+    // "Não fazer" needs the reason; the PMO account only reads.
+    const noReason = await admin.patch(`/pmo/sites/${wk1.id}/work`).send({ decision: 'SKIP' });
+    expect(noReason.status).toBe(400);
+    await pmo.patch(`/pmo/sites/${wk1.id}/work`).send({ decision: 'SKIP', text: 'x' }).expect(403);
+    const pmoUpload = await uploadSmall(
+      ctx,
+      (await userSession(ctx, UserRole.PMO)).session,
+      { purpose: 'PMO_NOTE' },
+      'x.eml',
+      Buffer.from('x'),
+    );
+    expect(pmoUpload.status).toBe(403);
+    const exe = await uploadSmall(
+      ctx,
+      ctx.admin,
+      { purpose: 'PMO_NOTE' },
+      'x.exe',
+      Buffer.from('x'),
+    );
+    expect(exe.body.errorCode).toBe('FILE_TYPE_NOT_ALLOWED');
+
+    const email = await uploadSmall(
+      ctx,
+      ctx.admin,
+      { purpose: 'PMO_NOTE' },
+      'pedido-cliente.eml',
+      Buffer.from('From: cliente@example.com\r\nSubject: Cancelar\r\n\r\nNao fazer.'),
+    );
+    expect(email.status).toBe(200);
+    const skipped = await admin
+      .patch(`/pmo/sites/${wk1.id}/work`)
+      .send({
+        decision: 'SKIP',
+        text: 'Cliente cancelou o site',
+        saidBy: 'João (cliente)',
+        saidOn: '2026-12-10',
+        fileIds: [email.body.id],
+      })
+      .expect(200);
+    expect(skipped.body.work).toMatchObject({ decision: 'SKIP', notes: 1, by: expect.any(String) });
+    const again = await admin
+      .patch(`/pmo/sites/${wk1.id}/work`)
+      .send({ decision: 'SKIP', text: 'de novo' });
+    expect(again.body.errorCode).toBe('PMO_WORK_UNCHANGED');
+
+    // A file goes with one note only.
+    const reused = await admin
+      .post(`/pmo/sites/${wk1.id}/work-notes`)
+      .send({ text: 'outra', fileIds: [email.body.id] });
+    expect(reused.body.errorCode).toBe('PMO_NOTE_ATTACHMENT_INVALID');
+    const empty = await admin.post(`/pmo/sites/${wk1.id}/work-notes`).send({ text: '  ' });
+    expect(empty.body.errorCode).toBe('PMO_NOTE_EMPTY');
+    // A day the calendar does not have is a 400, not a database error.
+    await admin
+      .post(`/pmo/sites/${wk1.id}/work-notes`)
+      .send({ text: 'data errada', saidOn: '2026-02-31' })
+      .expect(400);
+    await admin
+      .post(`/pmo/sites/${wk1.id}/work-notes`)
+      .send({ text: 'Cliente confirmou por e-mail', saidOn: '2026-12-12' })
+      .expect(201);
+
+    // The filter and the list.
+    const skips = await byPmts('search=WK&work=SKIP');
+    expect([...skips.keys()]).toEqual(['WK1']);
+    expect(skips.get('WK1').work.notes).toBe(2);
+    expect([...(await byPmts('search=WK&work=DO')).keys()]).toEqual(['WK2']);
+
+    // The history, newest first: who said it, when, who registered it and the e-mail.
+    const notes = (await pmo.get(`/pmo/sites/${wk1.id}/work-notes`).expect(200)).body.items;
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toMatchObject({
+      kind: 'NOTE',
+      text: 'Cliente confirmou por e-mail',
+      files: [],
+    });
+    expect(notes[1]).toMatchObject({
+      kind: 'SKIP',
+      text: 'Cliente cancelou o site',
+      saidBy: 'João (cliente)',
+      saidOn: '2026-12-10',
+      by: expect.any(String),
+      files: [{ id: email.body.id, name: 'pedido-cliente.eml', sizeBytes: expect.any(Number) }],
+    });
+    // The PMO downloads it; an executor never does.
+    await pmo.get(`/files/${email.body.id}/download`).expect(200);
+    const partner = await createPartner(ctx);
+    const executor = await userSession(ctx, UserRole.PARTNER, partner.id);
+    await http(ctx.app, executor.session).get(`/files/${email.body.id}/download`).expect(404);
+    await http(ctx.app, executor.session).get(`/pmo/sites/${wk1.id}/work-notes`).expect(403);
+
+    // Back to "Fazer": kept in the history too.
+    const back = await admin
+      .patch(`/pmo/sites/${wk1.id}/work`)
+      .send({ decision: 'DO' })
+      .expect(200);
+    expect(back.body.work).toMatchObject({ decision: 'DO', notes: 3 });
+    // A new import does not touch it (ours, not the sheet's).
+    await admin
+      .patch(`/pmo/sites/${wk1.id}/work`)
+      .send({ decision: 'SKIP', text: 'Cancelado de vez' })
+      .expect(200);
+    await admin
+      .post('/pmo/imports')
+      .send({
+        fileName: 'fazer-2.xlsm',
+        rows: [row('WK1', { stage: '11.WR APROVAÇÃO' }), row('WK2')],
+      })
+      .expect(200);
+    expect((await byPmts('search=WK1')).get('WK1').work.decision).toBe('SKIP');
   });
 });

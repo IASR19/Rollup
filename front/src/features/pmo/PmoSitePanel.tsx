@@ -12,7 +12,7 @@ import { tokens } from '@/theme/tokens';
 import { Facts, PoChip, ScopeFacts } from './PmtsDialog';
 import { lightTone, NEXT_STEP_LABEL, PO_LABEL, type PmoSite, type PoKey } from './types';
 
-type PmoOfSite = Omit<PmoSite, 'id' | 'projects' | 'status' | 'siteId' | 'changedAt'> & { syncedAt: string; outdated: boolean };
+type PmoOfSite = Omit<PmoSite, 'id' | 'projects' | 'status' | 'siteId' | 'changedAt' | 'work' | 'internal'> & { syncedAt: string; outdated: boolean };
 
 const PO_FIELD: Record<PoKey, keyof PmoOfSite> = {
   equipment: 'poEquipment',

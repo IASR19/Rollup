@@ -17,6 +17,8 @@ export type UploadTarget =
   | { purpose: 'CHAT_ATTACHMENT'; projectId: string }
   /** Docs auxiliares of the project (admin only): the folder, or null for the project's root. */
   | { purpose: 'AUX_DOC'; projectId: string; folderId: string | null }
+  /** File of a note in the "Fazer?" history of the Painel PMO (admin only; tied when the note is saved). */
+  | { purpose: 'PMO_NOTE' }
   /** Input package: optional attachment field and restriction to one task of the site. */
   | { purpose: 'INPUT_PACKAGE'; siteId: string; fieldId?: string | null; activityId?: string | null };
 
@@ -40,6 +42,7 @@ function targetKey(t: UploadTarget) {
   if (t.purpose === 'PREMISES') return `p:${t.projectId}`;
   if (t.purpose === 'CHAT_ATTACHMENT') return `c:${t.projectId}`;
   if (t.purpose === 'AUX_DOC') return `x:${t.projectId}:${t.folderId ?? '-'}`;
+  if (t.purpose === 'PMO_NOTE') return 'n';
   return `${t.purpose === 'SUBMISSION' ? 'a' : 'r'}:${t.activityId}`;
 }
 

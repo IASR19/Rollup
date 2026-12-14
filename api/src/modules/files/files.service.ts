@@ -22,6 +22,7 @@ import {
 } from '../chat/chat.rules';
 import { chatProjectAccessible } from '../chat/chat-access';
 import { standardFileName } from '../pipeline/pipeline.rules';
+import { PMO_NOTE_EXTENSIONS, PMO_NOTE_MAX_BYTES } from '../pmo/pmo.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { partnerSeesProjectSql } from '../projects/project-access';
 import { CompleteUploadDto, StartUploadDto } from './dto/file.dto';
@@ -165,6 +166,17 @@ export class FilesService {
           CommonErrorCodes.FILE_TYPE_NOT_ALLOWED,
           `Arquivos .${ext} não podem ir para os docs auxiliares (programas e scripts).`,
         );
+    } else if (dto.purpose === 'PMO_NOTE') {
+      if (!PMO_NOTE_EXTENSIONS.includes(ext))
+        throw new BusinessException(
+          CommonErrorCodes.FILE_TYPE_NOT_ALLOWED,
+          `No histórico do "Fazer?", anexe ${PMO_NOTE_EXTENSIONS.join(', ')}.`,
+        );
+      if (dto.size > PMO_NOTE_MAX_BYTES)
+        throw new BusinessException(
+          CommonErrorCodes.UPLOAD_INVALID,
+          `Anexos do histórico podem ter até ${PMO_NOTE_MAX_BYTES / 1024 / 1024} MB.`,
+        );
     } else {
       const settings = await this.catalog.settings();
       if (!ext || !settings.allowedExtensions.includes(ext))
@@ -181,7 +193,12 @@ export class FilesService {
     let kind: FileKind;
     let fieldId: string | null = null;
     let auxFolderId: string | null = null;
-    if (dto.purpose === 'AUX_DOC') {
+    if (dto.purpose === 'PMO_NOTE') {
+      // "Fazer?" of the Painel PMO: internal, admin only; tied to its note when the note is saved.
+      if (user.role !== UserRole.ADMIN)
+        throw new UnauthorizedOperationException('Só o administrador anexa arquivos ao histórico.');
+      kind = FileKind.PMO_NOTE;
+    } else if (dto.purpose === 'AUX_DOC') {
       // Docs auxiliares: the admin uploads, everyone who may look at the project downloads.
       if (user.role !== UserRole.ADMIN)
         throw new UnauthorizedOperationException('Só o administrador envia docs auxiliares.');
@@ -301,7 +318,9 @@ export class FilesService {
           ? `projects/${projectId}/chat/${id}/${safeName(dto.fileName)}`
           : kind === FileKind.AUX_DOC
             ? `projects/${projectId}/aux/${id}/${safeName(dto.fileName)}`
-            : `sites/${siteId}/${kind.toLowerCase()}/${id}/${safeName(dto.fileName)}`;
+            : kind === FileKind.PMO_NOTE
+              ? `pmo/notes/${id}/${safeName(dto.fileName)}`
+              : `sites/${siteId}/${kind.toLowerCase()}/${id}/${safeName(dto.fileName)}`;
     const partSize = partSizeFor(dto.size);
     let uploadId: string;
     try {
@@ -576,8 +595,8 @@ export class FilesService {
     if (file.kind === FileKind.CHAT_ATTACHMENT) return file.createdBy === user.id;
     if (seesAll(user.role)) return true;
     if (user.role !== UserRole.PARTNER || !user.partnerId) return false;
-    // Premises are internal: never reach a partner.
-    if (file.kind === FileKind.PREMISES) return false;
+    // Premises and the PMO's "Fazer?" history are internal: never reach a partner.
+    if (file.kind === FileKind.PREMISES || file.kind === FileKind.PMO_NOTE) return false;
     // Docs auxiliares: any executor who may look at the (active) project, with or without a task.
     if (file.kind === FileKind.AUX_DOC) {
       const rows: unknown[] = await this.ds.query(

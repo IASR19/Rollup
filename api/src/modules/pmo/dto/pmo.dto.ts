@@ -6,6 +6,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsDateString,
   IsIn,
   IsInt,
   IsNumber,
@@ -16,15 +17,27 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
 import { PaginationDto } from '../../../common/dto/pagination.dto';
-import { EXECUTIVE_PROJECT, type ExecutiveProject, NEXT_STEPS } from '../pmo.rules';
+import {
+  EXECUTIVE_PROJECT,
+  type ExecutiveProject,
+  NEXT_STEPS,
+  PMO_NOTE_MAX_FILES,
+  WORK_DECISIONS,
+  type WorkDecision,
+} from '../pmo.rules';
 import { INTERNAL_STATUSES } from '../pmo-board';
 import { OVERVIEW_GROUPS } from '../pmo-overview';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+const trimOrNull = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() || null : value;
 const MONTH_OR_NONE = /^(\d{4}-(0[1-9]|1[0-2])|none)$/;
 
 /** Trims; empty strings become undefined (the cell had nothing). */
@@ -313,6 +326,11 @@ export class PmoFilterQuery extends IntersectionType(PmoSlicerQuery, PaginationD
   @IsIn([...NEXT_STEPS, 'none'])
   nextStep?: string;
 
+  /** "Fazer?" (ours): DO or SKIP. */
+  @IsOptional()
+  @IsIn(WORK_DECISIONS)
+  work?: string;
+
   /** Status interno (on Rollup's board) of the WR, PPI and BOQ, or "none" (not on the board). */
   @IsOptional()
   @IsIn([...INTERNAL_STATUSES, 'none'])
@@ -368,6 +386,43 @@ export class PmoFilterQuery extends IntersectionType(PmoSlicerQuery, PaginationD
 export class PmoExecutiveProjectDto {
   @IsIn(EXECUTIVE_PROJECT)
   status: ExecutiveProject;
+}
+
+/** An entry of the "Fazer?" history: what was said, by whom and when, and its files (.eml…). */
+export class PmoNoteDto {
+  @IsOptional()
+  @Transform(trimOrNull)
+  @IsString()
+  @MaxLength(4000, { message: 'Texto longo demais (máximo de 4000 caracteres).' })
+  text?: string | null;
+
+  /** Who said it (e.g. the client's contact); who registers it is recorded on its own. */
+  @IsOptional()
+  @Transform(trimOrNull)
+  @IsString()
+  @MaxLength(120)
+  saidBy?: string | null;
+
+  /** When it was said (YYYY-MM-DD): the format, and a day the calendar has (not 2026-02-31). */
+  @IsOptional()
+  @Transform(trimOrNull)
+  @ValidateIf((_, v) => v !== null)
+  @Matches(DAY, { message: 'Data inválida.' })
+  @IsDateString({ strict: true }, { message: 'Data inválida.' })
+  saidOn?: string | null;
+
+  /** Files uploaded with purpose PMO_NOTE and not tied to a note yet. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(PMO_NOTE_MAX_FILES, { message: `Anexe até ${PMO_NOTE_MAX_FILES} arquivos.` })
+  @IsUUID('4', { each: true })
+  fileIds?: string[];
+}
+
+/** "Fazer?": SKIP needs the reason (text); DO may come with a note. */
+export class PmoWorkDecisionDto extends PmoNoteDto {
+  @IsIn(WORK_DECISIONS)
+  decision: WorkDecision;
 }
 
 export class PmoPullDto {

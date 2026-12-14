@@ -1,10 +1,10 @@
 import { Check, Column, Entity, Index, JoinColumn, ManyToOne, ValueTransformer } from 'typeorm';
 
-import { BaseEntity } from '../../../common/entities/base.entity';
+import { BaseEntity, ImmutableEntity } from '../../../common/entities/base.entity';
 import { Project } from '../../projects/entities/project.entities';
 import { Site } from '../../sites/entities/site.entity';
 import { User } from '../../users/entities/user.entity';
-import type { ExecutiveProject, PmoScope } from '../pmo.rules';
+import type { ExecutiveProject, PmoScope, WorkDecision, WorkNoteKind } from '../pmo.rules';
 
 /** numeric → number | null (pg returns numeric as string). */
 const decimal: ValueTransformer = {
@@ -46,6 +46,7 @@ export class PmoImport extends BaseEntity {
 @Index('IDX_pmo_sites_stage', ['stage'])
 @Check('CHK_pmo_sites_meta', `meta_month IS NULL OR meta_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`)
 @Check('CHK_pmo_sites_executive_project', `executive_project IN ('TO_CHECK', 'MISSING', 'HAVE')`)
+@Check('CHK_pmo_sites_work_decision', `work_decision IN ('DO', 'SKIP')`)
 export class PmoSite extends BaseEntity {
   @Column({ type: 'varchar', length: 60 })
   pmts: string;
@@ -179,6 +180,24 @@ export class PmoSite extends BaseEntity {
   @JoinColumn({ name: 'executive_project_by' })
   executiveProjectUser?: User;
 
+  /**
+   * Ours, not the sheet's: "Fazer?" — DO (the default) or SKIP (we will not do this PMTS). The
+   * reason and what came after (e-mails…) live in pmo_site_notes.
+   */
+  @Column({ name: 'work_decision', type: 'varchar', length: 4, default: 'DO' })
+  workDecision: WorkDecision;
+
+  /** Who decided last, and when (null: never touched). */
+  @Column({ name: 'work_decision_at', type: 'timestamptz', nullable: true })
+  workDecisionAt: Date | null;
+
+  @Column({ name: 'work_decision_by', type: 'uuid', nullable: true })
+  workDecisionBy: string | null;
+
+  @ManyToOne(() => User, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'work_decision_by' })
+  workDecisionUser?: User;
+
   @Column({ name: 'data_hash', type: 'char', length: 32 })
   dataHash: string;
 
@@ -239,4 +258,40 @@ export class PmoSiteLink extends BaseEntity {
   /** The PMO data as pulled (to show what changed since). */
   @Column({ type: 'jsonb' })
   snapshot: Record<string, unknown>;
+}
+
+/**
+ * History of the "Fazer?" of a PMTS: each change of the decision (SKIP with its reason, DO when it
+ * comes back) and every note added later (an e-mail that came after…), with files (PMO_NOTE).
+ * Append-only.
+ */
+@Entity('pmo_site_notes')
+@Index('IDX_pmo_site_notes_site', ['pmoSiteId', 'createdAt'])
+@Check('CHK_pmo_site_notes_kind', `kind IN ('SKIP', 'DO', 'NOTE')`)
+export class PmoSiteNote extends ImmutableEntity {
+  @Column({ name: 'pmo_site_id', type: 'uuid' })
+  pmoSiteId: string;
+
+  @ManyToOne(() => PmoSite, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'pmo_site_id' })
+  pmoSite?: PmoSite;
+
+  /** SKIP: marked "Não fazer" (text = the reason); DO: back to "Fazer"; NOTE: added to the history. */
+  @Column({ type: 'varchar', length: 4 })
+  kind: WorkNoteKind;
+
+  @Column({ type: 'text', nullable: true })
+  text: string | null;
+
+  /** Who said it (e.g. the client's contact), as typed; who registered it is created_by. */
+  @Column({ name: 'said_by', type: 'varchar', length: 120, nullable: true })
+  saidBy: string | null;
+
+  /** When it was said (local calendar date); null: not informed. */
+  @Column({ name: 'said_on', type: 'date', nullable: true })
+  saidOn: string | null;
+
+  @ManyToOne(() => User, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'created_by' })
+  creator?: User;
 }

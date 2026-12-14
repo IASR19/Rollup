@@ -39,6 +39,7 @@ import {
   STATUS_LABEL,
 } from './types';
 import { PMTS_PAGE_SIZE, type PmtsPickerState } from './usePmtsPicker';
+import { SKIP_ROW_BACKGROUND, WorkMark } from './WorkDecision';
 
 const STATUS_TONE: Record<PmoStatus, 'neutral' | 'yellow' | 'green'> = { NEW: 'neutral', UPDATED: 'yellow', SYNCED: 'green' };
 
@@ -131,6 +132,7 @@ export function PmtsPicker({
       primary: true,
       render: (r) => <CellTitle title={`${r.pmts}${r.siteCode ? ` · ${r.siteCode}` : ''}`} sub={[r.name, [r.city, r.uf].filter(Boolean).join('/')].filter(Boolean).join(' — ')} />,
     },
+    { key: 'work', header: 'Fazer?', render: (r) => <WorkMark site={r} /> },
     { key: 'kind', header: 'Tipo', render: (r) => <CellTitle title={r.kind ?? '—'} sub={r.scope.pmtsType} /> },
     {
       key: 'meta',
@@ -256,6 +258,17 @@ export function PmtsPicker({
               { value: 'none', label: 'Não dá para saber' },
             ]}
             onValueChange={(v) => set('nextStep', v)}
+          />
+          <SelectInput
+            label="Fazer?"
+            value={filters.work}
+            placeholder="Todos"
+            options={[
+              { value: '', label: 'Todos' },
+              { value: 'DO', label: 'Fazer' },
+              { value: 'SKIP', label: 'Não fazer' },
+            ]}
+            onValueChange={(v) => set('work', v)}
           />
           <SelectInput
             label="Projeto executivo"
@@ -441,6 +454,7 @@ export function PmtsPicker({
             columns={columns}
             rows={list.data.items}
             rowKey={(r) => r.id}
+            rowBackground={(r) => (r.work.decision === 'SKIP' ? SKIP_ROW_BACKGROUND : undefined)}
             onRowClick={setOpen}
             selection={projectId ? { selected, onChange: picker.setSelected, canSelect: (r) => r.status !== 'SYNCED' } : undefined}
             empty={<EmptyState title="Nenhum PMTS com estes filtros." />}

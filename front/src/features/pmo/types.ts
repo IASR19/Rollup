@@ -157,6 +157,41 @@ export const INTERNAL_TONE: Record<InternalStatus, 'neutral' | 'blue' | 'yellow'
   NOT_APPLICABLE: 'neutral',
 };
 
+/** "Fazer?" (internal control of ours): do the PMTS (default) or not. */
+export type WorkDecision = 'DO' | 'SKIP';
+
+export interface PmoWork {
+  decision: WorkDecision;
+  /** Who decided last, and when (null: never touched). */
+  at: string | null;
+  by: string | null;
+  /** Entries in the history. */
+  notes: number;
+}
+
+export type WorkNoteKind = WorkDecision | 'NOTE';
+
+export const WORK_NOTE_LABEL: Record<WorkNoteKind, string> = {
+  SKIP: 'Marcado como não fazer',
+  DO: 'Voltou para fazer',
+  NOTE: 'Anotação',
+};
+
+export interface PmoWorkNote {
+  id: string;
+  kind: WorkNoteKind;
+  text: string | null;
+  saidBy: string | null;
+  saidOn: string | null;
+  createdAt: string;
+  /** Who registered it. */
+  by: string | null;
+  files: { id: string; name: string; sizeBytes: number }[];
+}
+
+/** Files accepted in the history (same list as the API). */
+export const WORK_NOTE_ACCEPT = '.eml,.msg,.pdf,.png,.jpg,.jpeg,.xlsx,.docx,.txt';
+
 export type PoKey = 'equipment' | 'survey' | 'project' | 'installer' | 'integrator';
 
 export const PO_LABEL: Record<PoKey, string> = {
@@ -203,6 +238,8 @@ export interface PmoSite {
   /** Ours, not the sheet's: the executive project is in hand (marked while waiting for our Pré-Solução). */
   executiveProject: ExecutiveProject;
   projects: { id: string; name: string }[];
+  /** "Fazer?" (ours, not the sheet's). */
+  work: PmoWork;
   /** Where its WR, PPI and BOQ are on Rollup's board, in any project (null: no card). */
   internal: Record<BoardDoc, InternalStatus | null>;
   status: PmoStatus | null;
@@ -315,6 +352,8 @@ export interface PmoFilters {
   nextStep: string;
   /** '' all, or one ExecutiveStatus (only among the PMTS waiting for our Pré-Solução). */
   executiveProject: string;
+  /** "Fazer?": '' all, 'DO' or 'SKIP'. */
+  work: string;
   /** Status interno of each document: '' all, an InternalStatus, or 'none' (not on the board). */
   boardWr: string;
   boardPpi: string;
@@ -338,6 +377,7 @@ export const EMPTY_FILTERS: PmoFilters = {
   poProject: '',
   nextStep: '',
   executiveProject: '',
+  work: '',
   boardWr: '',
   boardPpi: '',
   boardBoq: '',

@@ -53,6 +53,7 @@ export function DataTable<T>({
   onRowClick,
   ariaLabel,
   selection,
+  rowBackground,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -60,6 +61,8 @@ export function DataTable<T>({
   empty?: ReactNode;
   onRowClick?: (row: T) => void;
   ariaLabel?: string;
+  /** Background of a whole row, to tell it apart at a glance (always with a text marker in a cell too). */
+  rowBackground?: (row: T) => string | undefined;
   /** Row checkboxes (bulk actions). */
   selection?: {
     selected: ReadonlySet<string>;
@@ -122,6 +125,7 @@ export function DataTable<T>({
               borderBottom: `1px solid ${tokens.lineSoft}`,
               '&:last-of-type': { borderBottom: 0 },
               cursor: onRowClick ? 'pointer' : undefined,
+              background: rowBackground?.(row),
               ...focusRing,
               display: 'flex',
               flexDirection: 'column',
@@ -211,7 +215,7 @@ export function DataTable<T>({
               hover={Boolean(onRowClick)}
               {...rowInteraction(row, onRowClick)}
               selected={selection?.selected.has(rowKey(row))}
-              sx={{ cursor: onRowClick ? 'pointer' : undefined, ...focusRing }}
+              sx={{ cursor: onRowClick ? 'pointer' : undefined, background: rowBackground?.(row), ...focusRing }}
             >
               {selection && <TableCell padding="checkbox">{rowCheckbox(row)}</TableCell>}
               {columns.map((c, i) => (

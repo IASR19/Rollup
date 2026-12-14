@@ -239,6 +239,28 @@ export type NextStep = (typeof NEXT_STEPS)[number];
  * The executive project of a PMTS waiting for our Pré-Solução, as we checked it (ours, not the
  * sheet's): nobody looked yet, looked and it does not exist (ask the client for it), or in hand.
  */
+/** "Fazer?" of a PMTS (ours): we do it (default) or we will not. */
+export const WORK_DECISIONS = ['DO', 'SKIP'] as const;
+export type WorkDecision = (typeof WORK_DECISIONS)[number];
+
+/** Entries of the "Fazer?" history: the decision changing, or a note added later. */
+export type WorkNoteKind = WorkDecision | 'NOTE';
+
+/** Files of a note: e-mails (.eml, .msg), prints and documents. */
+export const PMO_NOTE_EXTENSIONS = [
+  'eml',
+  'msg',
+  'pdf',
+  'png',
+  'jpg',
+  'jpeg',
+  'xlsx',
+  'docx',
+  'txt',
+];
+export const PMO_NOTE_MAX_BYTES = 50 * 1024 * 1024;
+export const PMO_NOTE_MAX_FILES = 10;
+
 export const EXECUTIVE_PROJECT = ['TO_CHECK', 'MISSING', 'HAVE'] as const;
 export type ExecutiveProject = (typeof EXECUTIVE_PROJECT)[number];
 

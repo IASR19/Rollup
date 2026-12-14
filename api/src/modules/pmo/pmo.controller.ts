@@ -18,11 +18,14 @@ import {
   PmoExecutiveProjectDto,
   PmoFilterQuery,
   PmoImportDto,
+  PmoNoteDto,
   PmoOverviewQuery,
   PmoPullDto,
   PmoSlicerQuery,
+  PmoWorkDecisionDto,
 } from './dto/pmo.dto';
 import { PmoService } from './pmo.service';
+import { PmoWorkService } from './pmo-work.service';
 
 /**
  * The admin's view of the PMO spreadsheet (numbers, PMTS list, bringing PMTS into projects). The
@@ -33,7 +36,10 @@ import { PmoService } from './pmo.service';
 @RequireAdmin()
 @Controller('pmo')
 export class PmoController {
-  constructor(private readonly pmo: PmoService) {}
+  constructor(
+    private readonly pmo: PmoService,
+    private readonly work: PmoWorkService,
+  ) {}
 
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('imports')
@@ -83,6 +89,23 @@ export class PmoController {
   @Patch('sites/:id/executive-project')
   setExecutiveProject(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PmoExecutiveProjectDto) {
     return this.pmo.setExecutiveProject(id, dto);
+  }
+
+  /** "Fazer?" (internal control). Admin only: the PMO account reads it in the list and history. */
+  @Patch('sites/:id/work')
+  setWork(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PmoWorkDecisionDto) {
+    return this.work.setDecision(id, dto);
+  }
+
+  @Get('sites/:id/work-notes')
+  @RequirePermissions(Permission.OVERSIGHT_READ)
+  workNotes(@Param('id', ParseUUIDPipe) id: string) {
+    return this.work.notes(id);
+  }
+
+  @Post('sites/:id/work-notes')
+  addWorkNote(@Param('id', ParseUUIDPipe) id: string, @Body() dto: PmoNoteDto) {
+    return this.work.addNote(id, dto);
   }
 
   @Get('by-site/:siteId')

@@ -127,6 +127,7 @@ const PMO_ROUTES = [
   'GET /api/pmo/overview',
   'GET /api/pmo/sites',
   'GET /api/pmo/sites/ids',
+  'GET /api/pmo/sites/:id/work-notes',
   'GET /api/pmo/summary',
   'GET /api/projects',
   'GET /api/projects/overview',

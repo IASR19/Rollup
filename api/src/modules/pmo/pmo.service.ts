@@ -36,6 +36,7 @@ import {
   SCOPE_LABEL,
   scopeDetail,
   solutionPast,
+  WorkDecision,
 } from './pmo.rules';
 import {
   BOARD_DOC_KEYS,
@@ -111,6 +112,10 @@ interface PmoRow {
   executive_project: ExecutiveProject;
   executive_project_at: Date | null;
   executive_project_by_name: string | null;
+  work_decision: WorkDecision;
+  work_decision_at: Date | null;
+  work_decision_by_name: string | null;
+  work_notes: number;
   wr_rank: number | null;
   ppi_rank: number | null;
   boq_rank: number | null;
@@ -503,6 +508,7 @@ export class PmoService {
         q.poProject === 'none' ? 'p.po_project IS NULL' : `p.po_project = ${p(q.poProject)}`,
       );
     // The mark only matters while the PMTS waits for our Pré-Solução (the list shows it only then).
+    if (q.work) where.push(`p.work_decision = ${p(q.work)}`);
     if (q.executiveProject)
       where.push(`p.next_step = 'SOLUTION' AND p.executive_project = ${p(q.executiveProject)}`);
     if (q.recent)
@@ -654,6 +660,8 @@ export class PmoService {
     ).join(', ');
     return `SELECT p.*, ${f.status} AS status, ${linked} AS site_id, ${snapshot} AS snapshot, ${ranks},
                    (SELECT u.name FROM users u WHERE u.id = p.executive_project_by) AS executive_project_by_name,
+                   (SELECT u.name FROM users u WHERE u.id = p.work_decision_by) AS work_decision_by_name,
+                   (SELECT COUNT(*)::int FROM pmo_site_notes n WHERE n.pmo_site_id = p.id) AS work_notes,
                    (SELECT json_agg(json_build_object('id', pr.id, 'name', pr.name) ORDER BY pr.name)
                       FROM sites s2 JOIN projects pr ON pr.id = s2.project_id AND pr.deleted_at IS NULL
                      WHERE s2.client_code = p.pmts AND s2.deleted_at IS NULL) AS projects
@@ -743,6 +751,13 @@ export class PmoService {
         by: r.executive_project_by_name,
       },
       projects: r.projects ?? [],
+      /** "Fazer?" (ours): the decision, who took it and when, and how many history entries. */
+      work: {
+        decision: r.work_decision,
+        at: r.work_decision_at,
+        by: r.work_decision_by_name,
+        notes: r.work_notes,
+      },
       /** Where its WR, PPI and BOQ are on Rollup's board (null: no card). */
       internal: {
         wr: internalOf(r.wr_rank),

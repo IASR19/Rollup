@@ -31,6 +31,7 @@ export class StartUploadDto {
     'PREMISES',
     'CHAT_ATTACHMENT',
     'AUX_DOC',
+    'PMO_NOTE',
   ])
   purpose:
     | 'INPUT_PACKAGE'
@@ -38,7 +39,8 @@ export class StartUploadDto {
     | 'REVIEW_ATTACHMENT'
     | 'PREMISES'
     | 'CHAT_ATTACHMENT'
-    | 'AUX_DOC';
+    | 'AUX_DOC'
+    | 'PMO_NOTE';
 
   /** Premises document, Rollup Bot attachment or auxiliary document: the project it belongs to. */
   @ValidateIf((o: StartUploadDto) => PROJECT_PURPOSES.includes(o.purpose))
@@ -57,7 +59,7 @@ export class StartUploadDto {
 
   /** Required except for the input package (narrows the file to one task of the site), premises and chat files. */
   @ValidateIf((o: StartUploadDto) =>
-    PROJECT_PURPOSES.includes(o.purpose)
+    PROJECT_PURPOSES.includes(o.purpose) || o.purpose === 'PMO_NOTE'
       ? false
       : o.purpose !== 'INPUT_PACKAGE' || (o.activityId !== undefined && o.activityId !== null),
   )
