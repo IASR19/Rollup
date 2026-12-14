@@ -136,6 +136,34 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
       { client_code: 'E2E3', code: 'PPI', state: 'PRE_COMPLETED' },
       { client_code: 'E2E3', code: 'PRE-SOLUCAO', state: 'PRE_COMPLETED' },
     ]);
+    // Status interno: where each document is on the board (null: not a site anywhere / no BOQ step).
+    const internal = await byPmts('');
+    expect(internal.get('E2E3').internal).toEqual({ wr: 'DONE', ppi: 'DONE', boq: null });
+    expect(internal.get('E2E4').internal).toEqual({ wr: null, ppi: null, boq: null });
+    expect(internal.get('E2E2').internal.wr).not.toBeNull();
+    // Sent to the client on the board while the sheet still says "Fazer Pré-Solução".
+    const setWr = (state: string) =>
+      ctx.ds.query(
+        `UPDATE activities a SET state = $2 FROM sites s, deliverable_types dt
+          WHERE s.id = a.site_id AND dt.id = a.deliverable_type_id
+            AND s.project_id = $1 AND s.client_code = 'E2E2' AND dt.code = 'PRE-SOLUCAO'`,
+        [project.id, state],
+      );
+    const [wrCard]: { state: string }[] = await ctx.ds.query(
+      `SELECT a.state FROM activities a JOIN sites s ON s.id = a.site_id
+         JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+        WHERE s.project_id = $1 AND s.client_code = 'E2E2' AND dt.code = 'PRE-SOLUCAO'`,
+      [project.id],
+    );
+    await setWr('SENT_TO_CLIENT');
+    const withClient = await byPmts('nextStep=SOLUTION&boardWr=CLIENT');
+    expect([...withClient.keys()]).toEqual(['E2E2']);
+    expect(withClient.get('E2E2').internal.wr).toBe('CLIENT');
+    const offBoard = await byPmts('boardWr=none');
+    expect([...offBoard.keys()]).toEqual(['E2E4']);
+    await http(ctx.app, ctx.admin).get('/pmo/sites?boardWr=WRONG').expect(400);
+    await setWr(wrCard.state);
+
     // The PMTS without UF and acronym cannot become a site: reported, not linked.
     expect(pulled.body.errors).toEqual([expect.objectContaining({ pmts: 'E2E4' })]);
     expect(pulled.body.newTargets).toEqual(['2026-12', '2027-01']);
@@ -585,5 +613,59 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
       unassigned: expect.any(Number),
     });
     expect(allKeys(projects).has('priceCents')).toBe(false);
+  });
+
+  it('status interno: the card of the compared project wins; without it, the most advanced of any project', async () => {
+    const admin = http(ctx.app, ctx.admin);
+    await admin
+      .post('/pmo/imports')
+      .send({ fileName: 'quadro.xlsm', rows: [row('BRD1'), row('BRD2')] })
+      .expect(200);
+    const [ahead, behind, without] = [
+      await createProject(ctx),
+      await createProject(ctx),
+      await createProject(ctx),
+    ];
+    const ids = (await byPmts('search=BRD')).values();
+    const pmoIds = [...ids].map((i) => i.id as string);
+    for (const pr of [ahead, behind])
+      await admin.post('/pmo/pull').send({ projectId: pr.id, ids: pmoIds }).expect(200);
+    await ctx.ds.query(
+      `UPDATE activities a SET state = 'SENT_TO_CLIENT' FROM sites s, deliverable_types dt
+        WHERE s.id = a.site_id AND dt.id = a.deliverable_type_id
+          AND s.project_id = $1 AND s.client_code = 'BRD1' AND dt.code = 'PRE-SOLUCAO'`,
+      [ahead.id],
+    );
+    const [behindCard]: { state: string }[] = await ctx.ds.query(
+      `SELECT a.state FROM activities a JOIN sites s ON s.id = a.site_id
+         JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+        WHERE s.project_id = $1 AND s.client_code = 'BRD1' AND dt.code = 'PRE-SOLUCAO'`,
+      [behind.id],
+    );
+    const behindStatus = behindCard.state === 'BLOCKED' ? 'TO_RELEASE' : behindCard.state;
+
+    // No project chosen: the most advanced card, from any project.
+    expect((await byPmts('search=BRD1')).get('BRD1').internal.wr).toBe('CLIENT');
+    // Compared with the project behind: its own card.
+    expect((await byPmts(`search=BRD1&projectId=${behind.id}`)).get('BRD1').internal.wr).toBe(
+      behindStatus,
+    );
+    // Compared with a project where it is not a site: the other projects still tell.
+    expect((await byPmts(`search=BRD1&projectId=${without.id}`)).get('BRD1').internal.wr).toBe(
+      'CLIENT',
+    );
+
+    // Filtered by the status interno: the count matches the rows.
+    const sent = await admin.get(`/pmo/sites?search=BRD&boardWr=CLIENT`).expect(200);
+    expect(sent.body).toMatchObject({
+      total: 1,
+      items: [expect.objectContaining({ pmts: 'BRD1' })],
+    });
+    const notThere = await admin
+      .get(`/pmo/sites?search=BRD&boardWr=CLIENT&projectId=${behind.id}`)
+      .expect(200);
+    expect(notThere.body).toMatchObject({ total: 0, items: [] });
+    const all = await admin.get('/pmo/sites?search=BRD').expect(200);
+    expect(all.body.total).toBe(2);
   });
 });

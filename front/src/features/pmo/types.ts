@@ -108,6 +108,55 @@ export const NEXT_STEP_TONE: Record<NextStep, 'neutral' | 'blue' | 'yellow' | 'g
   DONE: 'green',
 };
 
+/** Documents whose status interno (on Rollup's board) is shown. Same keys as the API (pmo-board.ts). */
+export const BOARD_DOCS = ['wr', 'ppi', 'boq'] as const;
+export type BoardDoc = (typeof BOARD_DOCS)[number];
+
+export const BOARD_DOC_LABEL: Record<BoardDoc, string> = { wr: 'WR', ppi: 'PPI', boq: 'BOQ' };
+
+/** Filter of the list for each document. */
+export const BOARD_FILTER = { wr: 'boardWr', ppi: 'boardPpi', boq: 'boardBoq' } as const;
+
+/** Where a document is on the board, in the order of the work. */
+export const INTERNAL_STATUSES = ['TO_RELEASE', 'TODO', 'DOING', 'REVIEW', 'TO_SEND', 'CLIENT', 'DONE', 'NOT_APPLICABLE'] as const;
+export type InternalStatus = (typeof INTERNAL_STATUSES)[number];
+
+export function internalLabel(status: InternalStatus, doc: BoardDoc): string {
+  return {
+    TO_RELEASE: 'A liberar',
+    TODO: 'A fazer',
+    DOING: 'Em andamento',
+    REVIEW: 'Em revisão',
+    TO_SEND: 'Aprovado, a enviar',
+    CLIENT: 'Em revisão do cliente',
+    DONE: `${BOARD_DOC_LABEL[doc]} finalizado`,
+    NOT_APPLICABLE: 'Não se aplica',
+  }[status];
+}
+
+/** What each status means on the board, for tooltips. */
+export const INTERNAL_HELP: Record<InternalStatus, string> = {
+  TO_RELEASE: 'No quadro, aguardando liberação (etapa anterior ainda não aprovada)',
+  TODO: 'No quadro, liberado e ainda não iniciado',
+  DOING: 'O executor está fazendo (ou corrigindo uma devolução)',
+  REVIEW: 'Entregue pelo executor, na nossa revisão interna',
+  TO_SEND: 'Aprovado internamente, falta enviar ao cliente',
+  CLIENT: 'Enviado ao cliente, aguardando a análise dele',
+  DONE: 'Aprovado pelo cliente, ou já concluído antes do Rollup',
+  NOT_APPLICABLE: 'Esta etapa não faz parte do fluxo deste site',
+};
+
+export const INTERNAL_TONE: Record<InternalStatus, 'neutral' | 'blue' | 'yellow' | 'green' | 'lime'> = {
+  TO_RELEASE: 'neutral',
+  TODO: 'neutral',
+  DOING: 'blue',
+  REVIEW: 'blue',
+  TO_SEND: 'yellow',
+  CLIENT: 'yellow',
+  DONE: 'green',
+  NOT_APPLICABLE: 'neutral',
+};
+
 export type PoKey = 'equipment' | 'survey' | 'project' | 'installer' | 'integrator';
 
 export const PO_LABEL: Record<PoKey, string> = {
@@ -154,6 +203,8 @@ export interface PmoSite {
   /** Ours, not the sheet's: the executive project is in hand (marked while waiting for our Pré-Solução). */
   executiveProject: ExecutiveProject;
   projects: { id: string; name: string }[];
+  /** Where its WR, PPI and BOQ are on Rollup's board, in any project (null: no card). */
+  internal: Record<BoardDoc, InternalStatus | null>;
   status: PmoStatus | null;
   siteId: string | null;
   changes: string[];
@@ -264,6 +315,10 @@ export interface PmoFilters {
   nextStep: string;
   /** '' all, or one ExecutiveStatus (only among the PMTS waiting for our Pré-Solução). */
   executiveProject: string;
+  /** Status interno of each document: '' all, an InternalStatus, or 'none' (not on the board). */
+  boardWr: string;
+  boardPpi: string;
+  boardBoq: string;
   reference: string;
   pmtsType: string;
   light: string;
@@ -283,6 +338,9 @@ export const EMPTY_FILTERS: PmoFilters = {
   poProject: '',
   nextStep: '',
   executiveProject: '',
+  boardWr: '',
+  boardPpi: '',
+  boardBoq: '',
   reference: '',
   pmtsType: '',
   light: '',

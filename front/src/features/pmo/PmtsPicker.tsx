@@ -1,4 +1,4 @@
-import { Box, Button, ButtonBase, CircularProgress, Dialog, IconButton, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, CircularProgress, Dialog, IconButton, Tooltip, Typography } from '@mui/material';
 import { ArrowDownToLine, X } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
@@ -17,9 +17,18 @@ import { PmtsDialog, PoChip } from './PmtsDialog';
 import { SlicerStrip } from './Slicer';
 import { anySlicer } from './slicers';
 import {
+  BOARD_DOC_LABEL,
+  BOARD_DOCS,
+  BOARD_FILTER,
+  type BoardDoc,
   type Bucket,
   EXECUTIVE_LABEL,
   EXECUTIVE_STATUSES,
+  INTERNAL_HELP,
+  INTERNAL_STATUSES,
+  INTERNAL_TONE,
+  type InternalStatus,
+  internalLabel,
   lightTone,
   NEXT_STEP_LABEL,
   NEXT_STEP_TONE,
@@ -41,6 +50,25 @@ const muted = (text: string) => (
     {text}
   </Box>
 );
+
+/** Status interno of one document: where it is on Rollup's board. */
+function InternalChip({ value, doc }: { value: InternalStatus | null; doc: BoardDoc }) {
+  if (!value)
+    return (
+      <Tooltip title="Nenhuma tarefa deste documento no quadro (o PMTS não é site de nenhum projeto, ou o projeto não tem esta etapa)">
+        <Box component="span" sx={{ color: tokens.muted, fontSize: 12.5, whiteSpace: 'nowrap' }}>
+          Fora do quadro
+        </Box>
+      </Tooltip>
+    );
+  return (
+    <Tooltip title={INTERNAL_HELP[value]}>
+      <span>
+        <StatusChip label={internalLabel(value, doc)} tone={INTERNAL_TONE[value]} />
+      </span>
+    </Tooltip>
+  );
+}
 
 /**
  * The Painel's slicers, at the top of the page: they filter everything below it (numbers, charts
@@ -133,6 +161,20 @@ export function PmtsPicker({
       header: 'O que falta',
       render: (r) => (r.nextStep ? <StatusChip label={NEXT_STEP_LABEL[r.nextStep]} tone={NEXT_STEP_TONE[r.nextStep]} /> : muted('—')),
     },
+    ...BOARD_DOCS.map(
+      (doc): Column<PmoSite> => ({
+        key: `internal-${doc}`,
+        header: (
+          <Box component="span" sx={{ display: 'flex', flexDirection: 'column', lineHeight: 1.3 }}>
+            <Box component="span" sx={{ fontSize: 10.5, color: tokens.muted }}>
+              Status interno
+            </Box>
+            {BOARD_DOC_LABEL[doc]}
+          </Box>
+        ),
+        render: (r) => <InternalChip value={r.internal[doc]} doc={doc} />,
+      }),
+    ),
     { key: 'executive', header: 'Projeto executivo', render: (r) => <ExecutiveProjectMark id={r.id} pmts={r.pmts} nextStep={r.nextStep} value={r.executiveProject} /> },
     { key: 'po', header: 'PO projeto', render: (r) => <PoChip value={r.poProject} /> },
     {
@@ -222,6 +264,20 @@ export function PmtsPicker({
             options={[{ value: '', label: 'Todos' }, ...EXECUTIVE_STATUSES.map((s) => ({ value: s, label: EXECUTIVE_LABEL[s] }))]}
             onValueChange={(v) => set('executiveProject', v)}
           />
+          {BOARD_DOCS.map((doc) => (
+            <SelectInput
+              key={doc}
+              label={`Status interno ${BOARD_DOC_LABEL[doc]}`}
+              value={filters[BOARD_FILTER[doc]]}
+              placeholder="Todos"
+              options={[
+                { value: '', label: 'Todos' },
+                ...INTERNAL_STATUSES.map((st) => ({ value: st, label: internalLabel(st, doc) })),
+                { value: 'none', label: 'Fora do quadro' },
+              ]}
+              onValueChange={(v) => set(BOARD_FILTER[doc], v)}
+            />
+          ))}
           <SelectInput
             label="Tipo"
             value={filters.kind}

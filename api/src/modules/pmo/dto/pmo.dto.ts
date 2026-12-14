@@ -21,6 +21,7 @@ import {
 
 import { PaginationDto } from '../../../common/dto/pagination.dto';
 import { EXECUTIVE_PROJECT, type ExecutiveProject, NEXT_STEPS } from '../pmo.rules';
+import { INTERNAL_STATUSES } from '../pmo-board';
 import { OVERVIEW_GROUPS } from '../pmo-overview';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -311,6 +312,19 @@ export class PmoFilterQuery extends IntersectionType(PmoSlicerQuery, PaginationD
   @IsOptional()
   @IsIn([...NEXT_STEPS, 'none'])
   nextStep?: string;
+
+  /** Status interno (on Rollup's board) of the WR, PPI and BOQ, or "none" (not on the board). */
+  @IsOptional()
+  @IsIn([...INTERNAL_STATUSES, 'none'])
+  boardWr?: string;
+
+  @IsOptional()
+  @IsIn([...INTERNAL_STATUSES, 'none'])
+  boardPpi?: string;
+
+  @IsOptional()
+  @IsIn([...INTERNAL_STATUSES, 'none'])
+  boardBoq?: string;
 
   @IsOptional()
   @IsString()

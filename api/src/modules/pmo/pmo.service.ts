@@ -37,6 +37,14 @@ import {
   scopeDetail,
   solutionPast,
 } from './pmo.rules';
+import {
+  BOARD_DOC_KEYS,
+  boardColumn,
+  boardJoinSql,
+  internalOf,
+  InternalStatus,
+  rankOf,
+} from './pmo-board';
 import { EsteiraKind, esteiraOf, EsteiraRow } from './pmo-esteira';
 import { OVERVIEW_GROUPS, OverviewGroup, overviewOf, OverviewRow } from './pmo-overview';
 import { BLANK, panelOf, PanelRow } from './pmo-panel';
@@ -103,6 +111,9 @@ interface PmoRow {
   executive_project: ExecutiveProject;
   executive_project_at: Date | null;
   executive_project_by_name: string | null;
+  wr_rank: number | null;
+  ppi_rank: number | null;
+  boq_rank: number | null;
   data_hash: string;
   changed_at: Date;
   in_sheet: boolean;
@@ -127,6 +138,9 @@ const PO_KEYS = [
   ['installer', 'po_installer'],
   ['integrator', 'po_integrator'],
 ] as const;
+
+/** Filters of the status interno, by document. */
+const BOARD_FILTER = { wr: 'boardWr', ppi: 'boardPpi', boq: 'boardBoq' } as const;
 
 const n = (v: unknown) => (v === undefined || v === null ? null : v);
 
@@ -411,7 +425,11 @@ export class PmoService {
    * of the project), UPDATED (the sheet changed since it was last pulled, or the site exists but
    * was never pulled) or SYNCED.
    */
-  private filter(q: PmoFilterQuery, skip: { meta?: boolean; status?: boolean } = {}) {
+  private filter(
+    q: PmoFilterQuery,
+    skip: { meta?: boolean; status?: boolean } = {},
+    withBoard = false,
+  ) {
     const params: unknown[] = [];
     const p = (v: unknown) => {
       params.push(v);
@@ -419,18 +437,30 @@ export class PmoService {
     };
     let from = 'pmo_sites p';
     let status = 'NULL::text';
-    if (q.projectId) {
-      const project = p(q.projectId);
+    const project = q.projectId ? p(q.projectId) : null;
+    if (project) {
       from += ` LEFT JOIN sites s ON s.project_id = ${project} AND s.client_code = p.pmts AND s.deleted_at IS NULL
                 LEFT JOIN pmo_site_links l ON l.pmo_site_id = p.id AND l.project_id = ${project} AND l.deleted_at IS NULL`;
       status = `CASE WHEN s.id IS NULL THEN 'NEW'
                      WHEN l.id IS NOT NULL AND l.site_id = s.id AND l.synced_hash = p.data_hash THEN 'SYNCED'
                      ELSE 'UPDATED' END`;
     }
+    // The status interno comes from the board: joined only when shown or filtered (costly).
+    const board = withBoard || BOARD_DOC_KEYS.some((doc) => q[BOARD_FILTER[doc]]);
+    if (board) from += ` ${boardJoinSql(project)}`;
     const where = ['p.deleted_at IS NULL'];
     const inSheet = q.inSheet ?? 'yes';
     if (inSheet === 'yes') where.push('p.in_sheet');
     else if (inSheet === 'no') where.push('NOT p.in_sheet');
+    for (const doc of BOARD_DOC_KEYS) {
+      const value = q[BOARD_FILTER[doc]];
+      if (!value) continue;
+      where.push(
+        value === 'none'
+          ? `${boardColumn(doc)} IS NULL`
+          : `${boardColumn(doc)} = ${p(rankOf(value as InternalStatus))}`,
+      );
+    }
     // Imports from before the SN/AS tabs were read (null) count as in the panel.
     if ((q.cut ?? 'panel') === 'panel') where.push('p.in_panel IS NOT FALSE');
     if (q.search?.trim()) {
@@ -480,7 +510,7 @@ export class PmoService {
         `p.changed_at >= (SELECT max(created_at) FROM pmo_imports WHERE deleted_at IS NULL)`,
       );
     if (q.status && q.projectId && !skip.status) where.push(`(${status}) = ${p(q.status)}`);
-    return { from, where: where.join(' AND '), params, status };
+    return { from, where: where.join(' AND '), params, status, board };
   }
 
   async summary(q: PmoFilterQuery) {
@@ -619,7 +649,10 @@ export class PmoService {
   private rowsQuery(f: ReturnType<PmoService['filter']>) {
     const linked = f.status === 'NULL::text' ? 'NULL::uuid' : 's.id';
     const snapshot = f.status === 'NULL::text' ? 'NULL::jsonb' : 'l.snapshot';
-    return `SELECT p.*, ${f.status} AS status, ${linked} AS site_id, ${snapshot} AS snapshot,
+    const ranks = BOARD_DOC_KEYS.map(
+      (doc) => `${f.board ? boardColumn(doc) : 'NULL::int'} AS ${doc}_rank`,
+    ).join(', ');
+    return `SELECT p.*, ${f.status} AS status, ${linked} AS site_id, ${snapshot} AS snapshot, ${ranks},
                    (SELECT u.name FROM users u WHERE u.id = p.executive_project_by) AS executive_project_by_name,
                    (SELECT json_agg(json_build_object('id', pr.id, 'name', pr.name) ORDER BY pr.name)
                       FROM sites s2 JOIN projects pr ON pr.id = s2.project_id AND pr.deleted_at IS NULL
@@ -660,7 +693,9 @@ export class PmoService {
   async list(q: PmoFilterQuery) {
     if (q.projectId) await this.projects.ensureExists(q.projectId);
     const { page, pageSize, skip, take } = paginate(q);
-    const f = this.filter(q);
+    const f = this.filter(q, {}, true);
+    // The count does not need the board unless filtering by it (same params: the join adds none).
+    const counted = this.filter(q);
     const order = `${SORT_SQL[q.sort ?? 'pmts']} ${q.dir === 'desc' ? 'DESC' : 'ASC'} NULLS LAST, p.pmts ASC`;
     const [rows, count] = await Promise.all([
       this.ds.query<PmoRow[]>(
@@ -668,8 +703,8 @@ export class PmoService {
         f.params,
       ),
       this.ds.query<{ n: number }[]>(
-        `SELECT COUNT(*)::int AS n FROM ${f.from} WHERE ${f.where}`,
-        f.params,
+        `SELECT COUNT(*)::int AS n FROM ${counted.from} WHERE ${counted.where}`,
+        counted.params,
       ),
     ]);
     return { items: rows.map((r) => this.view(r)), total: count[0]?.n ?? 0, page, pageSize };
@@ -708,6 +743,12 @@ export class PmoService {
         by: r.executive_project_by_name,
       },
       projects: r.projects ?? [],
+      /** Where its WR, PPI and BOQ are on Rollup's board (null: no card). */
+      internal: {
+        wr: internalOf(r.wr_rank),
+        ppi: internalOf(r.ppi_rank),
+        boq: internalOf(r.boq_rank),
+      },
       status: r.status,
       siteId: r.site_id,
       changes:
