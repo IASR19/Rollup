@@ -102,7 +102,7 @@ export default function PartnerHomePage() {
 
   const s = summary.data;
   // The sample row is "A fazer": the counter shows it too, so the two do not contradict each other.
-  const count = (k: 'BLOCKED' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW') => (s?.byState[k] ?? 0) + (demo && k === 'TODO' ? 1 : 0);
+  const count = (k: 'BLOCKED' | 'ON_HOLD' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW') => (s?.byState[k] ?? 0) + (demo && k === 'TODO' ? 1 : 0);
 
   return (
     <>
@@ -115,6 +115,7 @@ export default function PartnerHomePage() {
             { label: 'A fazer', value: formatInt(count('TODO')) },
             { label: 'Em andamento', value: formatInt(count('IN_PROGRESS')) },
             { label: 'Aguardando liberação', value: formatInt(count('BLOCKED')) },
+            ...(count('ON_HOLD') ? [{ label: 'On hold', value: formatInt(count('ON_HOLD')) }] : []),
             { label: 'Atrasadas', value: formatInt(s.overdue), color: s.overdue ? tokens.danger : undefined },
             { label: 'Em revisão Rollup', value: formatInt(count('DELIVERED') + count('IN_REVIEW')) },
           ]}

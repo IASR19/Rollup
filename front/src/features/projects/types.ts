@@ -9,7 +9,8 @@ export const TRIGGER_LABEL: Record<DependencyTrigger, string> = {
   CLIENT_APPROVAL: 'Aprovação do cliente do documento anterior',
 };
 
-export type ActivityState = 'BLOCKED' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW' | 'APPROVED' | 'SENT_TO_CLIENT' | 'CLIENT_APPROVED' | 'PRE_COMPLETED' | 'NOT_APPLICABLE';
+export type ActivityState =
+  'BLOCKED' | 'ON_HOLD' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW' | 'APPROVED' | 'SENT_TO_CLIENT' | 'CLIENT_APPROVED' | 'PRE_COMPLETED' | 'NOT_APPLICABLE';
 
 /** Situation of a step in a site's flow (admin). */
 export type FlowStatus = 'ACTIVE' | 'PRE_COMPLETED' | 'NOT_APPLICABLE';
@@ -25,10 +26,11 @@ export function flowStatusOf(state: ActivityState): FlowStatus {
 }
 
 /** Kanban columns (steps outside the flow are not on the board). */
-export const STATE_ORDER: ActivityState[] = ['BLOCKED', 'TODO', 'IN_PROGRESS', 'DELIVERED', 'IN_REVIEW', 'APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'];
+export const STATE_ORDER: ActivityState[] = ['BLOCKED', 'ON_HOLD', 'TODO', 'IN_PROGRESS', 'DELIVERED', 'IN_REVIEW', 'APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'];
 
 export const STATE_LABEL: Record<ActivityState, string> = {
   BLOCKED: 'Aguardando liberação',
+  ON_HOLD: 'On hold',
   TODO: 'A fazer',
   IN_PROGRESS: 'Em andamento',
   DELIVERED: 'Entregue',
@@ -42,6 +44,7 @@ export const STATE_LABEL: Record<ActivityState, string> = {
 
 export const STATE_TONE: Record<ActivityState, Tone> = {
   BLOCKED: 'neutral',
+  ON_HOLD: 'neutral',
   TODO: 'blue',
   IN_PROGRESS: 'yellow',
   DELIVERED: 'blue',
@@ -52,6 +55,9 @@ export const STATE_TONE: Record<ActivityState, Tone> = {
   PRE_COMPLETED: 'neutral',
   NOT_APPLICABLE: 'neutral',
 };
+
+/** Not delivered yet: the executor can still be set or changed (same as the API). */
+export const OPEN_STATES: ActivityState[] = ['BLOCKED', 'ON_HOLD', 'TODO', 'IN_PROGRESS'];
 
 export const DONE_STATES: ActivityState[] = ['APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'];
 

@@ -40,6 +40,8 @@ export function demoActivity(): ActivityCard {
     packageReady: true,
     hasSubmission: false,
     blockedBy: null,
+    awaitsClient: false,
+    nextStep: null,
     deliveryReleased: true,
     deliveryReleasedAt: null,
     deliveryReleaseSource: null,

@@ -16,7 +16,7 @@ import { EmailSignalButton } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityDetail, type ActivityHistoryItem, type FileItem, type TransitionAction } from '@/features/activities/types';
 import { useLookups } from '@/features/projects/queries';
 import { ScopeDetail } from '@/features/projects/ScopeDetail';
-import { FLOW_LABEL, type FlowStatus, flowStatusOf, revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
+import { FLOW_LABEL, type FlowStatus, flowStatusOf, OPEN_STATES, revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
 import { formatDateTime, formatDay } from '@/lib/format';
 import { api, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
@@ -181,7 +181,7 @@ function ExecutorPanel({ activity }: { activity: ActivityDetail }) {
   const lookups = useLookups();
   const current = activity.partner?.id ?? '';
   const [partnerId, setPartnerId] = useState(current);
-  const editable = ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(activity.state);
+  const editable = OPEN_STATES.includes(activity.state);
   const assign = useMutation({
     mutationFn: (id: string | null) => api.patch<ActivityDetail>(`/activities/${activity.id}`, { partnerId: id }),
     onSuccess: (res, id) => {
@@ -254,16 +254,24 @@ function FlowPanel({ activity }: { activity: ActivityDetail }) {
     onSuccess: (res) => done(res, 'Fluxo do site atualizado.'),
     onError: (e) => toast(errorMessage(e), 'error'),
   });
-  const editable = !activity.lastDeliveredAt && ['BLOCKED', 'TODO', 'IN_PROGRESS', 'PRE_COMPLETED', 'NOT_APPLICABLE'].includes(activity.state);
-  const releasable = !activity.deliveryReleased && ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(activity.state);
+  const editable = !activity.lastDeliveredAt && [...OPEN_STATES, 'PRE_COMPLETED', 'NOT_APPLICABLE'].includes(activity.state);
+  const releasable = !activity.deliveryReleased && !activity.awaitsClient && OPEN_STATES.includes(activity.state);
   return (
     <Panel>
       <PanelHead title="Fluxo" subtitle="Liberação da entrega e situação desta etapa no site." />
       <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        {['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(activity.state) && (
+        {OPEN_STATES.includes(activity.state) && (
           <Between
             label="Entrega"
-            value={activity.deliveryReleased ? (activity.deliveryReleaseSource === 'MANUAL' ? 'Liberada à mão' : 'Liberada') : 'Aguardando liberação'}
+            value={
+              activity.deliveryReleased
+                ? activity.deliveryReleaseSource === 'MANUAL'
+                  ? 'Liberada à mão'
+                  : 'Liberada'
+                : activity.awaitsClient
+                  ? 'Aguardando o cliente'
+                  : 'Aguardando liberação'
+            }
             strong={false}
           />
         )}
@@ -371,7 +379,20 @@ export default function ActivityPage() {
 
       <TwoCol ratio="1.5fr .8fr">
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
-          {!a.deliveryReleased && ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(a.state) && (
+          {a.awaitsClient && OPEN_STATES.includes(a.state) && (
+            <Note tone="yellow">
+              Esta etapa aguarda a aprovação do cliente em {a.blockedBy ?? 'a etapa anterior'} deste site.{' '}
+              {a.state === 'IN_PROGRESS' ? 'O trabalho já iniciado pode continuar, mas a entrega só é liberada depois disso.' : 'Ela só pode ser iniciada depois disso.'} O prazo só
+              começa a contar na liberação.
+            </Note>
+          )}
+          {a.state === 'ON_HOLD' && (
+            <Note tone="yellow">
+              Tarefa em On hold: está liberada, mas não é para fazer agora. O prazo automático não conta enquanto ela estiver aqui.{' '}
+              {canEdit ? 'Para liberar o início, arraste para A fazer no Quadro.' : 'A equipe Rollup avisa quando ela entrar em A fazer.'}
+            </Note>
+          )}
+          {!a.deliveryReleased && !a.awaitsClient && OPEN_STATES.includes(a.state) && (
             <Note tone="yellow">
               Entrega ainda não liberada: aguarda {a.blockedBy ?? 'a etapa anterior'} deste site ser aprovado(a) ou a liberação pela equipe Rollup.{' '}
               {a.state === 'IN_PROGRESS' ? 'Você pode continuar trabalhando e enviando arquivos.' : 'Você já pode iniciar e trabalhar em paralelo.'} O prazo só começa a contar na
@@ -401,7 +422,7 @@ export default function ActivityPage() {
             />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
               {canUpload && <UploadBox target={{ purpose: 'SUBMISSION', activityId: a.id }} allowed={a.allowedExtensions} onUploaded={() => void refresh()} />}
-              {isOwnTask && ['TODO', 'BLOCKED'].includes(a.state) && <Box sx={{ fontSize: 13, color: tokens.muted }}>Inicie a atividade para enviar arquivos.</Box>}
+              {isOwnTask && a.actions.includes('START') && <Box sx={{ fontSize: 13, color: tokens.muted }}>Inicie a atividade para enviar arquivos.</Box>}
               <FileList
                 files={current}
                 zipName={`${a.site.siteCode}_${a.deliverable.code}_${revisionLabel(a.revision)}.zip`}
@@ -468,7 +489,7 @@ export default function ActivityPage() {
                   <Button size="small" variant="outline" startIcon={<Pencil size={15} />} onClick={() => setEditing('planning')}>
                     Editar
                   </Button>
-                ) : isOwnTask && ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(a.state) ? (
+                ) : isOwnTask && OPEN_STATES.includes(a.state) ? (
                   <Button size="small" variant="outline" startIcon={<CalendarClock size={15} />} onClick={() => setEditing('forecast')}>
                     Informar previsão
                   </Button>

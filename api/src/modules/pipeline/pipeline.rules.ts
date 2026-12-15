@@ -13,11 +13,18 @@
  *
  * Steps may run in parallel: a blocked step can be started early, but it can only be DELIVERED
  * once its delivery is released — automatically when the previous step is approved, or by hand
- * (admin). Per site, a step can be marked as already completed (before Rollup) or not applicable.
+ * (admin). In a project that waits for the client's approval there is no shortcut: until the client
+ * approves the previous step, the next one is neither started nor released by hand. Per site, a step
+ * can be marked as already completed (before Rollup) or not applicable.
+ *
+ * A released step the admin does not want done yet (out of the week's goal) waits in On hold: the
+ * executor sees it but cannot start it, and no deadline runs until the admin puts it in A fazer.
  */
 
 export enum ActivityState {
   BLOCKED = 'BLOCKED',
+  /** Released, set aside by the admin: not to be started yet. */
+  ON_HOLD = 'ON_HOLD',
   TODO = 'TODO',
   IN_PROGRESS = 'IN_PROGRESS',
   DELIVERED = 'DELIVERED',
@@ -33,6 +40,7 @@ export enum ActivityState {
 
 export const STATE_ORDER: ActivityState[] = [
   ActivityState.BLOCKED,
+  ActivityState.ON_HOLD,
   ActivityState.TODO,
   ActivityState.IN_PROGRESS,
   ActivityState.DELIVERED,
@@ -46,6 +54,7 @@ export const STATE_ORDER: ActivityState[] = [
 
 export const STATE_LABEL: Record<ActivityState, string> = {
   BLOCKED: 'Aguardando liberação',
+  ON_HOLD: 'On hold',
   TODO: 'A fazer',
   IN_PROGRESS: 'Em execução',
   DELIVERED: 'Entregue pelo executor',
@@ -69,11 +78,17 @@ export const CLOSED_STATES: ActivityState[] = [
   ActivityState.NOT_APPLICABLE,
 ];
 
-/** A step can leave the flow (or be marked done before Rollup) only while nothing was delivered. */
-export const FLOW_EDITABLE_STATES: ActivityState[] = [
+/** Work still with the executor (or waiting to be): the executor and the forecast can change. */
+export const OPEN_STATES: ActivityState[] = [
   ActivityState.BLOCKED,
+  ActivityState.ON_HOLD,
   ActivityState.TODO,
   ActivityState.IN_PROGRESS,
+];
+
+/** A step can leave the flow (or be marked done before Rollup) only while nothing was delivered. */
+export const FLOW_EDITABLE_STATES: ActivityState[] = [
+  ...OPEN_STATES,
   ActivityState.PRE_COMPLETED,
   ActivityState.NOT_APPLICABLE,
 ];
@@ -194,6 +209,28 @@ export function predecessorSatisfied(
   return DONE_STATES.includes(predecessorState);
 }
 
+/**
+ * The step waits for the client to approve the previous one: in a project with that trigger nobody
+ * starts it early nor releases it by hand.
+ */
+export function awaitsClient(
+  ctx: Pick<TransitionContext, 'dependencyTrigger' | 'deliveryReleased' | 'predecessor'>,
+): boolean {
+  return (
+    ctx.dependencyTrigger === 'CLIENT_APPROVAL' &&
+    !ctx.deliveryReleased &&
+    !predecessorSatisfied(ctx.predecessor?.state ?? null, ctx.dependencyTrigger)
+  );
+}
+
+/** Why a step cannot leave Aguardando liberação (or be released by hand) yet. */
+export function awaitsClientMessage(
+  ctx: Pick<TransitionContext, 'deliverableName' | 'predecessor'>,
+): string {
+  const pred = ctx.predecessor?.name ?? 'a etapa anterior';
+  return `${ctx.deliverableName} só é liberado(a) depois que o cliente aprovar ${pred} deste site.`;
+}
+
 const FROM: Record<TransitionAction, ActivityState[]> = {
   // Early start (parallel work) is allowed while the step waits for the previous one.
   START: [ActivityState.TODO, ActivityState.BLOCKED],
@@ -243,8 +280,8 @@ function notReleasedMessage(ctx: TransitionContext): string {
   const when =
     ctx.dependencyTrigger === 'CLIENT_APPROVAL'
       ? 'aprovado(a) pelo cliente'
-      : 'aprovado(a) internamente';
-  return `A entrega de ${ctx.deliverableName} ainda não foi liberada: ${pred} deste site precisa ser ${when} ou a equipe Rollup precisa liberar a entrega. Você pode continuar trabalhando e enviando arquivos.`;
+      : 'aprovado(a) internamente ou a equipe Rollup precisa liberar a entrega';
+  return `A entrega de ${ctx.deliverableName} ainda não foi liberada: ${pred} deste site precisa ser ${when}. Você pode continuar trabalhando e enviando arquivos.`;
 }
 
 /** Decides whether `actor` may apply `action` in `ctx`. */
@@ -294,6 +331,8 @@ export function evaluateTransition(
 
   switch (action) {
     case TransitionAction.START:
+      if (ctx.state === ActivityState.BLOCKED && awaitsClient(ctx))
+        return fail('ACTIVITY_BLOCKED', awaitsClientMessage(ctx));
       if (!ctx.partnerId)
         return fail('PARTNER_NOT_ASSIGNED', 'Atribua um executor antes de iniciar a atividade.');
       if (!ctx.inputPackageReady && !override)
@@ -303,6 +342,7 @@ export function evaluateTransition(
         );
       return { ok: true, to: TO[action], revisionIncrement: false };
     case TransitionAction.DELIVER:
+      if (override && awaitsClient(ctx)) return fail('ACTIVITY_BLOCKED', awaitsClientMessage(ctx));
       if (override)
         return { ok: true, to: TO[action], revisionIncrement: false, reworkSource: null };
       if (!ctx.deliveryReleased) return fail('DELIVERY_NOT_RELEASED', notReleasedMessage(ctx));
@@ -344,6 +384,7 @@ export function actionForMove(from: ActivityState, to: ActivityState): Transitio
 /** Board column names (mirrored in front/src/features/projects/types.ts), used in e-mails. */
 export const BOARD_LABEL: Record<ActivityState, string> = {
   BLOCKED: 'Aguardando liberação',
+  ON_HOLD: 'On hold',
   TODO: 'A fazer',
   IN_PROGRESS: 'Em andamento',
   DELIVERED: 'Entregue',
@@ -367,13 +408,17 @@ const FORWARD: TransitionAction[] = [
 
 /**
  * Admin move on the board: the forward actions that take a card from `from` to `to` (shortest
- * path, so Entregue → Aprovado approves without a review step). `[]` = Aguardando liberação →
- * A fazer, which is the manual release. null = not a forward move.
+ * path, so Entregue → Aprovado approves without a review step). `[]` = no action: Aguardando
+ * liberação → A fazer is the manual release, A fazer ⇄ On hold only sets the card aside or brings
+ * it back. A card on hold moves on as if it were in A fazer. null = not a move.
  */
 export function movePath(from: ActivityState, to: ActivityState): TransitionAction[] | null {
   if (from === ActivityState.BLOCKED && to === ActivityState.TODO) return [];
-  const queue: { state: ActivityState; path: TransitionAction[] }[] = [{ state: from, path: [] }];
-  const seen = new Set<ActivityState>([from]);
+  if (from === ActivityState.TODO && to === ActivityState.ON_HOLD) return [];
+  if (from === ActivityState.ON_HOLD && to === ActivityState.TODO) return [];
+  const start = from === ActivityState.ON_HOLD ? ActivityState.TODO : from;
+  const queue: { state: ActivityState; path: TransitionAction[] }[] = [{ state: start, path: [] }];
+  const seen = new Set<ActivityState>([start]);
   while (queue.length) {
     const { state, path } = queue.shift()!;
     for (const action of FORWARD) {
@@ -389,13 +434,19 @@ export function movePath(from: ActivityState, to: ActivityState): TransitionActi
 
 /**
  * Columns an admin may drop a card on in the executor's place. Work that someone must do (start,
- * deliver) needs an executor assigned: the move is told to that executor.
+ * deliver) needs an executor assigned: the move is told to that executor. Nothing that needs the
+ * release moves while the client has not approved the previous step (projects with that trigger).
  */
 export function availableMoves(ctx: TransitionContext, actor: Actor): ActivityState[] {
   if (!actor.isAdmin) return [];
   return STATE_ORDER.filter((to) => {
     const path = movePath(ctx.state, to);
     if (!path) return false;
+    if (
+      awaitsClient(ctx) &&
+      (ctx.state === ActivityState.BLOCKED || path.includes(TransitionAction.DELIVER))
+    )
+      return false;
     const needsExecutor = path.some(
       (a) => a === TransitionAction.START || a === TransitionAction.DELIVER,
     );

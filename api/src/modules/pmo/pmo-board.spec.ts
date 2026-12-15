@@ -5,6 +5,7 @@ describe('pmo status interno (board)', () => {
   it('maps every board state, in the order of the work', () => {
     const order = [
       ActivityState.BLOCKED,
+      ActivityState.ON_HOLD,
       ActivityState.TODO,
       ActivityState.IN_PROGRESS,
       ActivityState.DELIVERED,

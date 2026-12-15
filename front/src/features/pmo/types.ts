@@ -118,12 +118,13 @@ export const BOARD_DOC_LABEL: Record<BoardDoc, string> = { wr: 'WR', ppi: 'PPI',
 export const BOARD_FILTER = { wr: 'boardWr', ppi: 'boardPpi', boq: 'boardBoq' } as const;
 
 /** Where a document is on the board, in the order of the work. */
-export const INTERNAL_STATUSES = ['TO_RELEASE', 'TODO', 'DOING', 'REVIEW', 'TO_SEND', 'CLIENT', 'DONE', 'NOT_APPLICABLE'] as const;
+export const INTERNAL_STATUSES = ['TO_RELEASE', 'ON_HOLD', 'TODO', 'DOING', 'REVIEW', 'TO_SEND', 'CLIENT', 'DONE', 'NOT_APPLICABLE'] as const;
 export type InternalStatus = (typeof INTERNAL_STATUSES)[number];
 
 export function internalLabel(status: InternalStatus, doc: BoardDoc): string {
   return {
     TO_RELEASE: 'A liberar',
+    ON_HOLD: 'On hold',
     TODO: 'A fazer',
     DOING: 'Em andamento',
     REVIEW: 'Em revisão',
@@ -137,6 +138,7 @@ export function internalLabel(status: InternalStatus, doc: BoardDoc): string {
 /** What each status means on the board, for tooltips. */
 export const INTERNAL_HELP: Record<InternalStatus, string> = {
   TO_RELEASE: 'No quadro, aguardando liberação (etapa anterior ainda não aprovada)',
+  ON_HOLD: 'No quadro, liberado, mas separado para não fazer agora',
   TODO: 'No quadro, liberado e ainda não iniciado',
   DOING: 'O executor está fazendo (ou corrigindo uma devolução)',
   REVIEW: 'Entregue pelo executor, na nossa revisão interna',
@@ -148,6 +150,7 @@ export const INTERNAL_HELP: Record<InternalStatus, string> = {
 
 export const INTERNAL_TONE: Record<InternalStatus, 'neutral' | 'blue' | 'yellow' | 'green' | 'lime'> = {
   TO_RELEASE: 'neutral',
+  ON_HOLD: 'neutral',
   TODO: 'neutral',
   DOING: 'blue',
   REVIEW: 'blue',

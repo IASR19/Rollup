@@ -20,6 +20,10 @@ describe('Kanban moves', () => {
     expect(movePath('DELIVERED', 'IN_REVIEW')).toEqual(['START_REVIEW']);
     expect(movePath('APPROVED', 'IN_PROGRESS')).toBeNull();
     expect(movePath('TODO', 'TODO')).toBeNull();
+    expect(movePath('TODO', 'ON_HOLD')).toEqual([]);
+    expect(movePath('ON_HOLD', 'TODO')).toEqual([]);
+    expect(movePath('ON_HOLD', 'DELIVERED')).toEqual(['START', 'DELIVER']);
+    expect(movePath('BLOCKED', 'ON_HOLD')).toBeNull();
   });
 
   it('knows where each action lands', () => {

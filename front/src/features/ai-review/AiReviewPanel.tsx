@@ -3,6 +3,7 @@ import { ChevronRight, Download, Info } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import type { ActivityDetail } from '@/features/activities/types';
+import { OPEN_STATES } from '@/features/projects/types';
 import { formatDateTime } from '@/lib/format';
 import { ApiError, errorMessage } from '@/shared/api/client';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
@@ -387,7 +388,7 @@ export function AiReviewPanel({ activity, isOwnTask, canEdit }: { activity: Acti
   const status = v.status;
   const busy = actions.request.isPending || actions.retry.isPending || actions.waive.isPending;
   // `v.required` is computed by the API from the first delivery (first_delivered_at), the same rule the gate uses.
-  const open = v.required && ['TODO', 'IN_PROGRESS', 'BLOCKED'].includes(activity.state);
+  const open = v.required && OPEN_STATES.includes(activity.state);
   const fileUnreadable = status === 'FAILED' && v.errorCode === 'FILE_UNREADABLE';
   // After a recall the analysed file was swapped: the same review is asked again.
   const stale = status === 'DONE' && !!v.stale;

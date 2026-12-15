@@ -302,9 +302,10 @@ export class PmoSlicerQuery {
 
 /** Filters shared by the dashboard numbers and the list. */
 export class PmoFilterQuery extends IntersectionType(PmoSlicerQuery, PaginationDto) {
+  /** One term, or several separated by ";" (any of them). */
   @IsOptional()
   @IsString()
-  @MaxLength(80)
+  @MaxLength(4000, { message: 'A busca aceita até 4.000 caracteres por vez.' })
   search?: string;
 
   @IsOptional()

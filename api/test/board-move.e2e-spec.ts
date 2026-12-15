@@ -54,6 +54,7 @@ describe('Admin moves a card on the board in the executor place (e2e)', () => {
     const first = (await board()).find((c) => c.id === site1[0].id)!;
     expect(first.state).toBe('TODO');
     expect(first.moves).toEqual([
+      'ON_HOLD',
       'IN_PROGRESS',
       'DELIVERED',
       'IN_REVIEW',

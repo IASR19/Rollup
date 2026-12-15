@@ -115,7 +115,11 @@ export function SummaryBody({ r }: { r: MeetingReport }) {
         />
         <Tile label={`Vencem nesta semana · ${r.week}`} value={formatInt(r.dueThisWeek)} sub={`até ${formatDay(weekEnd)}`} />
         <Tile label="Em revisão ou a enviar" value={formatInt(r.counts.REVIEW + r.counts.TO_SEND)} sub="entregues pelo executor, com a equipe interna" />
-        <Tile label="Aguardando liberação" value={formatInt(r.counts.WAITING)} sub="dependem da etapa anterior" />
+        <Tile
+          label="Aguardando liberação"
+          value={formatInt(r.counts.WAITING)}
+          sub={r.counts.ON_HOLD ? `dependem da etapa anterior · mais ${formatInt(r.counts.ON_HOLD)} em On hold` : 'dependem da etapa anterior'}
+        />
       </Box>
       <Box sx={{ mt: 2.5 }}>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: tokens.label, mb: 0.75 }}>

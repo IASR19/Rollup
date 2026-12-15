@@ -25,12 +25,15 @@ import {
   AiReviewStatus,
   availableActions,
   availableMoves,
+  awaitsClient,
+  awaitsClientMessage,
   BOARD_LABEL,
   DependencyTriggerValue,
   evaluateTransition,
   FLOW_EDITABLE_STATES,
   FlowStatus,
   movePath,
+  OPEN_STATES,
   revisionLabel,
   STATE_LABEL,
   TransitionAction,
@@ -40,7 +43,7 @@ import { confidentialText } from '../pmo/pmo.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { ReviewsService } from '../reviews/reviews.service';
 import { escapeLike } from '../sites/sites.service';
-import { dueDateSql, overdueSql } from './activity.sql';
+import { dueDateSql, OPEN_STATES_SQL, overdueSql } from './activity.sql';
 import { ActivityPlanningService } from './activity-planning.service';
 import {
   ActivityListQuery,
@@ -91,6 +94,12 @@ interface CardRow {
   package_ready: boolean;
   prev_state: ActivityState | null;
   prev_name: string | null;
+  /** Next step of the site still to be done (skips not applicable and done before Rollup). */
+  next_id: string | null;
+  next_state: ActivityState | null;
+  next_name: string | null;
+  next_partner_id: string | null;
+  next_partner_name: string | null;
   has_submission: boolean;
   delivery_released_at: Date | null;
   delivery_release_source: 'AUTO' | 'MANUAL' | null;
@@ -133,6 +142,8 @@ const CARD_SELECT = (todayParam: string) => `
          COALESCE(${overdueSql(todayParam)}, false) AS overdue,
          s.input_package_ready_at IS NOT NULL AS package_ready,
          prev.state AS prev_state, prev.name AS prev_name,
+         nxt.id AS next_id, nxt.state AS next_state, nxt.name AS next_name,
+         nxt.partner_id AS next_partner_id, nxt.partner_name AS next_partner_name,
          EXISTS (SELECT 1 FROM files f WHERE f.activity_id = a.id AND f.revision = a.revision AND f.kind = 'SUBMISSION'
                    AND f.status = 'READY' AND f.deleted_at IS NULL) AS has_submission,
          ${AiReviewsService.isRequiredSql} AS ai_review_required,
@@ -152,6 +163,14 @@ const CARD_SELECT = (todayParam: string) => `
        WHERE a2.site_id = a.site_id AND a2.deleted_at IS NULL AND pd2.position < pd.position
          AND a2.state <> 'NOT_APPLICABLE'
        ORDER BY pd2.position DESC LIMIT 1) prev ON true
+    LEFT JOIN LATERAL (
+      SELECT a3.id, a3.state, dt3.name, a3.partner_id, pa3.name AS partner_name FROM activities a3
+        JOIN project_deliverables pd3 ON pd3.id = a3.project_deliverable_id
+        JOIN deliverable_types dt3 ON dt3.id = a3.deliverable_type_id
+        LEFT JOIN partners pa3 ON pa3.id = a3.partner_id
+       WHERE a3.site_id = a.site_id AND a3.deleted_at IS NULL AND pd3.position > pd.position
+         AND a3.state NOT IN ('NOT_APPLICABLE','PRE_COMPLETED')
+       ORDER BY pd3.position LIMIT 1) nxt ON true
     LEFT JOIN LATERAL (
       -- SN/AS and coverage (Outdoor, Indoor…) of the PMO sheet row the site came from.
       SELECT ps.kind, ps.scope->>'coverage' AS coverage FROM pmo_site_links l
@@ -255,6 +274,19 @@ export class ActivitiesService {
       deliveryReleaseSource: r.delivery_release_source,
       /** The step this one waits for while the delivery is not released. */
       blockedBy: r.delivery_released_at === null ? r.prev_name : null,
+      /** Only the client's approval of `blockedBy` releases this step (no early start, no release by hand). */
+      awaitsClient: awaitsClient(contextOf(r)),
+      /** Admin: the open step that comes next on the site, to tell (or choose) who does it. */
+      nextStep:
+        user.role === UserRole.ADMIN && r.next_id && OPEN_STATES.includes(r.next_state!)
+          ? {
+              id: r.next_id,
+              name: r.next_name,
+              partner: r.next_partner_id
+                ? { id: r.next_partner_id, name: r.next_partner_name }
+                : null,
+            }
+          : null,
       actions: availableActions(contextOf(r), actorOf(user)),
       /** Columns an admin may move the card to in the executor's place (board). */
       moves: availableMoves(contextOf(r), actorOf(user)),
@@ -277,7 +309,7 @@ export class ActivitiesService {
     if (q.uf) where.push(`s.uf = ${p(q.uf.toUpperCase())}`);
     if (q.targetId) where.push(`s.target_id = ${p(q.targetId)}`);
     // Open work includes steps waiting for release: they can be started early.
-    if (q.open) where.push(`a.state IN ('BLOCKED','TODO','IN_PROGRESS')`);
+    if (q.open) where.push(`a.state IN ${OPEN_STATES_SQL}`);
     if (q.search) {
       const term = p(`%${escapeLike(q.search.trim())}%`);
       where.push(
@@ -659,10 +691,12 @@ export class ActivitiesService {
   }
 
   /**
-   * Admin moves the card to a later column of the board in the executor's place (the executor
-   * forgot): each step in between is recorded as a normal action marked ADMIN_MOVE, without the
-   * executor-side requirements (file, AI pre-review, input package, checklist). The executor gets
-   * one e-mail saying from where to where, and who moved it.
+   * Admin moves the card on the board: A fazer ⇄ On hold, or to a later column in the executor's
+   * place (the executor forgot): each step in between is recorded as a normal action marked
+   * ADMIN_MOVE, without the executor-side requirements (file, AI pre-review, input package,
+   * checklist). The executor gets
+   * one e-mail saying from where to where, and who moved it (to Aprovado pelo cliente, it is the
+   * client approval notice that says so).
    */
   async move(id: string, dto: MoveActivityDto, user: ClsUser) {
     const outbox: Outbox = [];
@@ -678,9 +712,11 @@ export class ActivitiesService {
       if (!availableMoves(contextOf(row), actorOf(user)).includes(dto.to))
         throw new BusinessException(
           CommonErrorCodes.TRANSITION_NOT_ALLOWED,
-          movePath(from, dto.to) && !row.partner_id
-            ? 'Atribua um executor antes de mover esta tarefa.'
-            : `Não é possível mover de "${BOARD_LABEL[from]}" para "${BOARD_LABEL[dto.to]}".`,
+          movePath(from, dto.to) && awaitsClient(contextOf(row))
+            ? awaitsClientMessage(contextOf(row))
+            : movePath(from, dto.to) && !row.partner_id
+              ? 'Atribua um executor antes de mover esta tarefa.'
+              : `Não é possível mover de "${BOARD_LABEL[from]}" para "${BOARD_LABEL[dto.to]}".`,
         );
       const path = movePath(from, dto.to)!;
       // Delivering (or Aguardando liberação → A fazer) needs the delivery released, as by hand.
@@ -688,8 +724,23 @@ export class ActivitiesService {
         await this.planning.release(manager, [id], user.id);
         row = await this.loadCard(id, user, manager, true);
       }
+      // Into On hold, or out of it (also on the way to a later column).
+      const hold = dto.to === ActivityState.ON_HOLD;
+      if (hold || row.state === ActivityState.ON_HOLD) {
+        await this.planning.setHold(manager, id, hold, user.id);
+        row = await this.loadCard(id, user, manager, true);
+      }
+      const moved = `${user.name}, da equipe Rollup, moveu esta tarefa de "${BOARD_LABEL[from]}" para "${BOARD_LABEL[dto.to]}".`;
       for (const action of movePath(row.state, dto.to) ?? []) {
-        await this.applyStep(manager, row, action, { override: true }, user, outbox, 'ADMIN_MOVE');
+        await this.applyStep(
+          manager,
+          row,
+          action,
+          { override: true, nextPartnerId: dto.nextPartnerId, moved },
+          user,
+          outbox,
+          'ADMIN_MOVE',
+        );
         row = await this.loadCard(id, user, manager, true);
       }
       if (row.state !== dto.to)
@@ -697,17 +748,18 @@ export class ActivitiesService {
           CommonErrorCodes.TRANSITION_NOT_ALLOWED,
           `Não foi possível mover para "${BOARD_LABEL[dto.to]}".`,
         );
-      await this.notifications.notifyPartner(
-        manager,
-        row.partner_id,
-        {
-          kind: 'MOVED',
-          title: `Tarefa movida para "${BOARD_LABEL[dto.to]}"`,
-          body: `${row.site_code} · ${row.deliverable_name} (${revisionLabel(row.revision)})\n${user.name}, da equipe Rollup, moveu esta tarefa de "${BOARD_LABEL[from]}" para "${BOARD_LABEL[dto.to]}".`,
-          link: `/parceiro/atividades/${row.id}`,
-        },
-        outbox,
-      );
+      if (dto.to !== ActivityState.CLIENT_APPROVED)
+        await this.notifications.notifyPartner(
+          manager,
+          row.partner_id,
+          {
+            kind: 'MOVED',
+            title: `Tarefa movida para "${BOARD_LABEL[dto.to]}"`,
+            body: `${row.site_code} · ${row.deliverable_name} (${revisionLabel(row.revision)})\n${moved}`,
+            link: `/parceiro/atividades/${row.id}`,
+          },
+          outbox,
+        );
       await this.audit.record(
         'activity.move',
         'activity',
@@ -729,7 +781,7 @@ export class ActivitiesService {
     manager: EntityManager,
     row: CardRow,
     action: TransitionAction,
-    dto: Omit<TransitionDto, 'action' | 'expectedState'> & { override?: boolean },
+    dto: Omit<TransitionDto, 'action' | 'expectedState'> & { override?: boolean; moved?: string },
     user: ClsUser,
     outbox: Outbox,
     source?: 'AI_REVIEW' | 'ADMIN_MOVE',
@@ -802,12 +854,100 @@ export class ActivitiesService {
     if (!dto.override) await this.announce(manager, row, action, dto, user, outbox);
     // Unblocks the next deliverable / refreshes the site stage.
     await this.sync.syncSites(manager, [row.site_id], user.id);
+    if (action === TransitionAction.CLIENT_APPROVE)
+      await this.announceClientApproval(manager, row, dto, user, outbox);
     return res.to;
   }
 
   /**
+   * The client approved a document: e-mail to who made it and to who does the next step of the site
+   * (one message when it is the same executor). A next step with no executor gets `nextPartnerId`,
+   * in the same transaction; without it nobody is told until someone is assigned. Runs after the
+   * sync, so the next step is already released.
+   */
+  private async announceClientApproval(
+    manager: EntityManager,
+    row: CardRow,
+    dto: { nextPartnerId?: string | null; moved?: string },
+    user: ClsUser,
+    outbox: Outbox,
+  ) {
+    let next: {
+      id: string;
+      state: ActivityState;
+      partnerId: string | null;
+      due: string | null;
+    } | null = null;
+    if (row.next_id) {
+      const rows: { state: ActivityState; partner_id: string | null; due: string | null }[] =
+        await manager.query(
+          `SELECT a.state, a.partner_id, to_char(${dueDateSql()}, 'DD/MM/YYYY') AS due
+             FROM activities a WHERE a.id = $1 AND a.deleted_at IS NULL FOR UPDATE`,
+          [row.next_id],
+        );
+      // Already delivered (parallel work): nobody has anything to do about it.
+      if (rows[0] && OPEN_STATES.includes(rows[0].state))
+        next = {
+          id: row.next_id,
+          state: rows[0].state,
+          partnerId: rows[0].partner_id,
+          due: rows[0].due,
+        };
+    }
+    if (next && !next.partnerId && dto.nextPartnerId) {
+      await this.planning.assignPartner(
+        manager,
+        { activityIds: [next.id] },
+        dto.nextPartnerId,
+        user.id,
+        outbox,
+        false,
+      );
+      next.partnerId = dto.nextPartnerId;
+    }
+
+    const approved = `${row.site_code} · ${row.deliverable_name}`;
+    const nextLink = next ? `/parceiro/atividades/${next.id}` : null;
+    const nextStatus = next
+      ? next.state === ActivityState.ON_HOLD
+        ? 'está em On hold: aguarde a equipe Rollup colocar em A fazer.'
+        : `${next.state === ActivityState.IN_PROGRESS ? 'segue em andamento, com a entrega liberada' : 'está liberada, em A fazer'}${next.due ? ` (prazo ${next.due})` : ''}.`
+      : '';
+    const samePerson = !!next?.partnerId && next.partnerId === row.partner_id;
+    await this.notifications.notifyPartner(
+      manager,
+      row.partner_id,
+      {
+        kind: 'APPROVED',
+        title: `Aprovado pelo cliente: ${approved}`,
+        body: [
+          `O cliente aprovou ${approved} (${revisionLabel(row.revision)}).`,
+          dto.moved,
+          samePerson && `A próxima etapa deste site também é sua: ${row.next_name} ${nextStatus}`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        link: samePerson ? nextLink : `/parceiro/atividades/${row.id}`,
+      },
+      outbox,
+    );
+    if (next?.partnerId && !samePerson)
+      await this.notifications.notifyPartner(
+        manager,
+        next.partnerId,
+        {
+          kind: 'NEXT_STEP',
+          title: `A próxima etapa é sua: ${row.site_code} · ${row.next_name}`,
+          body: `O cliente aprovou ${approved}.\nA próxima etapa deste site, ${row.next_name}, ${nextStatus}`,
+          link: nextLink,
+        },
+        outbox,
+      );
+  }
+
+  /**
    * Who hears about a transition: deliveries and recalls → admins (bell + e-mail); decisions → the
-   * partner (rework also by e-mail).
+   * partner (rework also by e-mail). The client's approval has its own (announceClientApproval).
    */
   private async announce(
     manager: EntityManager,
@@ -864,10 +1004,9 @@ export class ActivitiesService {
         );
         break;
       case TransitionAction.APPROVE:
-      case TransitionAction.CLIENT_APPROVE:
         await this.notifications.notifyPartner(manager, row.partner_id, {
           kind: 'APPROVED',
-          title: action === TransitionAction.APPROVE ? 'Entrega aprovada' : 'Aprovado pelo cliente',
+          title: 'Entrega aprovada',
           body: what,
           link: partnerLink,
         });
@@ -881,7 +1020,7 @@ export class ActivitiesService {
   async setForecast(id: string, dto: ForecastDto, user: ClsUser) {
     await withTransaction(this.ds, async (manager) => {
       const row = await this.loadCard(id, user, manager, true);
-      if (!['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(row.state))
+      if (!OPEN_STATES.includes(row.state))
         throw new BusinessException(
           CommonErrorCodes.TRANSITION_NOT_ALLOWED,
           'A previsão só pode ser informada para atividades a fazer ou em execução.',
@@ -912,15 +1051,21 @@ export class ActivitiesService {
   /**
    * Releases the delivery by hand before the previous step is approved (parallel work). The step
    * becomes A fazer (if not started) and its SLA clock starts once the input package is ready.
+   * Refused in a project that waits for the client's approval.
    */
   async release(id: string, user: ClsUser) {
     await withTransaction(this.ds, async (manager) => {
       const row = await this.loadCard(id, user, manager, true);
       if (row.delivery_released_at) return;
-      if (!['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(row.state))
+      if (!OPEN_STATES.includes(row.state))
         throw new BusinessException(
           CommonErrorCodes.TRANSITION_NOT_ALLOWED,
           `Não há entrega a liberar em "${STATE_LABEL[row.state]}".`,
+        );
+      if (awaitsClient(contextOf(row)))
+        throw new BusinessException(
+          CommonErrorCodes.ACTIVITY_BLOCKED,
+          awaitsClientMessage(contextOf(row)),
         );
       await this.planning.release(manager, [id], user.id);
       await this.audit.record('activity.release', 'activity', id, undefined, manager);
@@ -949,7 +1094,7 @@ export class ActivitiesService {
       const row = await this.loadCard(id, user, manager, true);
       const scope = { siteIds: [row.site_id], projectDeliverableId: row.project_deliverable_id };
       if (dto.partnerId !== undefined) {
-        if (!['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(row.state))
+        if (!OPEN_STATES.includes(row.state))
           throw new BusinessException(
             CommonErrorCodes.TRANSITION_NOT_ALLOWED,
             'Depois da entrega não é possível trocar o executor.',

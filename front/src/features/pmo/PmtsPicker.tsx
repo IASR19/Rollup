@@ -237,7 +237,13 @@ export function PmtsPicker({
       <PanelBody>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, gap: 2 }}>
           {projectSelect}
-          <TextInput label="Buscar" placeholder="PMTS, sigla, nome ou cidade" value={picker.search} onValueChange={picker.setSearch} />
+          <TextInput
+            label="Buscar (vários: separe por ;)"
+            placeholder="PMTS, sigla, nome ou cidade"
+            value={picker.search}
+            onValueChange={picker.setSearch}
+            inputProps={{ maxLength: 4000 }}
+          />
           <SelectInput
             label="Etapa"
             value={filters.stage}

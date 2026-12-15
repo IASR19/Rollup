@@ -6,11 +6,23 @@ import {
   parseInstalled,
   parseTechBands,
   scopeDetail,
+  searchTerms,
   solutionPast,
   stageNumber,
 } from './pmo.rules';
 
 describe('pmo rules', () => {
+  it('splits a search of several PMTS, ignoring blanks and repeats', () => {
+    expect(searchTerms('CEODM')).toEqual(['CEODM']);
+    expect(searchTerms(' CEODM; ce666423 ;;CEODM; São Miguel ;')).toEqual([
+      'CEODM',
+      'ce666423',
+      'São Miguel',
+    ]);
+    expect(searchTerms(' ; ')).toEqual([]);
+    expect(searchTerms(undefined)).toEqual([]);
+  });
+
   it('reads the final technologies, dropping empty ones', () => {
     const map = parseTechBands('3G:|4G:700/2600|5G:3500');
     expect([...map.entries()]).toEqual([

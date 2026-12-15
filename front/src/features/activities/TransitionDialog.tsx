@@ -8,6 +8,7 @@ import { SelectInput, TextArea } from '@/shared/ui/Fields';
 import { FormDialog } from '@/shared/ui/FormDialog';
 import { useToast } from '@/shared/ui/Toast';
 
+import { NextStepExecutorField, useNextStepExecutor } from './NextStepExecutor';
 import { useTransition } from './queries';
 import { ACTION_LABEL, type ActivityCard, NEEDS_REASON, type TransitionAction } from './types';
 
@@ -18,7 +19,7 @@ const EXPLAIN: Partial<Record<TransitionAction, string>> = {
   START_REVIEW: 'Marca que a revisão interna começou.',
   APPROVE: 'Aprovação interna: a data real é registrada como hoje e o próximo documento do site pode ser liberado.',
   SEND_TO_CLIENT: 'Registra que o documento aprovado foi enviado ao cliente.',
-  CLIENT_APPROVE: 'Registra a aprovação do cliente. Encerra este documento.',
+  CLIENT_APPROVE: 'Registra a aprovação do cliente e encerra este documento. Quem fez e quem vai fazer a próxima etapa do site recebem um e-mail.',
 };
 
 /**
@@ -32,7 +33,7 @@ export function TransitionDialog({
   onClose,
   onDone,
 }: {
-  activity: Pick<ActivityCard, 'id' | 'state' | 'revision' | 'site' | 'deliverable'>;
+  activity: Pick<ActivityCard, 'id' | 'state' | 'revision' | 'site' | 'deliverable' | 'nextStep'>;
   action: TransitionAction;
   categories: { id: string; name: string }[];
   onClose: () => void;
@@ -43,13 +44,21 @@ export function TransitionDialog({
   const [categoryId, setCategoryId] = useState('');
   const [reason, setReason] = useState('');
   const [tried, setTried] = useState(false);
+  const next = useNextStepExecutor(activity, action === 'CLIENT_APPROVE');
   const title = `${ACTION_LABEL[action]} — ${activity.site.siteCode} · ${activity.deliverable.name}`;
 
   const submit = () => {
     setTried(true);
     if (NEEDS_REASON.includes(action) && (!categoryId || !reason.trim())) return;
     transition.mutate(
-      { id: activity.id, action, expectedState: activity.state, rejectionCategoryId: categoryId || undefined, reason: reason.trim() || undefined },
+      {
+        id: activity.id,
+        action,
+        expectedState: activity.state,
+        rejectionCategoryId: categoryId || undefined,
+        reason: reason.trim() || undefined,
+        nextPartnerId: next.nextPartnerId,
+      },
       {
         onSuccess: () => {
           toast(`${ACTION_LABEL[action]}: feito.`);
@@ -105,12 +114,13 @@ export function TransitionDialog({
       confirmLabel={ACTION_LABEL[action]}
       busy={transition.isPending}
       error={transition.error}
-      confirmDisabled={stale}
+      confirmDisabled={stale || !next.ready}
       onConfirm={submit}
       onClose={onClose}
     >
       {EXPLAIN[action]}
       {stale && ' Feche e confira a situação atual antes de tentar de novo.'}
+      {next.needed && <NextStepExecutorField state={next} />}
     </ConfirmDialog>
   );
 }

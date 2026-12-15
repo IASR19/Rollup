@@ -6,10 +6,7 @@ import { BusinessException } from '../../common/exceptions';
 import { NotificationsService, Outbox, taskLines } from '../notifications/notifications.service';
 import { FLOW_EDITABLE_STATES, FlowStatus } from '../pipeline/pipeline.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
-import { dueDateSql } from './activity.sql';
-
-/** States in which the executor of a task may still be set or changed (nothing delivered yet). */
-const REASSIGNABLE = `('BLOCKED','TODO','IN_PROGRESS')`;
+import { dueDateSql, OPEN_STATES_SQL } from './activity.sql';
 
 export interface PlanningScope {
   siteIds: string[];
@@ -40,7 +37,8 @@ export class ActivityPlanningService {
 
   /**
    * Manual delivery release (parallel work): steps not yet released and not delivered. The executor
-   * is told in-app. Returns how many were released.
+   * is told in-app. In a project that waits for the client's approval nothing is released by hand
+   * (counted as skipped). Returns how many were released.
    */
   async release(manager: EntityManager, activityIds: string[], actorId: string) {
     if (!activityIds.length) return { updated: 0, skipped: 0 };
@@ -55,7 +53,9 @@ export class ActivityPlanningService {
            UPDATE activities a
               SET delivery_released_at = now(), delivery_release_source = 'MANUAL', updated_at = now(), updated_by = $2
             WHERE a.id = ANY($1) AND a.deleted_at IS NULL AND a.delivery_released_at IS NULL
-              AND a.state IN ('BLOCKED','TODO','IN_PROGRESS')
+              AND a.state IN ${OPEN_STATES_SQL}
+              AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = a.project_id
+                                 AND p.dependency_trigger = 'CLIENT_APPROVAL')
            RETURNING a.id, a.project_id, a.site_id, a.partner_id, a.revision, a.deliverable_type_id
          ), ev AS (
            INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, revision, action, created_by)
@@ -80,6 +80,37 @@ export class ActivityPlanningService {
       });
     await this.sync.syncSites(manager, [...new Set(rows.map((r) => r.site_id))], actorId);
     return { updated: rows.length, skipped: activityIds.length - rows.length };
+  }
+
+  /**
+   * Board: sets a released step aside (A fazer → On hold) or brings it back. On hold no deadline
+   * runs: the automatic one is cleared and starts over when the step returns to A fazer; a date
+   * typed by the admin is kept.
+   */
+  async setHold(manager: EntityManager, activityId: string, hold: boolean, actorId: string) {
+    const [from, to] = hold ? ['TODO', 'ON_HOLD'] : ['ON_HOLD', 'TODO'];
+    const rows: { site_id: string }[] = await manager.query(
+      `WITH upd AS (
+         UPDATE activities a
+            SET state = $3::text::activity_state, available_at = NULL, sla_due_date = NULL,
+                planned_date = CASE WHEN a.planned_date = a.sla_due_date THEN NULL ELSE a.planned_date END,
+                updated_at = now(), updated_by = $4
+          WHERE a.id = $1 AND a.state = $2::text::activity_state AND a.deleted_at IS NULL
+         RETURNING a.id, a.project_id, a.site_id, a.partner_id, a.revision
+       ), ev AS (
+         INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, from_state, to_state, revision, action,
+                                      data, created_by, created_at)
+         SELECT id, project_id, site_id, partner_id, 'STATE', $2::text::activity_event_from_state, $3::text::activity_event_to_state,
+                revision, $5, '{"source":"ADMIN_MOVE"}'::jsonb, $4, clock_timestamp() FROM upd
+       )
+       SELECT site_id FROM upd`,
+      [activityId, from, to, actorId, hold ? 'HOLD' : 'UNHOLD'],
+    );
+    await this.sync.syncSites(
+      manager,
+      rows.map((r) => r.site_id),
+      actorId,
+    );
   }
 
   /**
@@ -128,6 +159,7 @@ export class ActivityPlanningService {
    * Sets (or clears) the executor of tasks. Tasks are created without one and assigned later;
    * only steps not delivered yet can change hands. The executor is told in-app.
    * Scope: sites (optionally one step) or explicit task ids (selection on the board).
+   * `notify: false` when the caller tells the executor in a notice of its own.
    */
   async assignPartner(
     manager: EntityManager,
@@ -135,6 +167,7 @@ export class ActivityPlanningService {
     partnerId: string | null,
     actorId: string | null,
     outbox?: Outbox,
+    notify = true,
   ) {
     if (partnerId) {
       const rows: { active: boolean }[] = await manager.query(
@@ -155,7 +188,7 @@ export class ActivityPlanningService {
       `WITH before AS (
          SELECT id, partner_id FROM activities
           WHERE id = ANY($1) AND deleted_at IS NULL
-            AND state IN ${REASSIGNABLE}
+            AND state IN ${OPEN_STATES_SQL}
             AND partner_id IS DISTINCT FROM $2::uuid
           ORDER BY id
           FOR UPDATE
@@ -173,7 +206,7 @@ export class ActivityPlanningService {
       [ids, partnerId, actorId],
     );
     const changed = updated.length;
-    if (partnerId && changed)
+    if (partnerId && changed && notify)
       await this.notifyAssigned(
         manager,
         partnerId,
@@ -182,7 +215,7 @@ export class ActivityPlanningService {
       );
     const locked: { n: number }[] = await manager.query(
       `SELECT COUNT(*)::int AS n FROM activities
-        WHERE id = ANY($1) AND deleted_at IS NULL AND state NOT IN ${REASSIGNABLE}`,
+        WHERE id = ANY($1) AND deleted_at IS NULL AND state NOT IN ${OPEN_STATES_SQL}`,
       [ids],
     );
     return { updated: changed, skipped: locked[0]?.n ?? 0, total: ids.length };
@@ -204,12 +237,15 @@ export class ActivityPlanningService {
       deliverable: string;
       project: string;
       due: string | null;
-      released: boolean;
+      state: string;
+      waits: boolean;
+      client: boolean;
     }[] = await manager.query(
       `SELECT a.id, s.site_code, dt.name AS deliverable,
               CASE WHEN pr.confidential THEN pr.nickname ELSE pr.name END AS project,
               to_char(${dueDateSql()}, 'DD/MM/YYYY') AS due,
-              a.delivery_released_at IS NOT NULL AS released
+              a.state::text AS state, a.delivery_released_at IS NULL AS waits,
+              pr.dependency_trigger = 'CLIENT_APPROVAL' AS client
          FROM activities a
          JOIN projects pr ON pr.id = a.project_id
          JOIN sites s ON s.id = a.site_id
@@ -228,7 +264,13 @@ export class ActivityPlanningService {
       (t) =>
         [
           t.due ? `prazo ${t.due}` : 'sem prazo definido',
-          t.released ? '' : 'começa quando a etapa anterior for entregue',
+          t.waits
+            ? t.client
+              ? 'começa quando o cliente aprovar a etapa anterior'
+              : 'começa quando a etapa anterior for aprovada'
+            : t.state === 'ON_HOLD'
+              ? 'em On hold: aguarde a equipe Rollup colocar em A fazer'
+              : '',
         ]
           .filter(Boolean)
           .join(' · '),

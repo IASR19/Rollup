@@ -26,7 +26,7 @@ import { ClientReportButton } from '@/features/email-signal/ClientReportDialog';
 import { AssignedNote } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityCard, actionForMove, NEEDS_REASON, targetState, type TransitionAction } from '@/features/activities/types';
 import { useLookups, useProject } from '@/features/projects/queries';
-import { type ActivityState, revisionLabel, STATE_LABEL, STATE_ORDER, STATE_TONE } from '@/features/projects/types';
+import { type ActivityState, OPEN_STATES, revisionLabel, STATE_LABEL, STATE_ORDER, STATE_TONE } from '@/features/projects/types';
 import { formatDay, formatInt } from '@/lib/format';
 import { api, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
@@ -41,8 +41,6 @@ import { chipTones, noteTones, tokens } from '@/theme/tokens';
 /** Cards rendered per column before "mostrar mais" (keeps big projects fluid). */
 const COLUMN_PAGE = 60;
 const FILTERS = ['projectDeliverableId', 'partnerId', 'search', 'overdue'] as const;
-/** States in which the executor of a task can still be set or changed. */
-const ASSIGNABLE: ActivityState[] = ['BLOCKED', 'TODO', 'IN_PROGRESS'];
 
 const SMALL_CHIP = { fontSize: 10.5, py: '1px', px: '5px' };
 
@@ -56,6 +54,7 @@ const CardBody = memo(function CardBody({ card, dragging = false }: { card: Acti
   const reworked = card.reworkSource && !['APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'].includes(card.state);
   const noPackage = card.state === 'TODO' && !card.packageReady;
   const parallel = card.state === 'IN_PROGRESS' && !card.deliveryReleased;
+  const waitsClient = card.state === 'BLOCKED' && card.awaitsClient;
   const kind = card.site.kind?.toUpperCase();
   return (
     <Box
@@ -87,13 +86,14 @@ const CardBody = memo(function CardBody({ card, dragging = false }: { card: Acti
       >
         {card.deliverable.name} · {place}
       </Box>
-      {(kind || card.site.coverage || reworked || noPackage || parallel) && (
+      {(kind || card.site.coverage || reworked || noPackage || parallel || waitsClient) && (
         <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.75 }}>
           {kind && <StatusChip label={kind} tone={kind === 'SN' ? 'blue' : 'lime'} sx={SMALL_CHIP} />}
           {card.site.coverage && <StatusChip label={card.site.coverage} tone="neutral" sx={SMALL_CHIP} />}
           {reworked && <StatusChip label={card.reworkSource === 'CLIENT' ? 'Devolvido' : 'Reprovado'} tone="red" sx={SMALL_CHIP} />}
           {noPackage && <StatusChip label="Sem pacote" tone="yellow" sx={SMALL_CHIP} />}
           {parallel && <StatusChip label="Em paralelo" tone="neutral" sx={SMALL_CHIP} />}
+          {waitsClient && <StatusChip label="Aguarda o cliente" tone="yellow" sx={SMALL_CHIP} />}
         </Box>
       )}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 1.25, minHeight: 24 }}>
@@ -170,7 +170,7 @@ function OpenCard({ card, onOpen }: { card: ActivityCard; onOpen: (c: ActivityCa
 
 /** Selection mode: a click picks the card for the assignment bar instead of opening it. */
 function SelectableCard({ card, selected, onToggle }: { card: ActivityCard; selected: boolean; onToggle: (c: ActivityCard) => void }) {
-  const selectable = ASSIGNABLE.includes(card.state);
+  const selectable = OPEN_STATES.includes(card.state);
   return (
     <Box
       role="checkbox"
@@ -428,7 +428,7 @@ export default function BoardPage() {
   };
 
   const open = (c: ActivityCard) => navigate(`${base}/atividades/${c.id}`);
-  const unassignedOpen = (board.data?.items ?? []).filter((c) => !c.partner && ASSIGNABLE.includes(c.state));
+  const unassignedOpen = (board.data?.items ?? []).filter((c) => !c.partner && OPEN_STATES.includes(c.state));
   const activeFilters = FILTERS.some((k) => params.get(k));
   const pipeline = project.data?.pipeline ?? [];
 
@@ -436,7 +436,7 @@ export default function BoardPage() {
     <>
       <PageHeading
         title="Quadro"
-        subtitle="Arraste o cartão para a próxima etapa. Só as colunas permitidas para aquele cartão aceitam o movimento; reprovar pede categoria e motivo."
+        subtitle="Arraste o cartão para a próxima etapa, ou para On hold o que não é para fazer agora. Só as colunas permitidas para aquele cartão aceitam o movimento; reprovar pede categoria e motivo."
       />
       <Panel sx={{ mb: 2, p: 2 }} tour="board-filters">
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: '1.3fr 1fr 1fr 1.2fr auto' }, gap: 1.5, alignItems: 'end' }}>

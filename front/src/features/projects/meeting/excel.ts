@@ -49,6 +49,7 @@ const sheetBuilders: Record<SectionKey, { name: string; build: (r: MeetingReport
         ...OUR_HANDS.map((p): [string, number] => [`   ${PHASE_LABEL[p]}`, r.counts[p]]),
         ['   Sem executor (a fazer)', r.withoutExecutor],
         ['Aguardando liberação (etapa anterior)', r.counts.WAITING],
+        ['On hold', r.counts.ON_HOLD],
         ['Atrasados', r.overdue],
         [`Vencem nesta semana (${r.week})`, r.dueThisWeek],
       ],

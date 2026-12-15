@@ -8,7 +8,7 @@ import { withTransaction } from '../../shared/helpers/transaction';
 import { ActivityPlanningService } from '../activities/activity-planning.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService, Outbox } from '../notifications/notifications.service';
-import { FLOW_EDITABLE_STATES, FlowStatus } from '../pipeline/pipeline.rules';
+import { FLOW_EDITABLE_STATES, FlowStatus, OPEN_STATES } from '../pipeline/pipeline.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { ProjectsService } from '../projects/projects.service';
 import { ImportSitesDto } from './dto/site.dto';
@@ -118,7 +118,7 @@ interface Analysis {
   newTargets: string[];
 }
 
-const ASSIGNABLE = ['BLOCKED', 'TODO', 'IN_PROGRESS'];
+const ASSIGNABLE: string[] = OPEN_STATES;
 const MAX_TASKS_PER_ROW = 50;
 
 /**

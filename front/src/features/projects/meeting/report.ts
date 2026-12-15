@@ -36,12 +36,13 @@ export interface MeetingData {
 }
 
 /** Where a document stands, in the words used in a meeting. "Não se aplica" is left out. */
-export type Phase = 'WAITING' | 'TODO' | 'EXECUTING' | 'REVIEW' | 'TO_SEND' | 'CLIENT' | 'DONE';
+export type Phase = 'WAITING' | 'ON_HOLD' | 'TODO' | 'EXECUTING' | 'REVIEW' | 'TO_SEND' | 'CLIENT' | 'DONE';
 
-export const PHASES: Phase[] = ['WAITING', 'TODO', 'EXECUTING', 'REVIEW', 'TO_SEND', 'CLIENT', 'DONE'];
+export const PHASES: Phase[] = ['WAITING', 'ON_HOLD', 'TODO', 'EXECUTING', 'REVIEW', 'TO_SEND', 'CLIENT', 'DONE'];
 
 export const PHASE_LABEL: Record<Phase, string> = {
   WAITING: 'Aguardando liberação',
+  ON_HOLD: 'On hold',
   TODO: 'A fazer',
   EXECUTING: 'Em execução',
   REVIEW: 'Em revisão interna',
@@ -50,11 +51,12 @@ export const PHASE_LABEL: Record<Phase, string> = {
   DONE: 'Concluído',
 };
 
-/** Released to us and not yet sent to the client: the work that depends on our team. */
+/** Released to us and not yet sent to the client: the work that depends on our team (set aside = On hold, out). */
 export const OUR_HANDS: Phase[] = ['TODO', 'EXECUTING', 'REVIEW', 'TO_SEND'];
 
 const PHASE_OF: Record<ActivityState, Phase | null> = {
   BLOCKED: 'WAITING',
+  ON_HOLD: 'ON_HOLD',
   TODO: 'TODO',
   IN_PROGRESS: 'EXECUTING',
   DELIVERED: 'REVIEW',
@@ -73,6 +75,8 @@ export function progressLabel(a: Pick<MeetingActivity, 'state' | 'hasExecutor'>)
   switch (a.state) {
     case 'BLOCKED':
       return 'Aguardando a etapa anterior';
+    case 'ON_HOLD':
+      return 'On hold, não é para fazer agora';
     case 'TODO':
       return a.hasExecutor ? 'Atribuída, não iniciada' : 'Sem executor';
     case 'IN_PROGRESS':
@@ -117,7 +121,7 @@ export interface MeetingFilters {
 }
 
 type Counts = Record<Phase, number>;
-const emptyCounts = (): Counts => ({ WAITING: 0, TODO: 0, EXECUTING: 0, REVIEW: 0, TO_SEND: 0, CLIENT: 0, DONE: 0 });
+const emptyCounts = (): Counts => ({ WAITING: 0, ON_HOLD: 0, TODO: 0, EXECUTING: 0, REVIEW: 0, TO_SEND: 0, CLIENT: 0, DONE: 0 });
 
 export interface StepRow {
   id: string;

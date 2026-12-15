@@ -48,6 +48,8 @@ export interface TransitionInput {
   expectedState: string;
   rejectionCategoryId?: string;
   reason?: string;
+  /** Client approval: executor of the next step, when it has none. */
+  nextPartnerId?: string;
 }
 
 /** Applies a transition; every activity list and the site views are refreshed afterwards. */
@@ -55,7 +57,8 @@ export interface TransitionInput {
 export function useMoveActivity() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...body }: { id: string; to: ActivityState; expectedState: ActivityState }) => api.post<ActivityDetail>(`/activities/${id}/move`, body),
+    mutationFn: ({ id, ...body }: { id: string; to: ActivityState; expectedState: ActivityState; nextPartnerId?: string }) =>
+      api.post<ActivityDetail>(`/activities/${id}/move`, body),
     onSuccess: (res) => {
       qc.setQueryData(activityKeys.detail(res.id), res);
     },

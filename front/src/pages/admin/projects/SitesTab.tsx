@@ -56,7 +56,7 @@ const FILTER_KEYS = [
 
 function isOverdue(a: SiteActivity) {
   const due = a.dueDate;
-  return Boolean(due && due < todayLocal() && a.state !== 'BLOCKED' && !DONE_STATES.includes(a.state));
+  return Boolean(due && due < todayLocal() && a.state !== 'BLOCKED' && a.state !== 'ON_HOLD' && !DONE_STATES.includes(a.state));
 }
 
 /** One deliverable of a site: state, company and due date. */
@@ -169,7 +169,7 @@ function BulkDialog({
       return api.post<{ updated: number; skipped?: number }>('/sites/bulk', body);
     },
     onSuccess: (res) => {
-      const why = kind === 'SET_FLOW' ? 'já tiveram entrega ou já estavam assim' : kind === 'RELEASE_DELIVERY' ? 'já liberados ou já entregues' : 'já em produção ou entregues';
+      const why = kind === 'SET_FLOW' ? 'já tiveram entrega ou já estavam assim' : kind === 'RELEASE_DELIVERY' ? 'já liberados, já entregues ou à espera da aprovação do cliente' : 'já em produção ou entregues';
       const skipped = res.skipped ? ` ${plural(res.skipped, 'item ficou de fora', 'itens ficaram de fora')} (${why}).` : '';
       toast(`${plural(res.updated, 'registro atualizado', 'registros atualizados')}.${skipped}`);
       const to = kind === 'ASSIGN_PARTNER' && partnerId !== 'none' && res.updated ? lookups.data?.partners?.find((p) => p.id === partnerId) : undefined;
@@ -286,7 +286,7 @@ function BulkDialog({
       {kind === 'RELEASE_DELIVERY' && (
         <>
           <SelectInput label="Etapa" value={deliverable} placeholder="Escolha a etapa" options={stepOptions} onValueChange={setDeliverable} />
-          <Note>O executor pode entregar essa etapa mesmo antes da aprovação da anterior. O prazo de SLA começa a contar agora (com o pacote de entrada pronto).</Note>
+          <Note>O executor pode entregar essa etapa mesmo antes da aprovação da anterior. Em projeto que espera a aprovação do cliente, nada é liberado à mão. O prazo de SLA começa a contar agora (com o pacote de entrada pronto).</Note>
         </>
       )}
       {kind === 'SET_DATES' && (

@@ -19,6 +19,7 @@ export const BOARD_DOC_KEYS = Object.keys(BOARD_DOCS) as BoardDoc[];
 export const INTERNAL_STATUSES = [
   'NOT_APPLICABLE',
   'TO_RELEASE',
+  'ON_HOLD',
   'TODO',
   'DOING',
   'REVIEW',
@@ -32,6 +33,7 @@ export type InternalStatus = (typeof INTERNAL_STATUSES)[number];
 export const INTERNAL_OF_STATE: Record<ActivityState, InternalStatus> = {
   [ActivityState.NOT_APPLICABLE]: 'NOT_APPLICABLE',
   [ActivityState.BLOCKED]: 'TO_RELEASE',
+  [ActivityState.ON_HOLD]: 'ON_HOLD',
   [ActivityState.TODO]: 'TODO',
   [ActivityState.IN_PROGRESS]: 'DOING',
   [ActivityState.DELIVERED]: 'REVIEW',

@@ -17,6 +17,7 @@ import {
   type FlowStatus,
   flowStatusOf,
   revisionLabel,
+  OPEN_STATES,
   type SiteActivity,
   type SiteDetail,
   type SiteHistoryItem,
@@ -63,15 +64,15 @@ function describeEvent(e: SiteHistoryItem, deliverable: string | undefined): str
   }
 }
 
-/** The executor changes only until the delivery (same rule as the API). */
-const REASSIGNABLE: string[] = ['BLOCKED', 'TODO', 'IN_PROGRESS'];
-
-/** Admin controls of one step: executor, situation in the site's flow and early delivery release. */
-function StepFlow({ siteId, a, partners }: { siteId: string; a: SiteActivity; partners: { id: string; name: string; active: boolean }[] }) {
+/**
+ * Admin controls of one step: executor, situation in the site's flow and early delivery release
+ * (`canRelease`: not in a project that waits for the client's approval).
+ */
+function StepFlow({ siteId, a, partners, canRelease }: { siteId: string; a: SiteActivity; partners: { id: string; name: string; active: boolean }[]; canRelease: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const refresh = () => qc.invalidateQueries({ queryKey: ['site', siteId] });
-  const canReassign = REASSIGNABLE.includes(a.state);
+  const canReassign = OPEN_STATES.includes(a.state);
   const assign = useMutation({
     mutationFn: (partnerId: string) => api.patch(`/activities/${a.id}`, { partnerId: partnerId || null }),
     onSuccess: async (_res, partnerId) => {
@@ -116,7 +117,7 @@ function StepFlow({ siteId, a, partners }: { siteId: string; a: SiteActivity; pa
           options={(Object.keys(FLOW_LABEL) as FlowStatus[]).map((k) => ({ value: k, label: FLOW_LABEL[k] }))}
         />
       </Box>
-      {!a.deliveryReleased && ['BLOCKED', 'TODO', 'IN_PROGRESS'].includes(a.state) && (
+      {canRelease && !a.deliveryReleased && OPEN_STATES.includes(a.state) && (
         <Button size="small" variant="outline" startIcon={<Unlock size={14} />} disabled={release.isPending} onClick={() => release.mutate()} sx={{ mb: 0.25 }}>
           Liberar entrega
         </Button>
@@ -343,7 +344,7 @@ export default function SitePage() {
                       {a.forecastDate && <div>Previsão do executor: {formatDay(a.forecastDate)}</div>}
                       {a.actualDate && <div>Concluído: {formatDay(a.actualDate)}</div>}
                     </Box>
-                    {canEdit && <StepFlow siteId={s.id} a={a} partners={lookups.data?.partners ?? []} />}
+                    {canEdit && <StepFlow siteId={s.id} a={a} partners={lookups.data?.partners ?? []} canRelease={s.project.dependencyTrigger !== 'CLIENT_APPROVAL'} />}
                   </Box>
                 );
               })}

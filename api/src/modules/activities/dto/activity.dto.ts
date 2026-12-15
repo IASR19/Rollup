@@ -111,6 +111,11 @@ export class TransitionDto {
   @ValidateNested({ each: true })
   @Type(() => ChecklistAnswerDto)
   checklist?: ChecklistAnswerDto[];
+
+  /** Client approval: executor of the next step of the site, when it has none yet. */
+  @IsOptional()
+  @IsUUID()
+  nextPartnerId?: string | null;
 }
 
 export class ForecastDto {
@@ -184,7 +189,7 @@ export class DeleteActivitiesDto {
   activityIds: string[];
 }
 
-/** Admin moves a card to a later column of the board in the executor's place. */
+/** Admin moves a card on the board: a later column in the executor's place, or in and out of On hold. */
 export class MoveActivityDto {
   @IsEnum(ActivityState)
   to: ActivityState;
@@ -192,6 +197,11 @@ export class MoveActivityDto {
   /** State the admin saw; a different current state means someone acted meanwhile (409). */
   @IsEnum(ActivityState)
   expectedState: ActivityState;
+
+  /** To Aprovado pelo cliente: executor of the next step of the site, when it has none yet. */
+  @IsOptional()
+  @IsUUID()
+  nextPartnerId?: string | null;
 }
 
 /** Cards returned at once by the board (filters narrow bigger projects). */

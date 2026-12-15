@@ -647,6 +647,13 @@ describe('PMO panel: import, numbers and bringing PMTS into a project (e2e)', ()
 
     // No project chosen: the most advanced card, from any project.
     expect((await byPmts('search=BRD1')).get('BRD1').internal.wr).toBe('CLIENT');
+    // Several PMTS at once, separated by ";" (any of them), also for "select all".
+    const several = encodeURIComponent('BRD1; brd2 ;');
+    expect([...(await byPmts(`search=${several}`)).keys()].sort()).toEqual(['BRD1', 'BRD2']);
+    const picked = await admin
+      .get(`/pmo/sites/ids?projectId=${without.id}&search=${several}`)
+      .expect(200);
+    expect(picked.body).toHaveLength(2);
     // Compared with the project behind: its own card.
     expect((await byPmts(`search=BRD1&projectId=${behind.id}`)).get('BRD1').internal.wr).toBe(
       behindStatus,

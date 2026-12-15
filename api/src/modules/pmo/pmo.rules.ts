@@ -3,6 +3,12 @@
  * project's site. Real company names never live here: they are data of the sheet.
  */
 
+/** "CE1; CE2 ;" → ["CE1", "CE2"]: the list search takes several terms separated by ";". */
+export function searchTerms(search: string | null | undefined): string[] {
+  const terms = (search ?? '').split(';').map((t) => t.trim());
+  return [...new Set(terms.filter(Boolean))];
+}
+
 /** "700", "700I", "2100M" → "700" / "2100"; anything else → null. */
 function band(token: string): string | null {
   const m = /^(\d{3,4})[A-Z]?$/i.exec(token.trim());

@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import { ResourceNotFoundException, ValidationException } from '../../common/exceptions';
-import { dueDateSql } from '../activities/activity.sql';
+import { dueDateSql, OPEN_STATES_SQL } from '../activities/activity.sql';
 import { SignalQuery } from './dto/email-signal.dto';
 import {
   buildEml,
@@ -139,7 +139,7 @@ export class EmailSignalService {
       where.push(`a.site_id = ANY($${params.length}::uuid[])`);
       // By site (bulk assign): only the open tasks, the ones that assignment changes; finished
       // work is not part of the new demand.
-      where.push(`a.state IN ('BLOCKED','TODO','IN_PROGRESS')`);
+      where.push(`a.state IN ${OPEN_STATES_SQL}`);
       if (q.projectDeliverableId) {
         params.push(q.projectDeliverableId);
         where.push(`a.project_deliverable_id = $${params.length}`);

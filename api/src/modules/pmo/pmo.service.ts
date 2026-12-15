@@ -35,6 +35,7 @@ import {
   SCOPE_KEYS,
   SCOPE_LABEL,
   scopeDetail,
+  searchTerms,
   solutionPast,
   WorkDecision,
 } from './pmo.rules';
@@ -468,10 +469,11 @@ export class PmoService {
     }
     // Imports from before the SN/AS tabs were read (null) count as in the panel.
     if ((q.cut ?? 'panel') === 'panel') where.push('p.in_panel IS NOT FALSE');
-    if (q.search?.trim()) {
-      const like = p(`%${escapeLike(q.search.trim())}%`);
+    const terms = searchTerms(q.search);
+    if (terms.length) {
+      const any = `ANY(${p(terms.map((t) => `%${escapeLike(t)}%`))}::text[])`;
       where.push(
-        `(p.pmts ILIKE ${like} OR p.site_code ILIKE ${like} OR p.name ILIKE ${like} OR p.city ILIKE ${like})`,
+        `(p.pmts ILIKE ${any} OR p.site_code ILIKE ${any} OR p.name ILIKE ${any} OR p.city ILIKE ${any})`,
       );
     }
     const eq: [keyof PmoFilterQuery, string][] = [

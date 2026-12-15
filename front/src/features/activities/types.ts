@@ -55,11 +55,18 @@ export function targetState(action: TransitionAction): ActivityState {
 
 const FORWARD: TransitionAction[] = ['START', 'DELIVER', 'START_REVIEW', 'APPROVE', 'SEND_TO_CLIENT', 'CLIENT_APPROVE'];
 
-/** Same as the API (pipeline.rules.ts): the forward actions an admin move records (shortest path; [] = release). */
+/**
+ * Same as the API (pipeline.rules.ts): the forward actions an admin move records (shortest path).
+ * [] = no action: the release (Aguardando liberação → A fazer), or in and out of On hold.
+ */
 export function movePath(from: ActivityState, to: ActivityState): TransitionAction[] | null {
   if (from === 'BLOCKED' && to === 'TODO') return [];
-  const queue: { state: ActivityState; path: TransitionAction[] }[] = [{ state: from, path: [] }];
-  const seen = new Set<ActivityState>([from]);
+  if (from === 'TODO' && to === 'ON_HOLD') return [];
+  if (from === 'ON_HOLD' && to === 'TODO') return [];
+  // A card on hold moves on as if it were in A fazer.
+  const start = from === 'ON_HOLD' ? 'TODO' : from;
+  const queue: { state: ActivityState; path: TransitionAction[] }[] = [{ state: start, path: [] }];
+  const seen = new Set<ActivityState>([start]);
   while (queue.length) {
     const { state, path } = queue.shift()!;
     for (const action of FORWARD) {
@@ -128,6 +135,10 @@ export interface ActivityCard {
   hasSubmission: boolean;
   /** Step this one waits for while the delivery is not released. */
   blockedBy: string | null;
+  /** Only the client's approval of `blockedBy` releases it: no early start, no release by hand. */
+  awaitsClient: boolean;
+  /** Admin only: the open step that comes next on the site, and who does it (null: nobody yet). */
+  nextStep: { id: string; name: string; partner: { id: string; name: string } | null } | null;
   deliveryReleased: boolean;
   deliveryReleasedAt: string | null;
   deliveryReleaseSource: 'AUTO' | 'MANUAL' | null;

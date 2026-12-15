@@ -12,18 +12,19 @@ import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { withTransaction } from '../../shared/helpers/transaction';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService, Outbox } from '../notifications/notifications.service';
-import { ActivityState, AiReviewStatus, revisionLabel } from '../pipeline/pipeline.rules';
+import {
+  ActivityState,
+  AiReviewStatus,
+  OPEN_STATES,
+  revisionLabel,
+} from '../pipeline/pipeline.rules';
 import { AiFindingView, AiReviewView, WaiveAiReviewDto } from './dto/ai-review.dto';
 
 /** A request still queued or processing after this long is failed (TIMEOUT) on the next read. */
 export const AI_REVIEW_TIMEOUT_MINUTES = 30;
 
 /** A failed review is retried only while the task is still open for its first delivery. */
-const RETRY_STATES: readonly ActivityState[] = [
-  ActivityState.BLOCKED,
-  ActivityState.TODO,
-  ActivityState.IN_PROGRESS,
-];
+const RETRY_STATES: readonly ActivityState[] = OPEN_STATES;
 
 /** Outputs of a previous analysis, cleared when the row goes back to the queue. */
 const CLEAR_OUTPUTS_SQL = `summary = NULL, scope_partial = false, scope_snapshot = NULL, model = NULL,

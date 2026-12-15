@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>On hold e aprovação do cliente</title>
+<style>
+  :root {
+    --bg: #0b1416; --bg-raised: #101b1e; --border: #223034; --text: #e7edee; --text-dim: #8fa3a8;
+    --accent: #3fb6d8; --accent-2: #52c98f; --warn: #d8a13f; --danger: #d85f5f; --code-bg: #0f1a1c;
+    --serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+    --sans: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    --mono: "SF Mono", Consolas, Monaco, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; }
+  h1, h2, h3 { font-family: var(--serif); letter-spacing: -0.015em; font-weight: 600; }
+  header.top { padding: 28px 32px 0 32px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 5; }
+  .kicker { font-family: var(--mono); text-transform: uppercase; font-size: 11px; letter-spacing: 0.08em; color: var(--text-dim); margin-bottom: 6px; }
+  header.top h1 { font-size: 26px; margin: 0 0 14px 0; }
+  .tabbar { display: flex; gap: 22px; flex-wrap: wrap; }
+  .tabbar.l1 { border-bottom: 1px solid var(--border); }
+  .tabbar button { background: none; border: none; cursor: pointer; font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); padding: 10px 2px 12px 2px; border-bottom: 2px solid transparent; display: flex; align-items: center; gap: 6px; }
+  .tabbar button.active { color: var(--text); border-bottom-color: var(--accent); }
+  .tabbar.l2 button.active { border-bottom-color: var(--accent-2); }
+  .layout { display: flex; align-items: flex-start; }
+  nav.side { width: 220px; flex-shrink: 0; position: sticky; top: 130px; height: calc(100vh - 130px); overflow-y: auto; padding: 24px 16px; border-right: 1px solid var(--border); }
+  nav.side a { display: block; font-size: 13px; color: var(--text-dim); text-decoration: none; padding: 6px 0 6px 10px; border-left: 2px solid transparent; }
+  nav.side a.active { color: var(--text); border-left-color: var(--accent); }
+  main { flex: 1; padding: 32px 40px 120px 40px; max-width: 900px; }
+  section { margin-bottom: 48px; scroll-margin-top: 140px; }
+  section h2 { font-size: 20px; margin-bottom: 4px; }
+  .num { font-family: var(--mono); color: var(--text-dim); font-size: 14px; font-weight: 400; margin-right: 6px; }
+  .card { border-left: 2px solid var(--border); padding-left: 16px; margin: 16px 0; }
+  .analogy { border-left: 2px solid var(--accent-2); background: rgba(82, 201, 143, 0.05); padding: 12px 16px; margin: 16px 0; font-size: 14px; }
+  .analogy strong { color: var(--accent-2); }
+  .model { font-family: var(--mono); font-size: 12px; color: var(--warn); margin: 8px 0 0 0; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 14px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { font-family: var(--mono); font-size: 11px; text-transform: uppercase; color: var(--text-dim); letter-spacing: 0.04em; }
+  td code { word-break: break-word; }
+  dl.glossary { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 8px 0; }
+  dl.glossary dt { font-family: var(--mono); color: var(--accent); margin-top: 12px; font-size: 13px; }
+  dl.glossary dd { margin: 2px 0 0 0; color: var(--text-dim); font-size: 14px; }
+  details { border-bottom: 1px solid var(--border); padding: 12px 0; }
+  summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  details p { color: var(--text-dim); margin: 10px 0 0 0; font-size: 14px; }
+  code, .mono { font-family: var(--mono); }
+  pre { background: var(--code-bg); border: 1px solid var(--border); padding: 12px 14px; overflow-x: auto; font-size: 13px; }
+  .lesson { border: 1px dashed var(--border); border-radius: 6px; background: rgba(63, 182, 216, 0.03); padding: 16px 18px; margin: 16px 0; }
+  .lesson-title { font-family: var(--mono); text-transform: uppercase; font-size: 12px; letter-spacing: 0.06em; display: flex; align-items: center; gap: 8px; color: var(--text-dim); margin-bottom: 14px; }
+  .step { display: flex; gap: 16px; padding: 12px 0; }
+  .step:not(:first-of-type) { border-top: 1px solid var(--border); }
+  .step-label { font-family: var(--mono); font-size: 12px; color: var(--text-dim); width: 64px; flex-shrink: 0; padding-top: 2px; }
+  .step-body { flex: 1; font-size: 14px; }
+  .formula { background: var(--code-bg); color: var(--accent-2); font-family: var(--mono); padding: 8px 12px; margin-top: 8px; display: block; font-size: 13px; white-space: pre-wrap; }
+  .bad { color: var(--danger); } .ok { color: var(--accent-2); }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); margin-bottom: 6px; }
+  .badge::before { content: ""; width: 6px; height: 6px; background: currentColor; }
+  .badge.orange { color: var(--warn); } .badge.green { color: var(--accent-2); }
+  #chat-fab { position: fixed; bottom: 24px; right: 24px; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(0,0,0,0.4); z-index: 10; }
+  #chat-fab svg { width: 22px; height: 22px; color: #06131a; }
+  #chat-panel { position: fixed; bottom: 88px; right: 24px; width: 340px; max-height: 460px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 8px; display: none; flex-direction: column; box-shadow: 0 12px 32px rgba(0,0,0,0.5); font-size: 13px; z-index: 10; }
+  #chat-panel.open { display: flex; }
+  #chat-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  #chat-header span { font-family: var(--mono); text-transform: uppercase; font-size: 11px; color: var(--text-dim); }
+  #chat-close { background: none; border: none; cursor: pointer; color: var(--text-dim); }
+  #chat-close svg { width: 14px; height: 14px; }
+  #chat-log { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .chat-msg { color: var(--text); } .chat-msg.user { color: var(--accent); }
+  #chat-input-row { display: flex; border-top: 1px solid var(--border); }
+  #chat-input { flex: 1; background: none; border: none; color: var(--text); padding: 10px 12px; font-family: var(--sans); font-size: 13px; }
+  #chat-input:focus { outline: none; }
+  #chat-send { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0 12px; }
+  #chat-key-row { padding: 10px 12px; border-top: 1px solid var(--border); display: flex; gap: 6px; }
+  #chat-key-row input { flex: 1; background: var(--code-bg); border: 1px solid var(--border); color: var(--text); padding: 6px 8px; font-family: var(--mono); font-size: 12px; }
+  #chat-key-row button { background: var(--accent); border: none; color: #06131a; padding: 0 10px; cursor: pointer; font-size: 12px; }
+  footer { color: var(--text-dim); font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; border-top: 1px solid var(--border); padding-top: 16px; }
+  @media (max-width: 820px) { nav.side { display: none; } main { padding: 24px 20px 120px 20px; } header.top { padding: 20px 20px 0 20px; } }
+</style>
+<body>
+
+<header class="top">
+  <div class="kicker">on-hold-aprovacao-cliente · Rollup · 15/12/2026 · sem issue (pedido direto)</div>
+  <h1>Coluna On hold e PPI só com aprovação do cliente</h1>
+  <div class="tabbar l1" id="tabbar-l1" style="display:none"><button data-etapa="dia1">Dia 1</button></div>
+  <div class="tabbar l2" id="tabbar-l2">
+    <button data-tipo="plano">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="14" height="14"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3v2h6V3M8 10h8M8 14h5"/></svg>
+      Plano
+    </button>
+    <button data-tipo="feito">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="14" height="14"><circle cx="12" cy="12" r="9"/><path d="M8 12l2.5 2.5L16 9"/></svg>
+      O que foi feito
+    </button>
+  </div>
+</header>
+<div class="layout">
+<nav class="side" id="side-nav"></nav>
+<main>
+<div class="aba" data-etapa="dia1" data-tipo="plano">
+<section id="p-intro"><h2><span class="num">1/</span>Introdução</h2>
+<div class="card"><p>O quadro do Rollup ganha a coluna <strong>On hold</strong>, o PPI passa a esperar a aprovação do cliente na Pré-Solução, e essa aprovação passa a avisar por e-mail quem fez o documento e quem vai fazer o próximo.</p></div></section>
+
+<section id="p-glossario"><h2><span class="num">2/</span>Glossário</h2>
+<dl class="glossary">
+<dt>Pré-Solução (WR)</dt><dd>O primeiro documento de cada site. Na planilha do PMO ele se chama WR.</dd>
+<dt>PPI</dt><dd>O documento que vem depois da Pré-Solução.</dd>
+<dt>Situação (estado)</dt><dd>Em que coluna do quadro o cartão está. Cada coluna tem um nome interno, como <code>TODO</code> para "A fazer" e <code>ON_HOLD</code> para "On hold".</dd>
+<dt>Liberação</dt><dd>O momento em que uma etapa deixa de depender da anterior e pode ser feita e entregue.</dd>
+<dt>Gatilho do projeto</dt><dd>A opção do cadastro do projeto que diz o que libera a próxima etapa: a nossa aprovação interna ou a aprovação do cliente.</dd>
+<dt>Prazo automático (SLA)</dt><dd>Data calculada pelo sistema: dia da liberação mais os dias úteis combinados para aquele documento.</dd>
+<dt>Migration</dt><dd>Arquivo que atualiza a estrutura do banco de dados. Aqui ele ensina ao banco o nome da coluna nova.</dd>
+<dt>API e tela</dt><dd>A API é a parte que roda no servidor e decide o que pode ou não. A tela é o que você vê no navegador e apenas pede coisas à API.</dd>
+<dt>Transação</dt><dd>Um pacote de gravações que vale inteiro ou não vale nada.</dd>
+<dt>PMTS</dt><dd>O código que identifica cada site na planilha do PMO.</dd>
+<dt>Build e lint</dt><dd>Build monta o programa para publicar. Lint é um corretor automático que aponta erros de escrita no código.</dd>
+<dt>Teste com banco</dt><dd>Teste que usa o sistema de verdade, com um banco separado só para isso.</dd>
+</dl></section>
+
+<section id="p-problema"><h2><span class="num">3/</span>Origem e problema</h2>
+<div class="card"><p>Pedido direto, com um print do quadro do VIVO Sirius. Nele há PPI em "A fazer" e "Em andamento" enquanto a Pré-Solução do mesmo site ainda está em "Enviado ao cliente".</p>
+<p>O sistema já sabe esperar o cliente, mas isso depende da opção do projeto. E mesmo com a opção certa havia dois atalhos: o administrador liberar à mão e o executor iniciar antes.</p></div>
+<div class="analogy"><strong>Analogia:</strong> é uma porta com fechadura que funciona, mas com duas janelas abertas ao lado. Trocar a opção do projeto tranca a porta; esta tarefa fecha as janelas.</div></section>
+
+<section id="p-quadro"><h2><span class="num">4/</span>Como o cartão anda</h2>
+<div class="lesson"><div class="lesson-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="16" height="16"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20l4-4 4 4"/></svg>Um site de exemplo, com prazo de 5 dias úteis para o PPI</div>
+<div class="step"><div class="step-label">Passo 1</div><div class="step-body"><div class="badge orange">Hoje</div><br>Segunda: a Pré-Solução vai para o cliente. Com a opção "Aprovação interna", o PPI já está liberado.<span class="formula">Pré-Solução: Enviado ao cliente  |  PPI: A fazer   <span class="bad">✗ cedo demais</span></span></div></div>
+<div class="step"><div class="step-label">Passo 2</div><div class="step-body"><div class="badge green">Depois</div><br>Na mesma segunda, com a opção "Aprovação do cliente", o PPI espera. Ninguém consegue tirá-lo dali.<span class="formula">Pré-Solução: Enviado ao cliente  |  PPI: Aguardando liberação   <span class="ok">✓</span></span></div></div>
+<div class="step"><div class="step-label">Passo 3</div><div class="step-body">Quarta: o cliente aprova. O PPI vai sozinho para A fazer, os dois responsáveis recebem e-mail e o prazo começa.<span class="formula">quarta + 5 dias úteis = quarta da semana seguinte</span></div></div>
+<div class="step"><div class="step-label">Passo 4</div><div class="step-body">O PPI não está na meta da semana: você arrasta para On hold. O prazo automático some e nada fica atrasado.<span class="formula">PPI: On hold  |  prazo: nenhum</span></div></div>
+<div class="step"><div class="step-label">Passo 5</div><div class="step-body">Na outra segunda você devolve para A fazer. O prazo recomeça do zero.<span class="formula">segunda + 5 dias úteis = segunda seguinte</span></div></div></div>
+<div class="card"><p>Em resumo: o cliente libera, você decide a semana, e o prazo só corre enquanto o cartão está na fila de trabalho.</p></div></section>
+
+<section id="p-solucao"><h2><span class="num">5/</span>O que vai mudar</h2>
+<table><tr><th>Assunto</th><th>Hoje</th><th>Depois</th><th>Motivo</th></tr>
+<tr><td>Coluna On hold</td><td>Não existe</td><td>Entre Aguardando liberação e A fazer</td><td>Guardar o que está liberado mas fora da meta</td></tr>
+<tr><td>Executor em On hold</td><td>—</td><td>Vê a tarefa, mas não inicia</td><td>Quem decide a semana é você</td></tr>
+<tr><td>Liberar à mão</td><td>Sempre possível</td><td>Recusado se o projeto espera o cliente</td><td>Decisão sua: bloquear</td></tr>
+<tr><td>Executor iniciar antes</td><td>Sempre possível</td><td>Recusado se o projeto espera o cliente</td><td>Decisão sua: bloquear</td></tr>
+<tr><td>Aviso a quem fez</td><td>Só sininho</td><td>Sininho e e-mail</td><td>Pedido</td></tr>
+<tr><td>Aviso ao próximo</td><td>Nenhum</td><td>Sininho e e-mail</td><td>Pedido</td></tr>
+<tr><td>Próxima etapa sem ninguém</td><td>Passa em silêncio</td><td>A janela pede para escolher alguém</td><td>Pedido</td></tr></table></section>
+
+<section id="p-arquivos"><h2><span class="num">6/</span>Arquivo por arquivo</h2>
+<table><tr><th>Arquivo</th><th>O que é hoje</th><th>O que muda</th></tr>
+<tr><td><code>pipeline.rules.ts</code></td><td>O regulamento do quadro: quem pode mover o quê. <code>FROM</code> e <code>TO</code> (linhas 197-220) dizem de onde sai e para onde vai cada ação; <code>evaluateTransition</code> (linha 253) aceita ou recusa</td><td>Ganha a situação nova e a recusa quando falta a aprovação do cliente</td></tr>
+<tr><td><code>pipeline-sync.service.ts</code></td><td>Libera etapas sozinho (passos 2a e 2b, linhas 44-98)</td><td>Aprende a respeitar o cartão em On hold</td></tr>
+<tr><td><code>activities.service.ts</code></td><td>Executa os movimentos: <code>transition</code> (botão), <code>move</code> (arrastar) e <code>announce</code> (avisos)</td><td>Avisa as duas pessoas e associa o próximo executor na mesma transação</td></tr>
+<tr><td><code>activity-planning.service.ts</code></td><td>Atribui executor e libera em lote</td><td>Recusa a liberação à mão e ganha o "colocar e tirar de On hold"</td></tr>
+<tr><td><code>activity.sql.ts</code></td><td>Define o que é "atrasado" (linha 18)</td><td>On hold nunca é atrasado</td></tr>
+<tr><td><code>pmo-board.ts</code></td><td>Traduz o quadro para o Painel PMO</td><td>Novo status interno "On hold"</td></tr>
+<tr><td><code>MoveDialog.tsx</code> e <code>TransitionDialog.tsx</code></td><td>As janelas de confirmação</td><td>Pedem o executor da próxima etapa quando não há um</td></tr>
+<tr><td>Outras listas de situações (API e tela)</td><td>Enumeram as colunas</td><td>Incluem On hold</td></tr></table></section>
+
+<section id="p-validar"><h2><span class="num">7/</span>Como validar</h2>
+<div class="card"><p>Testes das regras, testes com banco de dados num espaço separado, build e lint dos dois lados, conferência do quadro no navegador e revisão de código.</p></div></section>
+
+<section id="p-faq"><h2><span class="num">8/</span>Perguntas comuns</h2>
+<details><summary>Algum cartão muda de coluna quando eu publicar?</summary><p>Não. Só muda quando você trocar a opção do projeto VIVO Sirius para "Aprovação do cliente".</p></details>
+<details><summary>E os PPI que já estão Em andamento?</summary><p>Continuam onde estão.</p></details>
+<details><summary>O BOQ também passa a esperar o cliente?</summary><p>Sim, se fizer parte do projeto. A opção vale para todas as etapas dele.</p></details>
+<details><summary>Se eu escolher "Associar depois", alguém fica sem aviso?</summary><p>Quem fez recebe na hora. O próximo recebe o e-mail de atribuição quando você associar.</p></details></section>
+</div>
+<div class="aba" data-etapa="dia1" data-tipo="feito">
+<section id="f-intro"><h2><span class="num">1/</span>O que ficou pronto</h2>
+<div class="card"><p>A coluna <strong>On hold</strong> está no quadro. Em projeto que espera o cliente, nada sai de "Aguardando liberação" antes da aprovação. Quando o cliente aprova, quem fez e quem faz a próxima etapa recebem e-mail, e a tela pede um executor se não houver.</p>
+<p>Entrou também um pedido feito durante o trabalho: buscar <strong>vários sites de uma vez</strong> nos PMTS do Painel PMO. O código ainda não foi publicado.</p></div></section>
+
+<section id="f-dif"><h2><span class="num">2/</span>Diferenças para o plano</h2>
+<table><tr><th>Assunto</th><th>No plano</th><th>Como ficou</th><th>Motivo</th></tr>
+<tr><td>Busca por vários sites</td><td>Não existia</td><td>O campo Buscar aceita vários, separados por <code>;</code></td><td>Pedido novo, no meio da tarefa</td></tr>
+<tr><td>PPI já Em andamento</td><td>Fica onde está</td><td>Se ainda não foi liberado, você também não consegue marcá-lo como entregue no lugar do executor antes da aprovação do cliente</td><td>Seria outro jeito de furar a espera</td></tr>
+<tr><td>E-mail ao arrastar para "Aprovado pelo cliente"</td><td>E-mail novo</td><td>O novo <strong>substitui</strong> o antigo "tarefa movida"</td><td>Evitar dois e-mails sobre o mesmo fato</td></tr>
+<tr><td>Registro de decisões</td><td>I118 a I120</td><td>I118 a I121</td><td>A busca ganhou o registro dela</td></tr></table></section>
+
+<section id="f-quadro"><h2><span class="num">3/</span>Quem recebe e-mail</h2>
+<div class="lesson"><div class="lesson-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="16" height="16"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20l4-4 4 4"/></svg>O cliente aprovou a Pré-Solução do site 1, feita pela Ana</div>
+<div class="step"><div class="step-label">Antes</div><div class="step-body"><div class="badge orange">Como era</div><span class="formula">Ana: só o sininho  |  responsável pelo PPI: nada   <span class="bad">✗</span></span></div></div>
+<div class="step"><div class="step-label">Caso 1</div><div class="step-body"><div class="badge green">Agora</div><br>O PPI é do Bruno.<span class="formula">Ana: 1 e-mail  |  Bruno: 1 e-mail   <span class="ok">✓</span></span></div></div>
+<div class="step"><div class="step-label">Caso 2</div><div class="step-body">O PPI também é da Ana.<span class="formula">Ana: 1 e-mail só, com as duas notícias   <span class="ok">✓</span></span></div></div>
+<div class="step"><div class="step-label">Caso 3</div><div class="step-body">O PPI não tem ninguém. A janela pergunta "Quem vai fazer PPI?" e o botão só libera depois da resposta.<span class="formula">escolheu Bruno: ele é associado e avisado na hora   <span class="ok">✓</span></span><span class="formula">"Associar depois": o aviso sai quando você atribuir   <span class="ok">✓</span></span></div></div></div>
+<div class="card"><p>Vale pelo botão e arrastando o cartão, em todos os projetos.</p></div></section>
+
+<section id="f-codigo"><h2><span class="num">4/</span>A regra principal, explicada</h2>
+<pre><code>return (
+  ctx.dependencyTrigger === 'CLIENT_APPROVAL' &amp;&amp;
+  !ctx.deliveryReleased &amp;&amp;
+  !predecessorSatisfied(ctx.predecessor?.state ?? null, ctx.dependencyTrigger)
+);</code></pre>
+<div class="card"><p>Está em <code>pipeline.rules.ts</code>, linhas 216-224. Ela responde "esta etapa está esperando o cliente?". A resposta só é sim quando as três linhas são verdade:</p>
+<p><strong>Primeira:</strong> o projeto está na opção "Aprovação do cliente". <strong>Segunda:</strong> a etapa ainda não foi liberada (o <code>!</code> quer dizer "não"). <strong>Terceira:</strong> a etapa anterior ainda não foi aprovada pelo cliente, nem marcada como já concluída.</p>
+<p>Botão, quadro e liberação individual consultam essa pergunta. A liberação em lote confere direto a opção do projeto.</p></div></section>
+
+<section id="f-linhas"><h2><span class="num">5/</span>Arquivo por arquivo</h2>
+<table><tr><th>Arquivo e linha</th><th>Como era</th><th>Como ficou</th></tr>
+<tr><td><code>pipeline.rules.ts</code>, 27</td><td>Sem On hold</td><td>Situação <code>ON_HOLD</code></td></tr>
+<tr><td><code>pipeline.rules.ts</code>, 333 e 440</td><td>Iniciar e mover sempre possíveis</td><td>Recusados enquanto a etapa espera o cliente, com o motivo escrito</td></tr>
+<tr><td><code>pipeline.rules.ts</code>, 415 (<code>movePath</code>)</td><td>Só para a frente</td><td>Também A fazer ⇄ On hold</td></tr>
+<tr><td><code>activity-planning.service.ts</code>, 43 (<code>release</code>)</td><td>Liberava à mão em qualquer projeto</td><td>Pula os projetos que esperam o cliente</td></tr>
+<tr><td><code>activity-planning.service.ts</code>, 90 (<code>setHold</code>)</td><td>Não existia</td><td>Põe e tira de On hold, parando e recomeçando o prazo</td></tr>
+<tr><td><code>activities.service.ts</code>, 868 (<code>announceClientApproval</code>)</td><td>Não existia</td><td>Associa o próximo executor e envia os e-mails</td></tr>
+<tr><td><code>activities.service.ts</code>, 701 e 1056</td><td>Mover e liberar sem a nova regra</td><td>Entendem On hold e recusam a liberação antes da hora</td></tr>
+<tr><td><code>pipeline-sync.service.ts</code></td><td>Todo cartão liberado virava A fazer</td><td>O que está em On hold fica lá enquanto estiver liberado</td></tr>
+<tr><td><code>activity.sql.ts</code></td><td>Listas repetidas em vários arquivos</td><td>Uma lista só de "tarefa aberta"; On hold nunca é atrasado</td></tr>
+<tr><td><code>pmo.rules.ts</code>, 7 e <code>pmo.service.ts</code>, 472</td><td>Um termo por busca</td><td>Separa por <code>;</code> e procura qualquer um deles</td></tr>
+<tr><td><code>1797347141157-ActivityOnHold.ts</code></td><td>Não existia</td><td>Migration gerada pelo comando do projeto</td></tr>
+<tr><td><code>NextStepExecutor.tsx</code></td><td>Não existia</td><td>Pergunta "Quem vai fazer…?", usada nas duas janelas</td></tr>
+<tr><td><code>MoveDialog.tsx</code> e <code>TransitionDialog.tsx</code></td><td>Só confirmavam</td><td>Pedem o executor e dizem quem será avisado</td></tr>
+<tr><td><code>BoardPage.tsx</code>, <code>ActivityPage.tsx</code>, <code>SitePage.tsx</code>, <code>SitesTab.tsx</code></td><td>Sem On hold</td><td>Coluna nova, etiqueta "Aguarda o cliente", avisos e botão de liberar escondido quando não pode</td></tr>
+<tr><td><code>PmtsPicker.tsx</code></td><td>Buscar</td><td>Buscar (vários: separe por ;)</td></tr>
+<tr><td>Relatório de reunião, início do executor, Painel PMO</td><td>Sem On hold</td><td>Mostram On hold separado</td></tr></table></section>
+
+<section id="f-validacao"><h2><span class="num">6/</span>Validação</h2>
+<table><tr><th>Verificação</th><th>API</th><th>Tela</th></tr>
+<tr><td>Build</td><td>Passou</td><td>Passou</td></tr>
+<tr><td>Lint</td><td>0 erros, 31 avisos</td><td>0 erros, 9 avisos</td></tr>
+<tr><td>Testes</td><td>276 de regra e 181 com banco, todos passaram</td><td>133, todos passaram</td></tr>
+<tr><td>No navegador</td><td colspan="2">Arrastar para On hold, aprovar pelo cliente escolhendo o executor, e buscar três sites de uma vez: tudo como esperado, sem erros</td></tr>
+<tr><td>Migration</td><td colspan="2">Aplicada no banco local; gerar de novo não encontrou diferença</td></tr>
+<tr><td>Revisão de código</td><td colspan="2">Nenhum achado crítico</td></tr></table>
+<div class="card"><p>Nos testes o envio de e-mail fica desligado: foi conferido quem receberia cada mensagem e o texto, não a chegada numa caixa de entrada real.</p></div></section>
+
+<section id="f-faq"><h2><span class="num">7/</span>Perguntas comuns</h2>
+<details><summary>O que preciso fazer para valer no VIVO Sirius?</summary><p>Publicar, e depois trocar a opção do projeto para "Aprovação do cliente do documento anterior".</p></details>
+<details><summary>Um cartão em On hold pode sair de lá sozinho?</summary><p>Só se a liberação for desfeita, por exemplo quando o cliente devolve a etapa anterior. Ele volta para Aguardando liberação e, aprovado de novo, cai em A fazer, não em On hold.</p></details>
+<details><summary>Dá para mandar vários cartões para On hold de uma vez?</summary><p>Ainda não. É um por vez, arrastando.</p></details>
+<details><summary>E o PPI que já tinha sido liberado à mão?</summary><p>Continua liberado. A regra nova não desfaz uma decisão sua.</p></details></section>
+
+<section id="f-daily"><h2><span class="num">8/</span>Daily update</h2>
+<div class="card"><p>Ontem eu criei a coluna On hold no quadro, para guardar o que já foi liberado mas não é da semana. Também fiz o PPI esperar a aprovação do cliente na Pré-Solução, nos projetos com essa opção. Agora, quando o cliente aprova, quem fez e quem vai fazer a próxima etapa recebem um e-mail, e o sistema pede um responsável se não tiver ninguém. Por último, a busca do Painel PMO passou a aceitar vários sites de uma vez.</p></div></section>
+</div>
+<footer>on-hold-aprovacao-cliente · Rollup · pedido direto, sem issue · 15/12/2026</footer>
+  </main>
+</div>
+
+
+<button id="chat-fab" title="Tirar dúvida sobre este documento">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+</button>
+<div id="chat-panel">
+  <div id="chat-header">
+    <span>Dúvidas sobre este documento</span>
+    <button id="chat-close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div id="chat-log"></div>
+  <div id="chat-key-row" style="display:none;">
+    <input id="chat-key-input" type="password" placeholder="Cole sua chave da API Gemini" />
+    <button id="chat-key-save">Salvar</button>
+  </div>
+  <div id="chat-input-row">
+    <input id="chat-input" type="text" placeholder="Pergunte algo sobre esta página..." />
+    <button id="chat-send">Enviar</button>
+  </div>
+</div>
+
+<script src="_gemini-key.local.js" onerror="window.GEMINI_API_KEY = window.GEMINI_API_KEY || '';"></script>
+<script>
+  const etapas = document.querySelectorAll('#tabbar-l1 button');
+  let etapa = etapas[etapas.length - 1].dataset.etapa, tipo = document.querySelector('.aba[data-tipo="feito"]') ? 'feito' : 'plano';
+  document.querySelectorAll('#tabbar-l1 button').forEach(b => b.classList.toggle('active', b.dataset.etapa === etapa));
+  document.querySelectorAll('#tabbar-l2 button').forEach(b => b.classList.toggle('active', b.dataset.tipo === tipo));
+  function mostrar() {
+    document.querySelectorAll('.aba').forEach(el => {
+      el.style.display = (el.dataset.etapa === etapa && el.dataset.tipo === tipo) ? 'block' : 'none';
+    });
+    // Só mostra no nível 2 os tipos que existem para a etapa escolhida.
+    document.querySelectorAll('#tabbar-l2 button').forEach(b => {
+      b.style.display = document.querySelector('.aba[data-etapa="' + etapa + '"][data-tipo="' + b.dataset.tipo + '"]') ? 'flex' : 'none';
+    });
+    buildSideNav();
+    window.scrollTo(0, 0);
+  }
+  document.querySelectorAll('#tabbar-l1 button').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('#tabbar-l1 button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active'); etapa = btn.dataset.etapa;
+    if (!document.querySelector('.aba[data-etapa="' + etapa + '"][data-tipo="' + tipo + '"]')) tipo = 'plano';
+    document.querySelectorAll('#tabbar-l2 button').forEach(b => b.classList.toggle('active', b.dataset.tipo === tipo));
+    mostrar();
+  }));
+  document.querySelectorAll('#tabbar-l2 button').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('#tabbar-l2 button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active'); tipo = btn.dataset.tipo; mostrar();
+  }));
+  function buildSideNav() {
+    const container = document.querySelector('.aba[data-etapa="' + etapa + '"][data-tipo="' + tipo + '"]');
+    const nav = document.getElementById('side-nav');
+    nav.innerHTML = '';
+    if (!container) return;
+    container.querySelectorAll('section[id]').forEach(sec => {
+      const h2 = sec.querySelector('h2'); if (!h2) return;
+      const a = document.createElement('a');
+      a.href = '#' + sec.id;
+      a.textContent = h2.textContent.replace(/^\d+\/\s*/, '');
+      nav.appendChild(a);
+    });
+  }
+  mostrar();
+  window.addEventListener('scroll', () => {
+    let current = '';
+    document.querySelectorAll('.aba').forEach(aba => {
+      if (aba.style.display === 'none') return;
+      aba.querySelectorAll('section[id]').forEach(sec => { if (sec.getBoundingClientRect().top < 160) current = sec.id; });
+    });
+    document.querySelectorAll('nav.side a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + current));
+  });
+
+  const fab = document.getElementById('chat-fab');
+  const panel = document.getElementById('chat-panel');
+  const log = document.getElementById('chat-log');
+  const input = document.getElementById('chat-input');
+  const keyRow = document.getElementById('chat-key-row');
+  const keyInput = document.getElementById('chat-key-input');
+  function getKey() { return (window.GEMINI_API_KEY && window.GEMINI_API_KEY.trim()) || localStorage.getItem('gemini_api_key') || ''; }
+  fab.addEventListener('click', () => { panel.classList.toggle('open'); keyRow.style.display = getKey() ? 'none' : 'flex'; });
+  document.getElementById('chat-close').addEventListener('click', () => panel.classList.remove('open'));
+  document.getElementById('chat-key-save').addEventListener('click', () => {
+    const v = keyInput.value.trim();
+    if (v) { localStorage.setItem('gemini_api_key', v); keyRow.style.display = 'none'; }
+  });
+  function addMsg(text, who) {
+    const div = document.createElement('div');
+    div.className = 'chat-msg ' + who;
+    div.textContent = (who === 'user' ? 'Você: ' : 'IA: ') + text;
+    log.appendChild(div); log.scrollTop = log.scrollHeight;
+  }
+  async function sendMessage() {
+    const question = input.value.trim();
+    if (!question) return;
+    const key = getKey();
+    if (!key) { keyRow.style.display = 'flex'; return; }
+    addMsg(question, 'user'); input.value = '';
+    const context = document.querySelector('main').innerText.slice(0, 60000);
+    try {
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=' + key, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'Você responde dúvidas sobre o documento abaixo, em português simples. Documento:\n\n' + context + '\n\nPergunta: ' + question }] }] })
+      });
+      const data = await resp.json();
+      addMsg(data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Não consegui obter resposta agora.', 'ia');
+    } catch (e) { addMsg('Erro ao consultar a IA. Confira sua chave e tente de novo.', 'ia'); }
+  }
+  document.getElementById('chat-send').addEventListener('click', sendMessage);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') sendMessage(); });
+</script>
+</body>
+</html>

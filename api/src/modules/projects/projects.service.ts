@@ -288,7 +288,7 @@ export class ProjectsService {
       const started: { n: number }[] = await manager.query(
         `SELECT COUNT(*)::int AS n FROM activities
           WHERE project_deliverable_id = ANY($1) AND deleted_at IS NULL
-            AND state NOT IN ('BLOCKED', 'TODO')`,
+            AND state NOT IN ('BLOCKED', 'ON_HOLD', 'TODO')`,
         [removed.map((r) => r.id)],
       );
       if ((started[0]?.n ?? 0) > 0)

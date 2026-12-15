@@ -7,7 +7,7 @@ import { addBusinessDaysSql } from '../activities/activity.sql';
  * Keeps activities consistent with the project pipeline and derives what is automatic:
  *  - one activity per (site, project deliverable), created BLOCKED;
  *  - automatic delivery release from the previous step and the project's dependency trigger;
- *  - BLOCKED ⇄ TODO from the release;
+ *  - BLOCKED ⇄ TODO from the release (a released step the admin put on hold stays there);
  *  - SLA clock start (available_at) once released and the input package is ready;
  *  - the cached site stage used by filters, the funnel and the dashboards.
  * Always runs inside the caller's transaction, in set-based SQL (imports of thousands of sites).
@@ -68,7 +68,7 @@ export class PipelineSyncService {
            FROM judged j
           WHERE a.id = j.id
             AND ((j.ok AND j.delivery_released_at IS NULL AND j.state <> 'PRE_COMPLETED')
-                 OR (NOT j.ok AND j.delivery_release_source = 'AUTO' AND j.state IN ('BLOCKED','TODO')))
+                 OR (NOT j.ok AND j.delivery_release_source = 'AUTO' AND j.state IN ('BLOCKED','ON_HOLD','TODO')))
          RETURNING a.id, a.project_id, a.site_id, a.partner_id, a.revision, j.ok
        )
        INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, revision, action, created_by)
@@ -76,20 +76,23 @@ export class PipelineSyncService {
       [siteIds, actorId],
     );
 
-    // 2b. BLOCKED ⇄ TODO follows the release (a step started early stays Em execução).
+    // 2b. BLOCKED ⇄ TODO follows the release (a step started early stays Em execução, one on hold
+    //     stays On hold while released).
     await manager.query(
       `WITH changed AS (
          UPDATE activities a
-            SET state = CASE WHEN a.delivery_released_at IS NULL THEN 'BLOCKED' ELSE 'TODO' END::activity_state,
+            SET state = CASE WHEN a.delivery_released_at IS NULL THEN 'BLOCKED'
+                             WHEN o.old_state = 'ON_HOLD' THEN 'ON_HOLD' ELSE 'TODO' END::activity_state,
                 available_at = CASE WHEN a.delivery_released_at IS NULL THEN NULL ELSE a.available_at END,
                 sla_due_date = CASE WHEN a.delivery_released_at IS NULL THEN NULL ELSE a.sla_due_date END,
                 planned_date = CASE WHEN a.delivery_released_at IS NULL AND a.planned_date = a.sla_due_date THEN NULL
                                     ELSE a.planned_date END,
                 updated_at = now()
            FROM (SELECT id, state::text AS old_state FROM activities
-                  WHERE site_id = ANY($1) AND deleted_at IS NULL AND state IN ('BLOCKED','TODO')) o
+                  WHERE site_id = ANY($1) AND deleted_at IS NULL AND state IN ('BLOCKED','ON_HOLD','TODO')) o
           WHERE a.id = o.id
-            AND o.old_state <> CASE WHEN a.delivery_released_at IS NULL THEN 'BLOCKED' ELSE 'TODO' END
+            AND o.old_state <> CASE WHEN a.delivery_released_at IS NULL THEN 'BLOCKED'
+                                    WHEN o.old_state = 'ON_HOLD' THEN 'ON_HOLD' ELSE 'TODO' END
          RETURNING a.id, a.project_id, a.site_id, a.partner_id, a.revision, o.old_state, a.state::text AS new_state
        )
        INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, from_state, to_state, revision, action, created_by)
@@ -133,7 +136,7 @@ export class PipelineSyncService {
                        WHEN bool_and(a.state IN ('CLIENT_APPROVED','PRE_COMPLETED')) THEN 'CLIENT_APPROVED'
                        WHEN bool_and(a.state IN ('SENT_TO_CLIENT','CLIENT_APPROVED','PRE_COMPLETED')) THEN 'SENT_TO_CLIENT'
                        WHEN (array_agg(a.state::text ORDER BY pd.position)
-                               FILTER (WHERE a.state <> 'PRE_COMPLETED'))[1] IN ('BLOCKED','TODO') THEN 'PACKAGE_READY'
+                               FILTER (WHERE a.state <> 'PRE_COMPLETED'))[1] IN ('BLOCKED','ON_HOLD','TODO') THEN 'PACKAGE_READY'
                        ELSE 'DELIV:' || (array_agg(a.project_deliverable_id::text ORDER BY pd.position)
                                          FILTER (WHERE a.state NOT IN ('SENT_TO_CLIENT','CLIENT_APPROVED','PRE_COMPLETED')))[1]
                   END AS stage

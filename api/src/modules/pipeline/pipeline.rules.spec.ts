@@ -4,6 +4,7 @@ import {
   Actor,
   availableActions,
   availableMoves,
+  awaitsClient,
   evaluateTransition,
   movePath,
   predecessorSatisfied,
@@ -473,6 +474,7 @@ describe('pipeline rules', () => {
 
     it('lists the columns an admin may drop on', () => {
       expect(availableMoves(ctx({ state: S.TODO }), admin)).toEqual([
+        S.ON_HOLD,
         S.IN_PROGRESS,
         S.DELIVERED,
         S.IN_REVIEW,
@@ -488,6 +490,59 @@ describe('pipeline rules', () => {
       ]);
       expect(availableMoves(ctx(), partner)).toEqual([]);
       expect(availableMoves(ctx(), reviewer)).toEqual([]);
+    });
+
+    it('sets a card aside from A fazer only, and on hold it moves on as from A fazer', () => {
+      expect(movePath(S.TODO, S.ON_HOLD)).toEqual([]);
+      expect(movePath(S.ON_HOLD, S.TODO)).toEqual([]);
+      expect(movePath(S.ON_HOLD, S.DELIVERED)).toEqual([A.START, A.DELIVER]);
+      expect(movePath(S.ON_HOLD, S.ON_HOLD)).toBeNull();
+      expect(movePath(S.BLOCKED, S.ON_HOLD)).toBeNull();
+      expect(movePath(S.IN_PROGRESS, S.ON_HOLD)).toBeNull();
+      // Even with no executor the admin may take it in and out.
+      expect(availableMoves(ctx({ state: S.ON_HOLD, partnerId: null }), admin)).toEqual([S.TODO]);
+      // Nobody starts it while on hold.
+      expect(availableActions(ctx({ state: S.ON_HOLD }), partner)).toEqual([]);
+      expect(availableActions(ctx({ state: S.ON_HOLD }), admin)).toEqual([]);
+    });
+  });
+
+  describe('project that waits for the client approval', () => {
+    const waiting = (over: Partial<TransitionContext> = {}) =>
+      ctx({
+        state: S.BLOCKED,
+        dependencyTrigger: 'CLIENT_APPROVAL',
+        deliveryReleased: false,
+        predecessor: { name: 'Pré-Solução', state: S.SENT_TO_CLIENT },
+        ...over,
+      });
+
+    it('nobody starts the next step early, nor moves it out of Aguardando liberação', () => {
+      for (const actor of [partner, admin])
+        expect(evaluateTransition(A.START, waiting(), actor, { override: true })).toMatchObject({
+          ok: false,
+          code: 'ACTIVITY_BLOCKED',
+          message: 'PPI só é liberado(a) depois que o cliente aprovar Pré-Solução deste site.',
+        });
+      expect(availableActions(waiting(), partner)).toEqual([]);
+      expect(availableMoves(waiting(), admin)).toEqual([]);
+    });
+
+    it('a step already in progress stays there, but is not delivered in the executor place', () => {
+      const started = waiting({ state: S.IN_PROGRESS });
+      expect(availableMoves(started, admin)).toEqual([]);
+      expect(evaluateTransition(A.DELIVER, started, admin, { override: true })).toMatchObject({
+        code: 'ACTIVITY_BLOCKED',
+      });
+    });
+
+    it('is over once released or when the previous step was done before Rollup', () => {
+      expect(awaitsClient(waiting())).toBe(true);
+      expect(awaitsClient(waiting({ deliveryReleased: true }))).toBe(false);
+      expect(
+        awaitsClient(waiting({ predecessor: { name: 'Pré-Solução', state: S.PRE_COMPLETED } })),
+      ).toBe(false);
+      expect(awaitsClient(waiting({ dependencyTrigger: 'INTERNAL_APPROVAL' }))).toBe(false);
     });
   });
 
