@@ -5,7 +5,7 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, 
 import { BOT_AVATAR, BotNotice, DayChip, FailedBubble, MessageBubble, TypingBubble } from '@/features/chat/ChatBubbles';
 import { Composer } from '@/features/chat/Composer';
 import { bubbleTime, dayLabel } from '@/features/chat/format';
-import { flatten, useChatActions, useChatConversation, useChatConversations, useChatProjects, useSelectChatProject } from '@/features/chat/queries';
+import { flatten, isChatDisabled, useChatActions, useChatConversation, useChatConversations, useChatProjects, useChatUnread, useSelectChatProject } from '@/features/chat/queries';
 import type { ChatConversationSummary, ChatMessage, ChatProject } from '@/features/chat/types';
 import { errorMessage } from '@/shared/api/client';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
@@ -38,7 +38,13 @@ export default function ChatPage() {
   const select = useSelectChatProject();
   const [picking, setPicking] = useState(false);
   const notify = useToast();
+  // Followed every minute (the menu's query): turned off in Gestão de IA, the open chat closes too.
+  const status = useChatUnread(true);
 
+  if (status.data?.enabled === false || isChatDisabled(projects.error))
+    return (
+      <EmptyState title="Chat desabilitado no momento">O chat com IA foi desligado pela administração. Suas conversas estão guardadas e voltam quando ele for religado.</EmptyState>
+    );
   if (projects.isLoading) return <LoadingBlock />;
   if (projects.isError) return <ErrorBlock error={projects.error} onRetry={() => void projects.refetch()} />;
   const { projects: list, selectedProjectId } = projects.data!;

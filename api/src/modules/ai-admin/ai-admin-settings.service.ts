@@ -50,6 +50,7 @@ export class AiAdminSettingsService {
       usdBrlRate: s.usdBrlRate === null ? null : Number(s.usdBrlRate),
       rankingMinDocs: s.aiRankingMinDocs,
       chatDailyLimit: s.aiChatDailyLimit,
+      chatEnabled: s.aiChatEnabled,
     };
   }
 
@@ -89,6 +90,10 @@ export class AiAdminSettingsService {
         patch.aiChatDailyLimit = dto.chatDailyLimit;
         fields.push('chatDailyLimit');
       }
+      if (dto.chatEnabled !== undefined) {
+        patch.aiChatEnabled = dto.chatEnabled;
+        fields.push('chatEnabled');
+      }
       const next = { ...current, ...patch };
       if (!Object.hasOwn(next.aiPrices, next.aiModel))
         throw new BusinessException(
@@ -101,7 +106,11 @@ export class AiAdminSettingsService {
           'ai_settings.update',
           'settings',
           '1',
-          { fields, ...(patch.aiModel && { model: patch.aiModel }) },
+          {
+            fields,
+            ...(patch.aiModel && { model: patch.aiModel }),
+            ...(patch.aiChatEnabled !== undefined && { chatEnabled: patch.aiChatEnabled }),
+          },
           manager,
         );
       }

@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { api } from '@/shared/api/client';
+import { api, ApiError } from '@/shared/api/client';
 
 import type { ChatConversation, ChatConversations, ChatMessage, ChatProjects, ChatSent } from './types';
 
@@ -18,8 +18,16 @@ export const CHAT_POLL_MS = 2_000;
 export const CHAT_UNREAD_POLL_MS = 60_000;
 const PAGE = 40;
 
+/** The chat was turned off in Gestão de IA. */
+export const isChatDisabled = (error: unknown) => error instanceof ApiError && error.errorCode === 'CHAT_DISABLED';
+
 export function useChatProjects() {
-  return useQuery({ queryKey: chatKeys.projects, queryFn: () => api.get<ChatProjects>('/chat/projects') });
+  return useQuery({
+    queryKey: chatKeys.projects,
+    queryFn: () => api.get<ChatProjects>('/chat/projects'),
+    // Refused while the chat is off: asks again, so the page comes back by itself when it is on.
+    refetchInterval: (q) => (isChatDisabled(q.state.error) ? CHAT_UNREAD_POLL_MS : false),
+  });
 }
 
 /** Remembers the project (server side: it holds on any device). */
@@ -91,11 +99,11 @@ export function useChatActions(projectId: string, conversationId: string | null)
   };
 }
 
-/** Conversations with an answer not seen yet (menu mark). */
+/** Is the chat on for the person (Gestão de IA may turn it off), and the conversations with an answer not seen yet (menu mark). */
 export function useChatUnread(enabled: boolean) {
   return useQuery({
     queryKey: chatKeys.unread,
-    queryFn: () => api.get<{ count: number }>('/chat/unread'),
+    queryFn: () => api.get<{ count: number; enabled: boolean }>('/chat/unread'),
     enabled,
     refetchInterval: CHAT_UNREAD_POLL_MS,
   });

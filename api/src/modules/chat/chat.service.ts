@@ -14,7 +14,12 @@ import { withTransaction } from '../../shared/helpers/transaction';
 import { AuditService } from '../audit/audit.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { CHAT_CONVERSATIONS_LISTED, CHAT_TIMEOUT_MINUTES, conversationTitle } from './chat.rules';
-import { chatProjectAccessible, chatProjects } from './chat-access';
+import {
+  assertChatEnabled,
+  chatEnabledFor,
+  chatProjectAccessible,
+  chatProjects,
+} from './chat-access';
 import {
   ChatAttachmentView,
   ChatConversationSummary,
@@ -451,6 +456,7 @@ export class ChatService {
 
   /** The owner saw the project's conversations up to now (all of them, or only the one given). */
   async markRead(user: ClsUser, projectId: string, conversationId?: string) {
+    await assertChatEnabled(this.ds.manager, user);
     const params: unknown[] = [user.id, projectId];
     const only = conversationId ? `AND id = $${params.push(conversationId)}` : '';
     await this.ds.query(
@@ -460,8 +466,12 @@ export class ChatService {
     );
   }
 
-  /** Conversations with an answer the owner has not seen yet (the menu marker). */
+  /**
+   * What the menu needs: is the chat on for the person, and how many conversations have an answer
+   * they have not seen yet. Never refused, so the menu can follow the chat being turned off and on.
+   */
   async unread(user: ClsUser) {
+    if (!(await chatEnabledFor(this.ds.manager, user))) return { count: 0, enabled: false };
     const rows: { n: number }[] = await this.ds.query(
       `SELECT count(*)::int AS n FROM chat_conversations c
         WHERE c.user_id = $1 AND c.deleted_at IS NULL
@@ -470,6 +480,6 @@ export class ChatService {
                          AND m.created_at > coalesce(c.last_read_at, '-infinity'::timestamptz))`,
       [user.id],
     );
-    return { count: rows[0]?.n ?? 0 };
+    return { count: rows[0]?.n ?? 0, enabled: true };
   }
 }

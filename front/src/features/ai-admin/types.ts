@@ -39,6 +39,8 @@ export interface AiSettings {
   rankingMinDocs: number;
   /** Rollup Bot questions per person per day (1..500). */
   chatDailyLimit: number;
+  /** false: only superadmins keep the Rollup Bot. */
+  chatEnabled: boolean;
 }
 
 /** Rollup Bot in a month (numbers only: the conversations are private). */

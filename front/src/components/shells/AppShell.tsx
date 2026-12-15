@@ -163,7 +163,7 @@ const SUPER_ADMIN_ONLY = ['/admin/ia', '/admin/email'];
 
 const isChat = (to: string) => to.endsWith('/chat');
 
-function SideNav({ onNavigate }: { onNavigate?: () => void }) {
+export function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -171,11 +171,13 @@ function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   // A new answer not seen yet: a mark on "Chat com IA" (checked every minute).
   const unread = useChatUnread(user?.role === 'ADMIN' || user?.role === 'PARTNER');
   const unseen = unread.data?.count ?? 0;
+  // Turned off in Gestão de IA, the chat leaves the menu of everyone but the superadmin. Shown only
+  // after the first answer, so it never blinks in and out.
+  const chatOn = user?.superAdmin || (!unread.isPending && unread.data?.enabled !== false);
   if (!user) return null;
   // Gestão de IA and Controle de e-mail are the superadmin's alone.
-  const groups = user.superAdmin
-    ? NAV[user.role]
-    : NAV[user.role].map((g) => ({ ...g, items: g.items.filter((item) => !SUPER_ADMIN_ONLY.includes(item.to)) }));
+  const visible = (to: string) => (user.superAdmin || !SUPER_ADMIN_ONLY.includes(to)) && (chatOn || !isChat(to));
+  const groups = NAV[user.role].map((g) => ({ ...g, items: g.items.filter((item) => visible(item.to)) }));
 
   return (
     <Box

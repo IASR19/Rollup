@@ -1,6 +1,9 @@
+import { HttpStatus } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 
 import { Permission, roleHas } from '../../common/auth/permissions';
+import { CommonErrorCodes } from '../../common/constants/error-codes';
+import { AppException } from '../../common/exceptions';
 import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { partnerSeesProjectSql } from '../projects/project-access';
 
@@ -10,9 +13,29 @@ export interface ChatProject {
   premises: number;
 }
 
+/** Is the chat on for this person? Turned off in Gestão de IA, only superadmins keep it. */
+export async function chatEnabledFor(manager: EntityManager, user: ClsUser): Promise<boolean> {
+  if (user.role === UserRole.ADMIN && user.superAdmin) return true;
+  const rows: { ai_chat_enabled: boolean }[] = await manager.query(
+    `SELECT ai_chat_enabled FROM app_settings WHERE id = 1`,
+  );
+  return rows[0]?.ai_chat_enabled ?? true;
+}
+
+/** Refuses (CHAT_DISABLED) while the chat is off for the person. */
+export async function assertChatEnabled(manager: EntityManager, user: ClsUser): Promise<void> {
+  if (await chatEnabledFor(manager, user)) return;
+  throw new AppException(
+    HttpStatus.FORBIDDEN,
+    CommonErrorCodes.CHAT_DISABLED,
+    'O chat com IA está desabilitado no momento.',
+  );
+}
+
 /**
  * Projects a person may talk to the Rollup Bot about: active, with ready premises; an executor
- * only those where they have a task or the admin linked them. Kept free of services so the files module can use it.
+ * only those where they have a task or the admin linked them. Refuses while the
+ * chat is off for the person: reading, asking and attaching all come through here. Kept free of services so the files module can use it.
  */
 export async function chatProjects(
   manager: EntityManager,
@@ -20,6 +43,7 @@ export async function chatProjects(
   onlyId?: string,
 ): Promise<ChatProject[]> {
   if (!roleHas(user.role, Permission.AI_CHAT)) return [];
+  await assertChatEnabled(manager, user);
   const params: unknown[] = [];
   const where = ['p.deleted_at IS NULL', 'p.active = true'];
   if (user.role === UserRole.PARTNER) {

@@ -157,7 +157,9 @@ mensagem. Um print solto recebe a explicação de como descobrir o valor; um doc
 - As conversas são **particulares**: nem o admin lê a de outra pessoa. A Gestão de IA mostra só perguntas e custo, por pessoa e
   por projeto. O chat gasta do **mesmo saldo** da pré-revisão.
 - **Limite diário** de perguntas por pessoa (padrão 30, inclusive admins), em Gestão de IA → Configuração.
+- **Desabilitar chat**: botão no topo da Gestão de IA. O chat some para executores e administradores (só o superadmin continua
+  usando) até ser habilitado de novo; as conversas ficam guardadas. O menu de quem está com o sistema aberto muda em até 1 minuto.
 - As premissas ficam guardadas na Anthropic por até 6 horas e são reaproveitadas entre as perguntas (com cache de prompt, as
   seguintes saem bem mais baratas); os anexos são apagados de lá logo depois de cada resposta.
 
-As regras estão em `docs/DECISOES.md` (I104).
+As regras estão em `docs/DECISOES.md` (I104, I112 e I125).

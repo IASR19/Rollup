@@ -6,6 +6,8 @@ import { PageHeading } from '@/shared/ui/Layout';
 import { LoadingBlock } from '@/shared/ui/States';
 import { tokens } from '@/theme/tokens';
 
+import { ChatOffNote, ChatSwitch } from './ChatSwitch';
+
 const OverviewTab = lazy(() => import('./OverviewTab'));
 const EffectivenessTab = lazy(() => import('./EffectivenessTab'));
 const RankingsTab = lazy(() => import('./RankingsTab'));
@@ -26,11 +28,20 @@ const SHARED_FILTERS = ['tipo', 'mes', 'empresa', 'executor'];
 /** Gestão de IA (superadmin): cost and balance of the AI (pre-review and Rollup Bot), how well it works, and its settings. */
 export default function AiAdminPage() {
   const [params, setParams] = useSearchParams();
-  const index = Math.max(0, TABS.findIndex((t) => t.key === params.get('aba')));
+  const index = Math.max(
+    0,
+    TABS.findIndex((t) => t.key === params.get('aba')),
+  );
   const tab = TABS[index].key;
   return (
     <>
-      <PageHeading eyebrow="Administração" title="Gestão de IA" subtitle="Quanto a pré-revisão e o Rollup Bot custam, quanto ainda dá para gastar e como a IA está funcionando." />
+      <PageHeading
+        eyebrow="Administração"
+        title="Gestão de IA"
+        subtitle="Quanto a pré-revisão e o Rollup Bot custam, quanto ainda dá para gastar e como a IA está funcionando."
+        actions={<ChatSwitch />}
+      />
+      <ChatOffNote />
       <Tabs
         value={index}
         onChange={(_, v: number) => {

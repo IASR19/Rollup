@@ -1,6 +1,7 @@
 import { IntersectionType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsDateString,
   IsIn,
   IsInt,
@@ -115,14 +116,17 @@ export class RankingsQuery extends AiFilterQuery {
   kind: RankingKind;
 }
 
+/** May be left out, but not null: these columns are NOT NULL. */
+const IfSent = () => ValidateIf((_, value) => value !== undefined);
+
 export class UpdateAiSettingsDto {
-  @IsOptional()
+  @IfSent()
   @IsString()
   @MaxLength(60)
   model?: string;
 
   /** Replaces the whole table. */
-  @IsOptional()
+  @IfSent()
   @IsPriceTable()
   prices?: PriceTable;
 
@@ -133,18 +137,23 @@ export class UpdateAiSettingsDto {
   @Max(99.9999)
   usdBrlRate?: number | null;
 
-  @IsOptional()
+  @IfSent()
   @IsInt()
   @Min(1)
   @Max(50)
   rankingMinDocs?: number;
 
   /** Rollup Bot: questions per person per day. */
-  @IsOptional()
+  @IfSent()
   @IsInt()
   @Min(1)
   @Max(500)
   chatDailyLimit?: number;
+
+  /** false: only superadmins keep the Rollup Bot. */
+  @IfSent()
+  @IsBoolean()
+  chatEnabled?: boolean;
 }
 
 export class CreateTopupDto {

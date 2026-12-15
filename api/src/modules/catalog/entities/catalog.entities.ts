@@ -126,6 +126,10 @@ export class AppSetting {
   @Column({ name: 'ai_chat_daily_limit', type: 'int', default: 30 })
   aiChatDailyLimit: number;
 
+  /** Off: the Rollup Bot is gone for executors and admins; only superadmins keep it (spending). */
+  @Column({ name: 'ai_chat_enabled', type: 'boolean', default: true })
+  aiChatEnabled: boolean;
+
   @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
   updatedAt: Date;
 }

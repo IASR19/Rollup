@@ -71,7 +71,7 @@ function useRefresh() {
   return () => qc.invalidateQueries({ queryKey: aiAdminKeys.all });
 }
 
-export type SettingsPatch = Partial<{ model: string; prices: PriceTable; usdBrlRate: number | null; rankingMinDocs: number; chatDailyLimit: number }>;
+export type SettingsPatch = Partial<{ model: string; prices: PriceTable; usdBrlRate: number | null; rankingMinDocs: number; chatDailyLimit: number; chatEnabled: boolean }>;
 
 export function useUpdateAiSettings() {
   const refresh = useRefresh();

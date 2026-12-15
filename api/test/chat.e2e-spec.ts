@@ -226,6 +226,79 @@ describe('Rollup Bot chat (e2e)', () => {
     }
   });
 
+  it('turned off, the chat is gone for executors and admins; superadmins keep it', async () => {
+    const { me, exec, project } = await scenario('CHG');
+    const other = await userSession(ctx, UserRole.ADMIN);
+    const superadmin = http(ctx.app, ctx.admin);
+    const people = [
+      { who: me, session: exec.session },
+      { who: http(ctx.app, other.session), session: other.session },
+    ];
+    const toggle = (chatEnabled: boolean) =>
+      superadmin.patch('/ai-admin/settings').send({ chatEnabled }).expect(200);
+    const url = `/chat/projects/${project.id}`;
+
+    expect((await superadmin.get('/ai-admin/settings').expect(200)).body.chatEnabled).toBe(true);
+    const asked = await me.post(`${url}/messages`).send({ text: 'Antes' }).expect(201);
+    await sql(`UPDATE chat_messages SET status = 'FAILED', error_code = 'AI_ERROR' WHERE id = $1`, [
+      asked.body.id,
+    ]);
+    for (const field of ['chatEnabled', 'chatDailyLimit', 'rankingMinDocs', 'prices', 'model'])
+      await superadmin
+        .patch('/ai-admin/settings')
+        .send({ [field]: null })
+        .expect(400);
+    // Only a superadmin turns it off.
+    await http(ctx.app, other.session)
+      .patch('/ai-admin/settings')
+      .send({ chatEnabled: false })
+      .expect(403);
+    expect((await toggle(false)).body.chatEnabled).toBe(false);
+    try {
+      for (const { who, session } of people) {
+        expect((await who.get('/chat/unread').expect(200)).body).toEqual({
+          count: 0,
+          enabled: false,
+        });
+        for (const res of [
+          await who.get('/chat/projects'),
+          await who.put('/chat/project').send({ projectId: project.id }),
+          await who.get(`${url}/conversations`),
+          await who.get(`${url}/messages`),
+          await who.post(`${url}/messages`).send({ text: 'Oi' }),
+          await who.post(`${url}/read`),
+          await uploadSmall(
+            ctx,
+            session,
+            { purpose: 'CHAT_ATTACHMENT', projectId: project.id },
+            'print.png',
+            Buffer.from('x'),
+          ),
+        ]) {
+          expect(res.status).toBe(403);
+          expect(res.body.errorCode).toBe('CHAT_DISABLED');
+        }
+      }
+      const retry = await me.post(`/chat/messages/${asked.body.id}/retry`);
+      expect(retry.body.errorCode).toBe('CHAT_DISABLED');
+
+      expect((await superadmin.get('/chat/unread').expect(200)).body.enabled).toBe(true);
+      await superadmin.get('/chat/projects').expect(200);
+      await attach(ctx.admin, project.id, 'print.png');
+      await superadmin.post(`${url}/messages`).send({ text: 'Só eu' }).expect(201);
+    } finally {
+      await toggle(true);
+    }
+    // Back on, with the conversation as it was.
+    expect((await me.get('/chat/unread').expect(200)).body.enabled).toBe(true);
+    const back = await me.get(`${url}/messages`).expect(200);
+    expect((back.body.messages as { text: string }[]).map((m) => m.text)).toEqual(['Antes']);
+    const [log] = await sql(
+      `SELECT data FROM audit_logs WHERE action = 'ai_settings.update' ORDER BY created_at DESC LIMIT 1`,
+    );
+    expect(log.data).toMatchObject({ fields: ['chatEnabled'], chatEnabled: true });
+  });
+
   it('keeps separate conversations (sessions) per project, each with its own history', async () => {
     const { me, project } = await scenario('CHF');
     const conversations = async () =>
