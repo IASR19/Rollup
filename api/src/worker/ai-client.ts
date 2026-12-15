@@ -23,6 +23,8 @@ export interface ReviewAttachment {
   kind: 'pdf' | 'image';
   mediaType: string;
   data: Buffer;
+  /** Earlier step of the site it comes from; absent for the task's own input package. */
+  step?: string;
 }
 
 export interface ReviewInput {
@@ -78,6 +80,15 @@ export interface AiClient {
   ): Promise<UploadedFile>;
   /** Best effort: never throws (a file not deleted still expires). */
   deleteFile(id: string): Promise<void>;
+}
+
+/** The request (all the files and the text together) is larger than the model accepts. */
+export function isTooLarge(err: unknown): boolean {
+  if (!(err instanceof Anthropic.APIError)) return false;
+  if (err.status === 413) return true;
+  return (
+    err.status === 400 && /prompt is too long|too many pages|maximum.*pages/i.test(err.message)
+  );
 }
 
 export const REVIEW_MAX_TOKENS = 64000;
@@ -200,7 +211,13 @@ export class AnthropicAiClient implements AiClient {
         reject(timedOut());
       }, this.deadlineMs);
     });
-    const run = this.run(input, controller.signal);
+    const run = this.run(input, controller.signal).catch((err: unknown) => {
+      // The material of the earlier steps is only reference: without it rather than no review.
+      const own = input.attachments.filter((a) => !a.step);
+      if (!isTooLarge(err) || own.length === input.attachments.length) throw err;
+      this.logger.warn('AI review request too large: asking again without the earlier steps');
+      return this.run({ ...input, attachments: own }, controller.signal);
+    });
     try {
       return await Promise.race([run, deadline]);
     } catch (err) {
@@ -313,6 +330,17 @@ export class AnthropicAiClient implements AiClient {
 
     try {
       const content: BetaContentBlockParam[] = [];
+      const own = input.attachments.filter((a) => !a.step);
+      const previous = input.attachments.filter((a) => a.step);
+      const attach = async (a: ReviewAttachment, title: string) => {
+        const id = await upload(a.name, a.data, a.mediaType);
+        if (a.kind === 'pdf') {
+          content.push({ type: 'document', source: { type: 'file', file_id: id }, title });
+        } else {
+          content.push({ type: 'text', text: `Imagem: ${title}` });
+          content.push({ type: 'image', source: { type: 'file', file_id: id } });
+        }
+      };
 
       content.push({
         type: 'text',
@@ -325,18 +353,17 @@ export class AnthropicAiClient implements AiClient {
 
       content.push({
         type: 'text',
-        text: input.attachments.length
-          ? `Anexos de entrada do site (${input.attachments.length} arquivo(s)):`
+        text: own.length
+          ? `Anexos de entrada do site (${own.length} arquivo(s)):`
           : 'Anexos de entrada do site: nenhum PDF ou imagem no pacote.',
       });
-      for (const a of input.attachments) {
-        const id = await upload(a.name, a.data, a.mediaType);
-        if (a.kind === 'pdf') {
-          content.push({ type: 'document', source: { type: 'file', file_id: id }, title: a.name });
-        } else {
-          content.push({ type: 'text', text: `Imagem: ${a.name}` });
-          content.push({ type: 'image', source: { type: 'file', file_id: id } });
-        }
+      for (const a of own) await attach(a, a.name);
+      if (previous.length) {
+        content.push({
+          type: 'text',
+          text: `Material das etapas anteriores do site, só como referência (${previous.length} arquivo(s)):`,
+        });
+        for (const a of previous) await attach(a, `${a.step} - ${a.name}`);
       }
 
       content.push({

@@ -13,6 +13,7 @@ import {
 import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { queryRows } from '../../shared/helpers/sql';
 import { withTransaction } from '../../shared/helpers/transaction';
+import { isEarlierStepSql } from '../activities/activity.sql';
 import { AuditService } from '../audit/audit.service';
 import { CatalogService } from '../catalog/catalog.service';
 import {
@@ -87,6 +88,9 @@ function safeName(fileName: string) {
   );
 }
 
+/** What a step hands on to the later steps of its site: its deliveries and its task attachments. */
+export const HANDED_ON_KINDS: FileKind[] = [FileKind.SUBMISSION, FileKind.INPUT_PACKAGE];
+
 export interface FileView {
   id: string;
   kind: FileKind;
@@ -98,8 +102,9 @@ export interface FileView {
   note: string | null;
   uploadedAt: Date | null;
   uploadedBy: string | null;
-  /** Input package: named slot (null = "Outros") and the task it is restricted to (null = whole site). */
+  /** Input package: named slot (null = "Outros"). */
   field?: { id: string; name: string } | null;
+  /** Task of a delivery or task attachment (null = whole site): reaches it and the later steps. */
   activity?: { id: string; deliverableName: string } | null;
 }
 
@@ -616,9 +621,15 @@ export class FilesService {
     }
     // Review attachments become visible to the partner only once the decision is registered.
     if (file.kind === FileKind.REVIEW_ATTACHMENT && !file.reviewId) return false;
+    // Their own task, or (deliveries and task attachments) a later step of the same site: whoever
+    // takes a step receives the material of the ones before it.
     const rows: unknown[] = await this.ds.query(
-      `SELECT 1 FROM activities WHERE id = $1 AND partner_id = $2 AND deleted_at IS NULL`,
-      [file.activityId, user.partnerId],
+      `SELECT 1 FROM activities src
+         JOIN activities own ON own.site_id = src.site_id AND own.partner_id = $2 AND own.deleted_at IS NULL
+        WHERE src.id = $1 AND src.deleted_at IS NULL
+          AND (own.id = src.id OR ($3 AND ${isEarlierStepSql('src', 'own')}))
+        LIMIT 1`,
+      [file.activityId, user.partnerId, HANDED_ON_KINDS.includes(file.kind)],
     );
     return rows.length > 0;
   }
@@ -708,6 +719,8 @@ export class FilesService {
       unlinked?: boolean;
       /** Input package seen from a task: site-wide files plus the ones of this task. */
       packageFor?: string;
+      /** Deliveries and task attachments of the steps before this task on its site. */
+      beforeTask?: string;
     },
     partnerViewer = false,
   ): Promise<FileView[]> {
@@ -720,6 +733,12 @@ export class FilesService {
     if (filter.unlinked) where.push('f.review_id IS NULL');
     if (filter.packageFor)
       where.push(`(f.activity_id IS NULL OR f.activity_id = $${params.push(filter.packageFor)})`);
+    if (filter.beforeTask) {
+      where.push(`f.kind::text = ANY($${params.push(HANDED_ON_KINDS)}::text[])`);
+      where.push(`f.activity_id IN (
+        SELECT src.id FROM activities own JOIN activities src ON src.site_id = own.site_id
+         WHERE own.id = $${params.push(filter.beforeTask)} AND ${isEarlierStepSql('src', 'own')})`);
+    }
     const rows: (Record<string, unknown> & { id: string })[] = await this.ds.query(
       `SELECT f.id, f.kind, f.display_name, f.original_name, f.extension, f.size_bytes, f.revision, f.note, f.uploaded_at,
               u.name AS user_name, u.role AS user_role, af.id AS field_id, af.name AS field_name,
@@ -748,7 +767,7 @@ export class FilesService {
           : ((r.user_name as string | null) ?? null),
       field: r.field_id ? { id: r.field_id as string, name: r.field_name as string } : null,
       activity:
-        r.kind === FileKind.INPUT_PACKAGE && r.activity_id
+        HANDED_ON_KINDS.includes(r.kind as FileKind) && r.activity_id
           ? { id: r.activity_id as string, deliverableName: r.activity_deliverable as string }
           : null,
     }));

@@ -1,9 +1,11 @@
 import { crc32 } from 'zlib';
 
+import type { ReviewAttachment } from './ai-client';
 import {
   ATTACHMENT_LIMITS,
   AttachmentSource,
   imageSize,
+  roomLeft,
   selectAttachments,
   selectAttachmentsLazy,
 } from './attachments';
@@ -243,6 +245,48 @@ describe('selectAttachments', () => {
       expect(out).toHaveLength(20);
       expect(names(out)).toEqual(Array.from({ length: 20 }, (_, i) => `grande${i}.jpg`));
     });
+  });
+});
+
+describe('roomLeft (material of the earlier steps)', () => {
+  const own = (pdfs: number, images: number): ReviewAttachment[] => [
+    ...Array.from({ length: pdfs }, (_, i) => ({
+      name: `p${i}.pdf`,
+      kind: 'pdf' as const,
+      mediaType: 'application/pdf',
+      data: PDF,
+    })),
+    ...Array.from({ length: images }, (_, i) => ({
+      name: `i${i}.jpg`,
+      kind: 'image' as const,
+      mediaType: 'image/jpeg',
+      data: jpeg(100, 100),
+    })),
+  ];
+
+  it('only what the own files leave, images up to 20 in all', () => {
+    expect(roomLeft(own(0, 0))).toEqual({ pdfs: 10, images: 20 });
+    expect(roomLeft(own(8, 18))).toEqual({ pdfs: 2, images: 2 });
+    expect(roomLeft(own(10, 25))).toEqual({ pdfs: 0, images: 0 });
+  });
+
+  it('stops downloading at the room given and keeps the step', async () => {
+    const load = jest.fn(() => Promise.resolve(PDF));
+    const photo = jest.fn(() => Promise.resolve(jpeg(4000, 3000)));
+    const out = await selectAttachmentsLazy(
+      [
+        ...[1, 2, 3].map((i) => ({ name: `${i}.pdf`, step: 'Pré-Solução', load })),
+        ...[1, 2, 3].map((i) => ({ name: `${i}.jpg`, step: 'Pré-Solução', load: photo })),
+      ],
+      { pdfs: 1, images: 2 },
+    );
+    expect(out.map((a) => [a.name, a.step])).toEqual([
+      ['1.pdf', 'Pré-Solução'],
+      ['1.jpg', 'Pré-Solução'],
+      ['2.jpg', 'Pré-Solução'],
+    ]);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(photo).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -110,6 +110,20 @@ interface CardRow {
   ai_review_stale: boolean;
 }
 
+/** One step of the site, for the timeline of the task page. */
+interface PipelineRow {
+  id: string;
+  state: ActivityState;
+  code: string;
+  name: string;
+  partner_name: string | null;
+  started_at: Date | null;
+  last_delivered_at: Date | null;
+  approved_at: Date | null;
+  sent_at: Date | null;
+  client_approved_at: Date | null;
+}
+
 interface EventRow {
   id: string;
   kind: string;
@@ -516,14 +530,16 @@ export class ActivitiesService {
   async get(id: string, user: ClsUser) {
     const row = await this.loadCard(id, user);
     const partnerView = user.role === UserRole.PARTNER;
-    const [submissions, inputPackage, events, categories, pipeline, [work]] = await Promise.all([
-      this.files.list({ activityId: id, kind: FileKind.SUBMISSION }, partnerView),
-      this.files.list(
-        { siteId: row.site_id, kind: FileKind.INPUT_PACKAGE, packageFor: id },
-        partnerView,
-      ),
-      this.ds.query<EventRow[]>(
-        `SELECT e.id, e.kind, e.from_state, e.to_state, e.revision, e.action, e.reason, e.data, e.created_at,
+    const [submissions, inputPackage, previousFiles, events, categories, pipeline, [work]] =
+      await Promise.all([
+        this.files.list({ activityId: id, kind: FileKind.SUBMISSION }, partnerView),
+        this.files.list(
+          { siteId: row.site_id, kind: FileKind.INPUT_PACKAGE, packageFor: id },
+          partnerView,
+        ),
+        this.files.list({ beforeTask: id }, partnerView),
+        this.ds.query<EventRow[]>(
+          `SELECT e.id, e.kind, e.from_state, e.to_state, e.revision, e.action, e.reason, e.data, e.created_at,
                 u.name AS user_name, u.role AS user_role, rc.name AS category
            FROM activity_events e
            LEFT JOIN users u ON u.id = e.created_by
@@ -531,37 +547,38 @@ export class ActivitiesService {
           WHERE e.activity_id = $1
           ORDER BY e.created_at DESC, e.id
           LIMIT 300`,
-        [id],
-      ),
-      this.ds.query<{ id: string; name: string }[]>(
-        `SELECT id, name FROM rejection_categories WHERE project_id = $1 AND active = true AND deleted_at IS NULL ORDER BY position, name`,
-        [row.project_id],
-      ),
-      this.ds.query<
-        { id: string; state: ActivityState; code: string; name: string; revision: number }[]
-      >(
-        `SELECT a.id, a.state, dt.code, dt.name, a.revision FROM activities a
+          [id],
+        ),
+        this.ds.query<{ id: string; name: string }[]>(
+          `SELECT id, name FROM rejection_categories WHERE project_id = $1 AND active = true AND deleted_at IS NULL ORDER BY position, name`,
+          [row.project_id],
+        ),
+        this.ds.query<PipelineRow[]>(
+          `SELECT a.id, a.state, dt.code, dt.name, pa.name AS partner_name,
+                a.started_at, a.last_delivered_at, a.approved_at, a.sent_at, a.client_approved_at
+           FROM activities a
            JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
            JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+           LEFT JOIN partners pa ON pa.id = a.partner_id
           WHERE a.site_id = $1 AND a.deleted_at IS NULL ORDER BY pd.position`,
-        [row.site_id],
-      ),
-      // What will be done on the site (scope and its detail, e.g. everything the PMO sheet says).
-      this.ds.query<
-        {
-          scope: string | null;
-          scope_detail: string | null;
-          tower_owner: string | null;
-          client_name: string;
-        }[]
-      >(
-        `SELECT sc.name AS scope, s.scope_detail, s.tower_owner, pr.client_name FROM sites s
+          [row.site_id],
+        ),
+        // What will be done on the site (scope and its detail, e.g. everything the PMO sheet says).
+        this.ds.query<
+          {
+            scope: string | null;
+            scope_detail: string | null;
+            tower_owner: string | null;
+            client_name: string;
+          }[]
+        >(
+          `SELECT sc.name AS scope, s.scope_detail, s.tower_owner, pr.client_name FROM sites s
            JOIN projects pr ON pr.id = s.project_id
            LEFT JOIN scopes sc ON sc.id = s.scope_id
           WHERE s.id = $1`,
-        [row.site_id],
-      ),
-    ]);
+          [row.site_id],
+        ),
+      ]);
     const card = this.card(row, user);
     // Confidential project: the executor never sees the client, not even inside the scope text.
     const hide = (text: string | null) =>
@@ -581,16 +598,25 @@ export class ActivitiesService {
         errorCode: row.ai_review_error_code,
         stale: row.ai_review_stale,
       },
-      // The rest of the site pipeline (state only) so the partner knows what comes before/after.
+      // The site's timeline: every step, who does it and when it moved. The executor of any step sees
+      // the names of the others on this site (and, of the earlier ones, the files), even before its own release.
       pipeline: pipeline.map((p) => ({
         id: p.id,
         code: p.code,
         name: p.name,
         state: p.state,
         stateLabel: STATE_LABEL[p.state],
+        executor: p.partner_name,
+        startedAt: p.started_at,
+        deliveredAt: p.last_delivered_at,
+        approvedAt: p.approved_at,
+        sentAt: p.sent_at,
+        clientApprovedAt: p.client_approved_at,
       })),
       submissions,
       inputPackage,
+      // Deliveries and attachments of the steps before this one (grouped by `activity` on screen).
+      previousFiles,
       rejectionCategories: user.role === UserRole.ADMIN ? categories : [],
       allowedExtensions: (await this.catalog.settings()).allowedExtensions,
       reviews: await this.reviews.listFor(id, partnerView),

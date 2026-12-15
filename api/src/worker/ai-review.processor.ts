@@ -6,6 +6,7 @@ import { DataSource, EntityManager } from 'typeorm';
 
 import { AppClsStore, ClsUser, UserRole } from '../common/types/cls-user';
 import { ActivitiesService } from '../modules/activities/activities.service';
+import { isEarlierStepSql } from '../modules/activities/activity.sql';
 import {
   callCostMicroUsd,
   DEFAULT_AI_MODEL,
@@ -23,7 +24,7 @@ import {
   AiReviewFinding,
 } from '../modules/ai-reviews/entities/ai-review-finding.entity';
 import { AuditService } from '../modules/audit/audit.service';
-import { FilesService } from '../modules/files/files.service';
+import { FilesService, HANDED_ON_KINDS } from '../modules/files/files.service';
 import { STORAGE_DRIVER, StorageDriver } from '../modules/files/storage/storage.driver';
 import {
   NotificationInput,
@@ -33,8 +34,8 @@ import {
 import { ActivityState, revisionLabel, TransitionAction } from '../modules/pipeline/pipeline.rules';
 import { withTransaction } from '../shared/helpers/transaction';
 import { AiClient, AiReviewError, ReviewInput, ReviewResult } from './ai-client';
-import { AttachmentSource, selectAttachmentsLazy } from './attachments';
-import { FileUnreadableError, ReportConverter } from './report-converter';
+import { AttachmentSource, roomLeft, selectAttachmentsLazy } from './attachments';
+import { CONVERSION_TIMEOUT_MS, FileUnreadableError, ReportConverter } from './report-converter';
 import { buildScopeSheet } from './scope-sheet';
 
 export const AI_CLIENT = Symbol('AI_CLIENT');
@@ -45,7 +46,7 @@ export type ProcessOutcome = 'idle' | 'done' | 'failed' | 'retry';
 /** Automatic attempts per request; the wait before attempt n+1 is n² minutes (1, 4). */
 export const AI_REVIEW_MAX_ATTEMPTS = 3;
 /**
- * Lease of a claimed row: conversion (≤ 5 min) + AI call (≤ 17 min) with margin. The 30-minute
+ * Lease of a claimed row: conversions (≤ 5 min in all) + AI call (≤ 17 min) with margin. The 30-minute
  * timeout (`AI_REVIEW_TIMEOUT_MINUTES`, counted from the request) still fails a stuck row.
  */
 export const AI_REVIEW_LEASE_MINUTES = 25;
@@ -54,6 +55,8 @@ export const AUTO_DELIVERY_REASON = 'Entregue automaticamente: pré-revisão da 
 
 /** Input package files worth downloading (the others are ignored by `selectAttachments`). */
 const ATTACHMENT_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'zip'];
+/** Less than this left of the conversion time: an earlier step's spreadsheet is not even tried. */
+const MIN_CONVERSION_MS = 30_000;
 
 type FailureCode = 'FILE_UNREADABLE' | 'AI_ERROR' | 'INTERNAL';
 
@@ -291,6 +294,7 @@ export class AiReviewProcessor {
 
   /** Downloads and converts the document, gathers premises, input package and site sheet. */
   private async prepare(job: Job, model: string): Promise<Prepared> {
+    const convertUntil = Date.now() + CONVERSION_TIMEOUT_MS;
     const rows: JobRow[] = await this.ds.query(
       `SELECT a.project_id, a.site_id, dt.code, dt.name AS deliverable_name,
               s.site_code, s.client_code, s.name AS site_name, s.uf, s.city, s.latitude, s.longitude,
@@ -336,7 +340,11 @@ export class AiReviewProcessor {
     for (const p of premises)
       premisesPdfs.push({ name: p.originalName, pdf: await this.storage.getObject(p.storageKey) });
 
-    const attachments = await selectAttachmentsLazy(await this.inputPackage(row.site_id, job));
+    const own = await selectAttachmentsLazy(await this.inputPackage(row.site_id, job));
+    const previous = await selectAttachmentsLazy(
+      await this.previousSteps(job, convertUntil),
+      roomLeft(own),
+    );
 
     // Confidential projects are analysed with the full site identification and scope detail
     // (controller ruling): only the notices hide the project.
@@ -359,7 +367,7 @@ export class AiReviewProcessor {
         deliverableName: row.deliverable_name,
         document: { name: row.original_name, pdf },
         premises: premisesPdfs,
-        attachments,
+        attachments: [...own, ...previous],
         scopeSheet: sheet.text,
         model,
         documentDescription: row.ai_document_description ?? '',
@@ -389,6 +397,69 @@ export class AiReviewProcessor {
       size: Number(f.size_bytes),
       load: () => this.storage.getObject(f.storage_key),
     }));
+  }
+
+  /**
+   * What the executor also receives from the earlier steps of the site: the latest delivered
+   * revision and the task attachments, nearest step first. Of the spreadsheets, only the newest of
+   * an analysed type, turned into PDF in the conversion time still left (`until`); one that cannot
+   * be converted is left out — it is only reference, the review goes on without it.
+   */
+  private async previousSteps(job: Job, until: number): Promise<AttachmentSource[]> {
+    const files: {
+      task: string;
+      step: string;
+      kind: string;
+      name: string;
+      extension: string;
+      storage_key: string;
+      size_bytes: string;
+      sheets: string[];
+    }[] = await this.ds.query(
+      `SELECT src.id AS task, dt.name AS step, f.kind, f.display_name AS name, f.extension,
+              f.storage_key, f.size_bytes, dt.ai_report_sheets AS sheets
+         FROM activities own
+         JOIN activities src ON src.site_id = own.site_id
+         JOIN project_deliverables spd ON spd.id = src.project_deliverable_id
+         JOIN deliverable_types dt ON dt.id = src.deliverable_type_id
+         JOIN files f ON f.activity_id = src.id AND f.status = 'READY' AND f.deleted_at IS NULL
+        WHERE own.id = $1 AND ${isEarlierStepSql('src', 'own')} AND f.kind::text = ANY($2::text[])
+          AND (f.extension = ANY($3)
+            OR (f.kind = 'SUBMISSION' AND dt.ai_review_capable AND f.extension = ANY($4)))
+          AND (f.kind <> 'SUBMISSION' OR f.revision = (
+            SELECT max(l.revision) FROM files l
+             WHERE l.activity_id = src.id AND l.kind = 'SUBMISSION' AND l.status = 'READY'
+               AND l.deleted_at IS NULL))
+        ORDER BY spd.position DESC, (f.kind = 'SUBMISSION') DESC, f.uploaded_at DESC, f.id`,
+      [job.activity_id, HANDED_ON_KINDS, ATTACHMENT_EXTENSIONS, SPREADSHEET_EXTENSIONS],
+    );
+    const converted = new Set<string>();
+    return files.flatMap((f): AttachmentSource[] => {
+      const load = () => this.storage.getObject(f.storage_key);
+      if (!(SPREADSHEET_EXTENSIONS as readonly string[]).includes(f.extension))
+        return [{ name: f.name, step: f.step, size: Number(f.size_bytes), load }];
+      if (converted.has(f.task)) return [];
+      converted.add(f.task);
+      return [
+        {
+          name: `${f.name}.pdf`,
+          step: f.step,
+          load: async () => {
+            const left = until - Date.now();
+            if (left < MIN_CONVERSION_MS) return Buffer.alloc(0);
+            const raw = await load();
+            try {
+              return await this.converter.toPdf(raw, f.sheets, left);
+            } catch (err) {
+              this.logger.warn(
+                `AI review ${job.id}: earlier step spreadsheet left out (${describeError(err)})`,
+              );
+              return Buffer.alloc(0);
+            }
+          },
+        },
+      ];
+    });
   }
 
   /** The row is still this claim's (not waived, timed out or re-claimed meanwhile). */

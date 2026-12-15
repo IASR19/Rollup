@@ -366,7 +366,7 @@ export default function SitePage() {
           }}
         >
           <Panel>
-            <PanelHead title="Pacote de entrada" subtitle="Anexos que o executor baixa para produzir, por campo. Podem valer para o site inteiro ou só para uma tarefa." />
+            <PanelHead title="Pacote de entrada" subtitle="Anexos que o executor baixa para produzir, por campo. Podem valer para o site inteiro ou a partir de uma etapa." />
             <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
               {canEdit && (
                 <PackageUploader

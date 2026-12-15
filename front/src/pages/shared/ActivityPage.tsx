@@ -11,6 +11,8 @@ import { aiReviewBlockMessage, aiReviewBlocksDelivery } from '@/features/ai-revi
 import { FileList, UploadBox } from '@/features/activities/FileList';
 import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
 import { activityKeys, useActivity } from '@/features/activities/queries';
+import { PreviousFiles } from '@/features/activities/PreviousFiles';
+import { SiteTimeline } from '@/features/activities/SiteTimeline';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { EmailSignalButton } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityDetail, type ActivityHistoryItem, type FileItem, type TransitionAction } from '@/features/activities/types';
@@ -377,6 +379,23 @@ export default function ActivityPage() {
         })}
       />
 
+      <Panel sx={{ mb: 2.5 }}>
+        <PanelHead
+          title="Linha do tempo do site"
+          subtitle="Cada etapa deste site, quem faz e quando andou."
+          actions={
+            seesAll ? (
+              <Button size="small" variant="outline" component={RouterLink} to={`${base}/sites/${a.site.id}`}>
+                Abrir o site
+              </Button>
+            ) : undefined
+          }
+        />
+        <PanelBody>
+          <SiteTimeline steps={a.pipeline} currentId={a.id} />
+        </PanelBody>
+      </Panel>
+
       <TwoCol ratio="1.5fr .8fr">
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
           {a.awaitsClient && OPEN_STATES.includes(a.state) && (
@@ -471,6 +490,14 @@ export default function ActivityPage() {
               />
             </PanelBody>
           </Panel>
+          {a.previousFiles.length > 0 && (
+            <Panel>
+              <PanelHead title="Anexos das etapas anteriores" subtitle="O que foi entregue e anexado em cada etapa deste site antes desta." />
+              <PanelBody>
+                <PreviousFiles files={a.previousFiles} steps={a.pipeline} siteCode={a.site.siteCode} taskPath={seesAll ? `${base}/atividades` : undefined} />
+              </PanelBody>
+            </Panel>
+          )}
           <Panel>
             <PanelHead title="Histórico" />
             <PanelBody>
@@ -516,23 +543,6 @@ export default function ActivityPage() {
             </PanelBody>
           </Panel>
           {canEdit && <FlowPanel activity={a} />}
-          <Panel>
-            <PanelHead title="Documentos do site" />
-            <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-              {a.pipeline.map((p, i) => (
-                <Box key={p.id} sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: 13.5, fontWeight: p.id === a.id ? 700 : 400 }}>
-                  <Box sx={{ width: 22, fontFamily: tokens.fontDisplay, fontWeight: 800, fontSize: 12, color: tokens.subtle }}>{String(i + 1).padStart(2, '0')}</Box>
-                  <Box sx={{ flex: 1, minWidth: 0 }}>{p.name}</Box>
-                  <StatusChip label={STATE_LABEL[p.state]} tone={STATE_TONE[p.state]} />
-                </Box>
-              ))}
-              {seesAll && (
-                <Box component={RouterLink} to={`${base}/sites/${a.site.id}`} sx={{ fontSize: 13, color: tokens.primary, mt: 0.5 }}>
-                  Abrir o site
-                </Box>
-              )}
-            </PanelBody>
-          </Panel>
         </Box>
       </TwoCol>
 

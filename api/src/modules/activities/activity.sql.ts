@@ -9,6 +9,15 @@ export const CLOSED_STATES_SQL = `('APPROVED','SENT_TO_CLIENT','CLIENT_APPROVED'
 /** Not delivered yet: the executor and the forecast can still change. */
 export const OPEN_STATES_SQL = `('BLOCKED','ON_HOLD','TODO','IN_PROGRESS')`;
 
+/**
+ * `src` is a step before `own` on the same site (aliases of `activities`): what decides which files
+ * a task receives from the others — in its list, on download and in the AI pre-review.
+ */
+export const isEarlierStepSql = (src: string, own: string) =>
+  `(${src}.site_id = ${own}.site_id AND ${src}.deleted_at IS NULL
+    AND (SELECT pd.position FROM project_deliverables pd WHERE pd.id = ${src}.project_deliverable_id)
+      < (SELECT pd.position FROM project_deliverables pd WHERE pd.id = ${own}.project_deliverable_id))`;
+
 /** Effective due date of an activity: replanned → planned → SLA. */
 export const dueDateSql = (a = 'a') =>
   `COALESCE(${a}.replanned_date, ${a}.planned_date, ${a}.sla_due_date)`;

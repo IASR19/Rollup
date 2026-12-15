@@ -255,7 +255,7 @@ describe('On hold, waiting for the client and the client approval e-mails (e2e)'
       name: s.project.pipeline[1].name,
       partner: null,
     });
-    // The executor never learns who does the next step.
+    // Choosing who does the next step is the admin's: the executor gets no such field.
     const own = (await a.me.get(`/activities/${s.first}`).expect(200)).body as Card;
     expect(own.nextStep).toBeNull();
 
@@ -302,5 +302,36 @@ describe('On hold, waiting for the client and the client approval e-mails (e2e)'
     );
     expect(sent.map((m) => m.to).sort()).toEqual([a.email, b.email].sort());
     expect((await s.cards())[1].partner?.id).toBe(b.partnerId);
+  });
+
+  it('the executor of a waiting step already sees who does each step of the site, and only that', async () => {
+    const [a, b, c] = [await executor(), await executor(), await executor()];
+    const s = await scenario({
+      trigger: 'CLIENT_APPROVAL',
+      first: a.partnerId,
+      second: b.partnerId,
+    });
+    await s.move(s.first, 'TODO', 'SENT_TO_CLIENT').expect(200);
+    const nameOf = async (id: string) =>
+      (await s.admin.get(`/partners/${id}`).expect(200)).body.name as string;
+
+    const detail = (await b.me.get(`/activities/${s.second}`).expect(200)).body;
+    expect(detail.state).toBe('BLOCKED');
+    expect(detail.pipeline.slice(0, 2)).toMatchObject([
+      {
+        id: s.first,
+        state: 'SENT_TO_CLIENT',
+        executor: await nameOf(a.partnerId),
+        deliveredAt: expect.any(String),
+        sentAt: expect.any(String),
+        clientApprovedAt: null,
+      },
+      { id: s.second, state: 'BLOCKED', executor: await nameOf(b.partnerId), deliveredAt: null },
+    ]);
+    // Only the name: no id nor e-mail of the other executor, and the other task stays closed.
+    expect(JSON.stringify(detail)).not.toContain(a.partnerId);
+    expect(JSON.stringify(detail)).not.toContain(a.email);
+    await b.me.get(`/activities/${s.first}`).expect(404);
+    await c.me.get(`/activities/${s.second}`).expect(404);
   });
 });

@@ -31,7 +31,7 @@ export function PackageView({
   fields: AttachmentField[];
   zipName: string;
   onDelete?: (f: FileItem) => Promise<void>;
-  /** Flag files restricted to one task (site view). */
+  /** Flag files that start at one task (site view). */
   showTask?: boolean;
   empty?: string;
 }) {
@@ -57,7 +57,7 @@ export function PackageView({
           {showTask && list.some((f) => f.activity) && (
             <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mb: 0.5 }}>
               {[...new Set(list.filter((f) => f.activity).map((f) => f.activity!.deliverableName))].map((n) => (
-                <StatusChip key={n} label={`Só para ${n}`} tone="neutral" />
+                <StatusChip key={n} label={`De ${n} em diante`} tone="neutral" />
               ))}
             </Box>
           )}
@@ -79,9 +79,9 @@ export function PackageUploader({
 }: {
   siteId: string;
   fields: AttachmentField[];
-  /** Site page: optional restriction to one task of the site. */
+  /** Site page: optional first task to receive it (the later steps do too). */
   tasks?: { id: string; name: string }[];
-  /** Activity page: "only this task" vs "whole site". */
+  /** Activity page: "this task and the next steps" vs "whole site". */
   fixedActivityId?: string;
   allowed?: string[];
   onUploaded: () => void;
@@ -104,7 +104,7 @@ export function PackageUploader({
             value={scope}
             onValueChange={setScope}
             options={[
-              { value: fixedActivityId, label: 'Só esta tarefa' },
+              { value: fixedActivityId, label: 'Esta tarefa e as próximas etapas' },
               { value: '', label: 'Todas as tarefas do site' },
             ]}
           />
@@ -114,7 +114,7 @@ export function PackageUploader({
               label="Vale para"
               value={scope}
               onValueChange={setScope}
-              options={[{ value: '', label: 'Todas as tarefas do site' }, ...tasks.map((t) => ({ value: t.id, label: `Só ${t.name}` }))]}
+              options={[{ value: '', label: 'Todas as tarefas do site' }, ...tasks.map((t) => ({ value: t.id, label: `${t.name} e as próximas etapas` }))]}
             />
           )
         )}

@@ -219,6 +219,44 @@ describe('AnthropicAiClient', () => {
     expect(last.text).toContain('Pré-Solução');
   });
 
+  it('material of the earlier steps goes apart, named by step, and is dropped when the request is too large', async () => {
+    const previous = {
+      name: 'UTU_PRE_REV01.xlsm.pdf',
+      kind: 'pdf' as const,
+      mediaType: 'application/pdf',
+      data: Buffer.from('%PDF-'),
+      step: 'Vistoria',
+    };
+    const withPrevious = input({ attachments: [...input().attachments, previous] });
+    const s = stub({});
+    await new AnthropicAiClient(s.client).review(withPrevious);
+    const texts = (call: number) =>
+      JSON.stringify(s.stream.mock.calls[call][0].messages[0].content);
+    expect(texts(0)).toContain('Anexos de entrada do site (2 arquivo(s))');
+    expect(texts(0)).toContain('Material das etapas anteriores do site');
+    expect(texts(0)).toContain('Vistoria - UTU_PRE_REV01.xlsm.pdf');
+
+    const tooLong = Anthropic.APIError.generate(
+      400,
+      { type: 'error', error: { type: 'invalid_request_error', message: 'prompt is too long' } },
+      undefined,
+      new Headers(),
+    );
+    s.stream.mockClear();
+    s.stream.mockImplementationOnce(() => ({ finalMessage: () => Promise.reject(tooLong) }));
+    const out = await new AnthropicAiClient(s.client).review(withPrevious);
+    expect(out.parsed).toEqual(REVIEW);
+    expect(s.stream).toHaveBeenCalledTimes(2);
+    expect(texts(1)).not.toContain('etapas anteriores');
+    await expectAllDeleted(s);
+
+    // Nothing to drop: the error goes on as before, with no second request.
+    s.stream.mockClear();
+    s.stream.mockImplementationOnce(() => ({ finalMessage: () => Promise.reject(tooLong) }));
+    await expect(new AnthropicAiClient(s.client).review(input())).rejects.toBe(tooLong);
+    expect(s.stream).toHaveBeenCalledTimes(1);
+  });
+
   it('passes the per-request model to the SDK', async () => {
     const s = stub({});
     await new AnthropicAiClient(s.client).review(input({ model: 'claude-sonnet-5-5' }));

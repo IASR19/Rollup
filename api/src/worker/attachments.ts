@@ -83,12 +83,19 @@ export function imageSize(data: Buffer): { width: number; height: number } | nul
 class ImagePicker {
   private readonly anySize: ReviewAttachment[] = [];
   private readonly small: ReviewAttachment[] = [];
+  private readonly maxAnySize: number;
 
-  get full(): boolean {
-    return this.small.length >= ATTACHMENT_LIMITS.maxImages;
+  constructor(private readonly max: number) {
+    this.maxAnySize = Math.min(max, ATTACHMENT_LIMITS.manyImages);
   }
 
-  offer(name: string, data: Buffer): void {
+  get full(): boolean {
+    if (this.small.length >= this.max) return true;
+    // Within 20 images any size goes, so there is no larger set of small ones to look for.
+    return this.max <= ATTACHMENT_LIMITS.manyImages && this.anySize.length >= this.max;
+  }
+
+  offer(name: string, data: Buffer, step?: string): void {
     if (this.full || data.length > ATTACHMENT_LIMITS.maxImageBytes) return;
     const mediaType = imageType(data);
     if (!mediaType) return;
@@ -96,8 +103,8 @@ class ImagePicker {
     if (!size) return; // cannot tell whether the API would accept it
     const edge = Math.max(size.width, size.height);
     if (edge > ATTACHMENT_LIMITS.maxEdge) return;
-    const image: ReviewAttachment = { name, kind: 'image', mediaType, data };
-    if (this.anySize.length < ATTACHMENT_LIMITS.manyImages) this.anySize.push(image);
+    const image: ReviewAttachment = { name, kind: 'image', mediaType, data, step };
+    if (this.anySize.length < this.maxAnySize) this.anySize.push(image);
     if (edge <= ATTACHMENT_LIMITS.manyImagesMaxEdge) this.small.push(image);
   }
 
@@ -113,7 +120,12 @@ async function readAll(stream: Readable): Promise<Buffer> {
 }
 
 /** Images inside a zip (anything else is ignored). A corrupt zip or entry is skipped, not fatal. */
-async function offerZipImages(zipName: string, data: Buffer, picker: ImagePicker): Promise<void> {
+async function offerZipImages(
+  zipName: string,
+  data: Buffer,
+  picker: ImagePicker,
+  step?: string,
+): Promise<void> {
   let zip: Awaited<ReturnType<typeof fromBufferPromise>>;
   try {
     zip = await fromBufferPromise(data, { lazyEntries: true, validateEntrySizes: true });
@@ -132,7 +144,7 @@ async function offerZipImages(zipName: string, data: Buffer, picker: ImagePicker
       } catch {
         continue;
       }
-      picker.offer(`${zipName}/${entry.fileName}`, bytes);
+      picker.offer(`${zipName}/${entry.fileName}`, bytes, step);
     }
   } catch {
     // Broken central directory midway: keep what was already read.
@@ -146,6 +158,8 @@ export interface AttachmentSource {
   name: string;
   /** Stored size in bytes: a file over a limit is skipped without being downloaded. */
   size?: number;
+  /** Earlier step of the site it comes from; absent for the task's own input package. */
+  step?: string;
   load: () => Promise<Buffer>;
 }
 
@@ -161,32 +175,54 @@ export interface AttachmentSource {
  */
 export async function selectAttachmentsLazy(
   files: AttachmentSource[],
+  room: { pdfs: number; images: number } = {
+    pdfs: ATTACHMENT_LIMITS.maxPdfs,
+    images: ATTACHMENT_LIMITS.maxImages,
+  },
 ): Promise<ReviewAttachment[]> {
   const pdfs: ReviewAttachment[] = [];
-  const images = new ImagePicker();
+  const images = new ImagePicker(room.images);
   const tooBig = (size: number | undefined, max: number) => size !== undefined && size > max;
   for (const file of files) {
     if (tooBig(file.size, ATTACHMENT_LIMITS.maxBytes)) continue;
     const ext = extension(file.name);
     if (ext === 'pdf') {
-      if (pdfs.length >= ATTACHMENT_LIMITS.maxPdfs) continue;
+      if (pdfs.length >= room.pdfs) continue;
       const data = await file.load();
       if (data.length > ATTACHMENT_LIMITS.maxBytes || !isPdf(data)) continue;
-      pdfs.push({ name: file.name, kind: 'pdf', mediaType: 'application/pdf', data });
+      pdfs.push({
+        name: file.name,
+        kind: 'pdf',
+        mediaType: 'application/pdf',
+        data,
+        step: file.step,
+      });
     } else if (IMAGE_EXTENSIONS.has(ext)) {
       // The picker would refuse it anyway (full, or over the per-image limit).
       if (images.full || tooBig(file.size, ATTACHMENT_LIMITS.maxImageBytes)) continue;
       const data = await file.load();
       if (data.length > ATTACHMENT_LIMITS.maxBytes) continue;
-      images.offer(file.name, data);
+      images.offer(file.name, data, file.step);
     } else if (ext === 'zip') {
       if (images.full) continue;
       const data = await file.load();
       if (data.length > ATTACHMENT_LIMITS.maxBytes) continue;
-      await offerZipImages(file.name, data, images);
+      await offerZipImages(file.name, data, images, file.step);
     }
   }
   return [...pdfs, ...images.result()];
+}
+
+/**
+ * What the material of the earlier steps may still use: the task's own files never lose their place
+ * to it. Images only up to 20 in all, because above that the own ones over 3000 px would be dropped.
+ */
+export function roomLeft(own: ReviewAttachment[]): { pdfs: number; images: number } {
+  const count = (kind: ReviewAttachment['kind']) => own.filter((a) => a.kind === kind).length;
+  return {
+    pdfs: Math.max(0, ATTACHMENT_LIMITS.maxPdfs - count('pdf')),
+    images: Math.max(0, ATTACHMENT_LIMITS.manyImages - count('image')),
+  };
 }
 
 /** `selectAttachmentsLazy` over files already in memory. */

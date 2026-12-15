@@ -94,8 +94,9 @@ export interface FileItem {
   note: string | null;
   uploadedAt: string | null;
   uploadedBy: string | null;
-  /** Input package: named slot (null = "Outros") and the task it is restricted to (null = whole site). */
+  /** Input package: named slot (null = "Outros"). */
   field?: { id: string; name: string } | null;
+  /** Task of a delivery or task attachment (null = whole site): reaches it and the later steps. */
   activity?: { id: string; deliverableName: string } | null;
 }
 
@@ -161,6 +162,21 @@ export interface ActivityHistoryItem {
   userName: string | null;
 }
 
+/** One step of the site: who does it and when it moved (dates of a past revision may remain after a return). */
+export interface TimelineStep {
+  id: string;
+  code: string;
+  name: string;
+  state: ActivityState;
+  stateLabel: string;
+  executor: string | null;
+  startedAt: string | null;
+  deliveredAt: string | null;
+  approvedAt: string | null;
+  sentAt: string | null;
+  clientApprovedAt: string | null;
+}
+
 export interface ActivityDetail extends ActivityCard {
   site: ActivityCard['site'] & {
     /** What will be done on the site (catalog scope and its detail, e.g. from the PMO sheet). */
@@ -168,9 +184,11 @@ export interface ActivityDetail extends ActivityCard {
     scopeDetail: string | null;
     towerOwner: string | null;
   };
-  pipeline: { id: string; code: string; name: string; state: ActivityState; stateLabel: string }[];
+  pipeline: TimelineStep[];
   submissions: FileItem[];
   inputPackage: FileItem[];
+  /** Deliveries and task attachments of the earlier steps of the site (see `activity`). */
+  previousFiles: FileItem[];
   rejectionCategories: { id: string; name: string }[];
   allowedExtensions: string[];
   /** Admin only: the project's attachment fields. */

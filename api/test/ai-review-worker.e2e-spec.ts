@@ -826,6 +826,70 @@ describe('AI pre-review worker (e2e)', () => {
     });
   });
 
+  describe('material of the earlier steps', () => {
+    /** The PPI of a scenario, started early, with its PDF uploaded and the review requested. */
+    async function ppiReview(prefix: string) {
+      const s = await scenario(prefix, 'x.xlsm');
+      const put = async (session: Session, target: Record<string, string>, name: string) => {
+        const up = await uploadSmall(ctx, session, target, name, Buffer.from(`%PDF-1.4 ${name}`));
+        expect(up.status).toBe(200);
+      };
+      const cards = (await s.admin.get(`/activities?projectId=${s.project.id}`).expect(200)).body
+        .items as any[];
+      const ppi = cards.find((c) => c.deliverable.code === 'PPI');
+      await ctx.ds.query(`UPDATE project_deliverables SET ai_review_enabled = true WHERE id = $1`, [
+        ppi.projectDeliverableId,
+      ]);
+      const package_ = { purpose: 'INPUT_PACKAGE', siteId: ppi.site.id as string };
+      await put(ctx.admin, { ...package_, activityId: s.activityId }, 'projeto-antigo.pdf');
+      await put(ctx.admin, { ...package_, activityId: ppi.id }, 'do-ppi.pdf');
+      await s.me
+        .post(`/activities/${ppi.id}/transitions`)
+        .send({ action: 'START', expectedState: ppi.state })
+        .expect(200);
+      await put(s.exec.session, { purpose: 'SUBMISSION', activityId: ppi.id }, 'ppi.pdf');
+      await s.me.post(`/activities/${ppi.id}/ai-review`).send({}).expect(201);
+      return { ...s, ppiId: ppi.id as string };
+    }
+    const sent = (review: jest.SpyInstance) =>
+      (review.mock.calls[0][0].attachments as { name: string; step?: string }[]).map((a) => [
+        a.step ?? null,
+        a.name,
+      ]);
+
+    it('the PPI gets its own files first, then the Pré-Solução (spreadsheet as PDF) and its attachments', async () => {
+      await ctx.ds.query(
+        `UPDATE deliverable_types SET ai_review_capable = true, ai_file_extensions = '{xlsx,xlsm}',
+                ai_report_sheets = '{Capa}' WHERE code = 'PRE-SOLUCAO'`,
+      );
+      const { ppiId } = await ppiReview('ANT');
+      const review = jest.spyOn(ai, 'review');
+      const toPdf = jest.spyOn(converter, 'toPdf');
+      expect(await processor.processNext()).toBe('done');
+      expect((await reviewOf(ppiId)).status).toBe('DONE');
+      expect(sent(review)).toEqual([
+        [null, 'do-ppi.pdf'],
+        ['Pré-Solução', 'ANT001_PRE-SOLUCAO_REV00.xlsm.pdf'],
+        ['Pré-Solução', 'projeto-antigo.pdf'],
+      ]);
+      // Its type's sheets, in the conversion time still left.
+      expect(toPdf.mock.calls[0][1]).toEqual(['Capa']);
+      expect((toPdf.mock.calls[0] as unknown[])[2]).toBeLessThanOrEqual(5 * 60 * 1000);
+    });
+
+    it('an earlier spreadsheet that cannot be converted is left out, and the review goes on', async () => {
+      const { ppiId } = await ppiReview('ERR');
+      const review = jest.spyOn(ai, 'review');
+      jest.spyOn(converter, 'toPdf').mockRejectedValue(new FileUnreadableError());
+      expect(await processor.processNext()).toBe('done');
+      expect((await reviewOf(ppiId)).status).toBe('DONE');
+      expect(sent(review)).toEqual([
+        [null, 'do-ppi.pdf'],
+        ['Pré-Solução', 'projeto-antigo.pdf'],
+      ]);
+    });
+  });
+
   it('nothing in the queue: idle', async () => {
     expect(await processor.processNext()).toBe('idle');
   });

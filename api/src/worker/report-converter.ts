@@ -21,8 +21,11 @@ export function matchesSheet(sheetName: string, patterns: string[]): boolean {
 }
 
 export interface ReportConverter {
-  /** `sheets` empty: the visible sheets are exported as they are; else only the ones that match. */
-  toPdf(xlsx: Buffer, sheets: string[]): Promise<Buffer>;
+  /**
+   * `sheets` empty: the visible sheets are exported as they are; else only the ones that match.
+   * `timeoutMs`: less time than the converter's own limit.
+   */
+  toPdf(xlsx: Buffer, sheets: string[], timeoutMs?: number): Promise<Buffer>;
 }
 
 const MINIMAL_PDF = Buffer.from(
@@ -50,13 +53,13 @@ export class LibreOfficeConverter implements ReportConverter {
     private readonly timeoutMs = CONVERSION_TIMEOUT_MS,
   ) {}
 
-  async toPdf(xlsx: Buffer, sheets: string[]): Promise<Buffer> {
+  async toPdf(xlsx: Buffer, sheets: string[], timeoutMs = this.timeoutMs): Promise<Buffer> {
     const dir = await fs.mkdtemp(join(tmpdir(), 'rollup-convert-'));
     try {
       const input = join(dir, 'input.xlsx');
       const output = join(dir, 'output.pdf');
       await fs.writeFile(input, xlsx);
-      const code = await this.run([this.script, input, output, JSON.stringify(sheets)]);
+      const code = await this.run([this.script, input, output, JSON.stringify(sheets)], timeoutMs);
       if (code === ENVIRONMENT_FAILURE)
         throw new Error('Report converter environment failure (python uno / soffice)');
       if (code !== 0) throw new FileUnreadableError(`Conversion exited with code ${code}`);
@@ -69,7 +72,7 @@ export class LibreOfficeConverter implements ReportConverter {
   }
 
   /** Resolves with the exit code; rejects on ENOENT (infrastructure) or timeout. */
-  private run(args: string[]): Promise<number> {
+  private run(args: string[], timeoutMs: number): Promise<number> {
     return new Promise((resolve, reject) => {
       const child = spawn(this.python, args, {
         stdio: 'ignore',
@@ -79,7 +82,7 @@ export class LibreOfficeConverter implements ReportConverter {
       const timer = setTimeout(() => {
         timedOut = true;
         killTree(child.pid);
-      }, this.timeoutMs);
+      }, timeoutMs);
       child.on('error', (err) => {
         clearTimeout(timer);
         reject(err);

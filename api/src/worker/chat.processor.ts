@@ -24,7 +24,7 @@ import { ChatService } from '../modules/chat/chat.service';
 import { FilesService } from '../modules/files/files.service';
 import { STORAGE_DRIVER, StorageDriver } from '../modules/files/storage/storage.driver';
 import { withTransaction } from '../shared/helpers/transaction';
-import { AiClient, AiReviewError, ChatResult } from './ai-client';
+import { AiClient, AiReviewError, ChatResult, isTooLarge } from './ai-client';
 import {
   AI_CLIENT,
   AiSettings,
@@ -81,15 +81,6 @@ class ChatFailure extends Error {
     super(code);
     this.name = 'ChatFailure';
   }
-}
-
-/** The request (premises, attachments and history together) is larger than the model accepts. */
-function isTooLarge(err: unknown): boolean {
-  if (!(err instanceof Anthropic.APIError)) return false;
-  if (err.status === 413) return true;
-  return (
-    err.status === 400 && /prompt is too long|too many pages|maximum.*pages/i.test(err.message)
-  );
 }
 
 /** Which failure a question gets; `hadFiles` tells the premises apart from the attachments. */

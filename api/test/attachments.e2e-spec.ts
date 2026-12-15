@@ -121,6 +121,103 @@ describe('Input package: attachment fields and task attachments (e2e)', () => {
       200,
     );
   });
+
+  it('deliveries and attachments of a step reach the executors of the later steps, never the earlier ones', async () => {
+    const project = await createProject(ctx);
+    const admin = http(ctx.app, ctx.admin);
+    const rows = ['PRV001', 'PRV002'].map((code, i) => ({
+      line: i + 2,
+      clientCode: code,
+      siteCode: code,
+      uf: 'SP',
+    }));
+    await admin.post('/sites/import/commit').send({ projectId: project.id, rows });
+    const cards = (await admin.get(`/activities?projectId=${project.id}`).expect(200)).body
+      .items as any[];
+    const task = (site: string, step: number) =>
+      cards.find(
+        (c) => c.site.siteCode === site && c.projectDeliverableId === project.pipeline[step].id,
+      );
+    const [first, second] = [task('PRV001', 0), task('PRV001', 1)];
+    const siteIds = [first.site.id, task('PRV002', 0).site.id];
+    await admin
+      .post('/sites/bulk')
+      .send({ projectId: project.id, siteIds, action: 'PACKAGE_READY' })
+      .expect(200);
+    const people = await Promise.all(
+      [1, 2, 3].map(async () => {
+        const partner = await createPartner(ctx);
+        const user = await userSession(ctx, UserRole.PARTNER, partner.id);
+        return { id: partner.id, session: user.session, me: http(ctx.app, user.session) };
+      }),
+    );
+    const [a, b, elsewhere] = people;
+    for (const [partner, id] of [
+      [a, first.id],
+      [b, second.id],
+      [elsewhere, task('PRV002', 1).id],
+    ] as const)
+      await admin
+        .post('/activities/assign')
+        .send({ projectId: project.id, activityIds: [id], partnerId: partner.id })
+        .expect(200);
+
+    await a.me
+      .post(`/activities/${first.id}/transitions`)
+      .send({ action: 'START', expectedState: 'TODO' })
+      .expect(200);
+    const upload = async (session: typeof a.session, target: Record<string, string>, n: string) => {
+      const res = await uploadSmall(ctx, session, target, n, Buffer.from(n));
+      expect(res.status).toBe(200);
+      return res.body.id as string;
+    };
+    const siteId = first.site.id as string;
+    const delivered = await upload(
+      a.session,
+      { purpose: 'SUBMISSION', activityId: first.id },
+      'entrega.pdf',
+    );
+    const attached = await upload(
+      ctx.admin,
+      { purpose: 'INPUT_PACKAGE', siteId, activityId: first.id },
+      'referencia.pdf',
+    );
+    const later = await upload(
+      ctx.admin,
+      { purpose: 'INPUT_PACKAGE', siteId, activityId: second.id },
+      'do-ppi.pdf',
+    );
+
+    // The next step is still waiting, and its executor already has both files.
+    const detail = (await b.me.get(`/activities/${second.id}`).expect(200)).body;
+    expect(detail.state).toBe('BLOCKED');
+    expect(
+      (detail.previousFiles as any[]).map((f) => [f.id, f.kind, f.activity.id]).sort(),
+    ).toEqual(
+      [
+        [delivered, 'SUBMISSION', first.id],
+        [attached, 'INPUT_PACKAGE', first.id],
+      ].sort(),
+    );
+    // Its own attachment stays in the task's list, not among the previous ones.
+    expect((detail.inputPackage as any[]).map((f) => f.id)).toEqual([later]);
+    for (const id of [delivered, attached]) await b.me.get(`/files/${id}/download`).expect(200);
+    // Download only: removing stays with the task's own executor.
+    await b.me.delete(`/files/${delivered}`).expect(404);
+
+    // Never backwards, and never to another site.
+    const own = (await a.me.get(`/activities/${first.id}`).expect(200)).body;
+    expect(own.previousFiles).toEqual([]);
+    await a.me.get(`/files/${later}/download`).expect(404);
+    for (const id of [delivered, attached])
+      await elsewhere.me.get(`/files/${id}/download`).expect(404);
+
+    // A deleted file disappears from the next steps too.
+    await admin.delete(`/files/${attached}`).expect(204);
+    const after = (await b.me.get(`/activities/${second.id}`).expect(200)).body;
+    expect((after.previousFiles as any[]).map((f) => f.id)).toEqual([delivered]);
+  });
+
   it('premises: only admin uploads PDFs; listed for admin and PMO; partner refused; removable', async () => {
     const project = await createProject(ctx);
     const admin = http(ctx.app, ctx.admin);
