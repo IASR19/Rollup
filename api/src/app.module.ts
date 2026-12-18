@@ -18,6 +18,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from './modules/auth/guards/permissions.guard';
 import { AuxDocsModule } from './modules/aux-docs/aux-docs.module';
+import { BoardModule } from './modules/board/board.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { ChatModule } from './modules/chat/chat.module';
 import { CronModule } from './modules/cron/cron.module';
@@ -77,6 +78,7 @@ import { UsersModule } from './modules/users/users.module';
     ChatModule,
     AiAdminModule,
     EmailSignalModule,
+    BoardModule,
     ActivitiesModule,
     IssuesModule,
   ],

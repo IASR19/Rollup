@@ -47,5 +47,11 @@ export function demoActivity(): ActivityCard {
     deliveryReleaseSource: null,
     actions: [],
     moves: [],
+    column: null,
+    columnLocked: false,
+    columnTargets: [],
+    pendency: null,
+    canOpenPendency: false,
+    canResolvePendency: false,
   };
 }

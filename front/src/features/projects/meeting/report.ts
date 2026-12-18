@@ -36,22 +36,23 @@ export interface MeetingData {
 }
 
 /** Where a document stands, in the words used in a meeting. "Não se aplica" is left out. */
-export type Phase = 'WAITING' | 'ON_HOLD' | 'TODO' | 'EXECUTING' | 'REVIEW' | 'TO_SEND' | 'CLIENT' | 'DONE';
+export type Phase = 'WAITING' | 'ON_HOLD' | 'TODO' | 'EXECUTING' | 'PENDING' | 'REVIEW' | 'TO_SEND' | 'CLIENT' | 'DONE';
 
-export const PHASES: Phase[] = ['WAITING', 'ON_HOLD', 'TODO', 'EXECUTING', 'REVIEW', 'TO_SEND', 'CLIENT', 'DONE'];
+export const PHASES: Phase[] = ['WAITING', 'ON_HOLD', 'TODO', 'EXECUTING', 'PENDING', 'REVIEW', 'TO_SEND', 'CLIENT', 'DONE'];
 
 export const PHASE_LABEL: Record<Phase, string> = {
   WAITING: 'Aguardando liberação',
   ON_HOLD: 'On hold',
   TODO: 'A fazer',
   EXECUTING: 'Em execução',
+  PENDING: 'Em pendência',
   REVIEW: 'Em revisão interna',
   TO_SEND: 'Aprovado, a enviar',
   CLIENT: 'Com o cliente',
   DONE: 'Concluído',
 };
 
-/** Released to us and not yet sent to the client: the work that depends on our team (set aside = On hold, out). */
+/** Released to us and not yet sent to the client: the work that depends on our team (set aside = On hold, or stopped by a pendency: out). */
 export const OUR_HANDS: Phase[] = ['TODO', 'EXECUTING', 'REVIEW', 'TO_SEND'];
 
 const PHASE_OF: Record<ActivityState, Phase | null> = {
@@ -59,6 +60,7 @@ const PHASE_OF: Record<ActivityState, Phase | null> = {
   ON_HOLD: 'ON_HOLD',
   TODO: 'TODO',
   IN_PROGRESS: 'EXECUTING',
+  PENDING: 'PENDING',
   DELIVERED: 'REVIEW',
   IN_REVIEW: 'REVIEW',
   APPROVED: 'TO_SEND',
@@ -81,6 +83,8 @@ export function progressLabel(a: Pick<MeetingActivity, 'state' | 'hasExecutor'>)
       return a.hasExecutor ? 'Atribuída, não iniciada' : 'Sem executor';
     case 'IN_PROGRESS':
       return 'Em execução';
+    case 'PENDING':
+      return 'Parada por uma pendência';
     case 'DELIVERED':
     case 'IN_REVIEW':
       return 'Em revisão interna';
@@ -121,7 +125,7 @@ export interface MeetingFilters {
 }
 
 type Counts = Record<Phase, number>;
-const emptyCounts = (): Counts => ({ WAITING: 0, ON_HOLD: 0, TODO: 0, EXECUTING: 0, REVIEW: 0, TO_SEND: 0, CLIENT: 0, DONE: 0 });
+const emptyCounts = (): Counts => ({ WAITING: 0, ON_HOLD: 0, TODO: 0, EXECUTING: 0, PENDING: 0, REVIEW: 0, TO_SEND: 0, CLIENT: 0, DONE: 0 });
 
 export interface StepRow {
   id: string;

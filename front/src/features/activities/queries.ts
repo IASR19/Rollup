@@ -1,9 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import type { ColumnValues } from '@/features/board/types';
 import type { ActivityState } from '@/features/projects/types';
 import { api } from '@/shared/api/client';
 
-import type { ActivityDetail, ActivityList, ActivitySummary, TransitionAction } from './types';
+import type { ActivityDetail, ActivityList, ActivitySummary, PendencyOwner, TransitionAction } from './types';
 
 export const activityKeys = {
   all: ['activities'] as const,
@@ -52,22 +53,51 @@ export interface TransitionInput {
   nextPartnerId?: string;
 }
 
-/** Applies a transition; every activity list and the site views are refreshed afterwards. */
-/** Board: the admin moves a card to a later column in the executor's place (the executor gets an e-mail). */
-export function useMoveActivity() {
+/** Every activity list and the site views change with a task. */
+function refreshTasks(qc: QueryClient) {
+  return Promise.all([qc.invalidateQueries({ queryKey: activityKeys.all }), qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: ['site'] })]);
+}
+
+/** One call that changes a task and answers with it. */
+function useTaskChange<T extends { id: string }>(call: (input: T) => Promise<ActivityDetail>) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...body }: { id: string; to: ActivityState; expectedState: ActivityState; nextPartnerId?: string }) =>
-      api.post<ActivityDetail>(`/activities/${id}/move`, body),
+    mutationFn: call,
     onSuccess: (res) => {
       qc.setQueryData(activityKeys.detail(res.id), res);
     },
-    onSettled: async () => {
-      await Promise.all([qc.invalidateQueries({ queryKey: activityKeys.all }), qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: ['site'] })]);
-    },
+    onSettled: () => refreshTasks(qc),
   });
 }
 
+/** Puts the card in a created column of its step, or takes it out (`columnId` null). */
+export const useSetColumn = () =>
+  useTaskChange(({ id, ...body }: { id: string; columnId: string | null; expectedState: ActivityState; values?: ColumnValues }) =>
+    api.put<ActivityDetail>(`/activities/${id}/column`, body),
+  );
+
+export interface OpenPendencyInput {
+  id: string;
+  expectedState: ActivityState;
+  title: string;
+  description: string | null;
+  raisedOn: string;
+  reportedTo: string;
+  owner: PendencyOwner;
+}
+
+export const useOpenPendency = () => useTaskChange(({ id, ...body }: OpenPendencyInput) => api.post<ActivityDetail>(`/activities/${id}/pendency`, body));
+
+export const useResolvePendency = () =>
+  useTaskChange(({ id, ...body }: { id: string; solvedBy: string; solvedOn: string; resolution: string }) => api.post<ActivityDetail>(`/activities/${id}/pendency/resolve`, body));
+
+/** Board: the admin moves a card to a later column in the executor's place (the executor gets an e-mail). */
+export const useMoveActivity = () =>
+  useTaskChange(({ id, ...body }: { id: string; to: ActivityState; expectedState: ActivityState; nextPartnerId?: string; columnId?: string; values?: ColumnValues }) =>
+    api.post<ActivityDetail>(`/activities/${id}/move`, body),
+  );
+
+/** Applies a transition; every activity list and the site views are refreshed afterwards. */
 export function useTransition() {
   const qc = useQueryClient();
   return useMutation({
@@ -75,8 +105,6 @@ export function useTransition() {
     onSuccess: (res) => {
       qc.setQueryData(activityKeys.detail(res.activity.id), res.activity);
     },
-    onSettled: async () => {
-      await Promise.all([qc.invalidateQueries({ queryKey: activityKeys.all }), qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: ['site'] })]);
-    },
+    onSettled: () => refreshTasks(qc),
   });
 }

@@ -321,7 +321,8 @@ export class SitesService {
          FROM activity_events e
          LEFT JOIN users u ON u.id = e.created_by
          LEFT JOIN rejection_categories rc ON rc.id = e.rejection_category_id
-        WHERE e.site_id = $1
+        -- Created columns of the board have their own audience: told on the task page only.
+        WHERE e.site_id = $1 AND e.kind <> 'COLUMN'
         ORDER BY e.created_at DESC
         LIMIT 200`,
       [id],
@@ -561,7 +562,8 @@ export class SitesService {
                 SET available_at = NULL, sla_due_date = NULL,
                     -- a planned date that only mirrored the SLA is recomputed with the new clock
                     planned_date = CASE WHEN planned_date = sla_due_date THEN NULL ELSE planned_date END
-              WHERE site_id = ANY($1) AND state = 'TODO' AND deleted_at IS NULL`,
+              WHERE site_id = ANY($1) AND deleted_at IS NULL
+                AND (state = 'TODO' OR (state = 'PENDING' AND started_at IS NULL))`,
             [siteIds],
           );
           await this.sync.refreshStages(manager, siteIds);

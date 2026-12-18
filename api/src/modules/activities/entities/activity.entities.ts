@@ -1,6 +1,7 @@
 import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 
 import { BaseEntity, ImmutableEntity } from '../../../common/entities/base.entity';
+import { BoardColumn } from '../../board/entities/board.entities';
 import { DeliverableType } from '../../catalog/entities/catalog.entities';
 import { Partner } from '../../partners/entities/partner.entity';
 import { ActivityState, ReworkSource } from '../../pipeline/pipeline.rules';
@@ -20,6 +21,7 @@ import { Site } from '../../sites/entities/site.entity';
 @Index('IDX_activities_partner_state', ['partnerId', 'state'])
 @Index('IDX_activities_project_type', ['projectId', 'deliverableTypeId'])
 @Index('IDX_activities_site', ['siteId'])
+@Index('IDX_activities_board_column', ['boardColumnId'])
 @Check('CHK_activities_revision', 'revision >= 0')
 export class Activity extends BaseEntity {
   @Column({ name: 'project_id', type: 'uuid' })
@@ -131,6 +133,17 @@ export class Activity extends BaseEntity {
 
   @Column({ name: 'client_approved_at', type: 'timestamptz', nullable: true })
   clientApprovedAt: Date | null;
+
+  /**
+   * Created column of the board it is shown in (null = the column of its state). Counts only while
+   * `state` is the column's base state; cleared when the state changes, kept through a pendency.
+   */
+  @Column({ name: 'board_column_id', type: 'uuid', nullable: true })
+  boardColumnId: string | null;
+
+  @ManyToOne(() => BoardColumn, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'board_column_id' })
+  boardColumn?: BoardColumn | null;
 }
 
 export enum ActivityEventKind {
@@ -142,6 +155,8 @@ export enum ActivityEventKind {
   RELEASE = 'RELEASE',
   /** Step marked as already completed / not applicable / back in the flow. */
   FLOW = 'FLOW',
+  /** Moved in or out of a created column of the board (the state stays). */
+  COLUMN = 'COLUMN',
 }
 
 /** Append-only history of an activity (who, when, what, why). */

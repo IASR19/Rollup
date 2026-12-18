@@ -50,6 +50,7 @@ const sheetBuilders: Record<SectionKey, { name: string; build: (r: MeetingReport
         ['   Sem executor (a fazer)', r.withoutExecutor],
         ['Aguardando liberação (etapa anterior)', r.counts.WAITING],
         ['On hold', r.counts.ON_HOLD],
+        ['Em pendência (parados)', r.counts.PENDING],
         ['Atrasados', r.overdue],
         [`Vencem nesta semana (${r.week})`, r.dueThisWeek],
       ],

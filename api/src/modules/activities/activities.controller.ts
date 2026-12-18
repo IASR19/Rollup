@@ -27,6 +27,9 @@ import {
   FlowDto,
   ForecastDto,
   MoveActivityDto,
+  OpenPendencyDto,
+  ResolvePendencyDto,
+  SetColumnDto,
   TransitionDto,
   UpdateActivityDto,
 } from './dto/activity.dto';
@@ -128,6 +131,43 @@ export class ActivitiesController {
     @CurrentUser() user: ClsUser,
   ) {
     return this.activities.move(id, dto, user);
+  }
+
+  /**
+   * Puts the card in a created column of its step, or takes it out. Open to every role because the
+   * column itself says who may (decision I126); nobody is included by default.
+   */
+  @Put(':id/column')
+  @RequirePermissions(Permission.ASSIGNED_WORK, Permission.OVERSIGHT_READ)
+  setColumn(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetColumnDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.activities.setColumn(id, dto, user);
+  }
+
+  /** Stops the task until the problem is solved (executors: their own tasks only). */
+  @Post(':id/pendency')
+  @HttpCode(200)
+  @RequirePermissions(Permission.ASSIGNED_WORK)
+  openPendency(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: OpenPendencyDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.activities.openPendency(id, dto, user);
+  }
+
+  @Post(':id/pendency/resolve')
+  @HttpCode(200)
+  @RequireAdmin()
+  resolvePendency(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ResolvePendencyDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.activities.resolvePendency(id, dto, user);
   }
 
   /** Releases the delivery before the previous step is approved (parallel work). */

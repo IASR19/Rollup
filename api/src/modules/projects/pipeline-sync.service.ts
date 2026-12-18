@@ -83,6 +83,7 @@ export class PipelineSyncService {
          UPDATE activities a
             SET state = CASE WHEN a.delivery_released_at IS NULL THEN 'BLOCKED'
                              WHEN o.old_state = 'ON_HOLD' THEN 'ON_HOLD' ELSE 'TODO' END::activity_state,
+                board_column_id = NULL,
                 available_at = CASE WHEN a.delivery_released_at IS NULL THEN NULL ELSE a.available_at END,
                 sla_due_date = CASE WHEN a.delivery_released_at IS NULL THEN NULL ELSE a.sla_due_date END,
                 planned_date = CASE WHEN a.delivery_released_at IS NULL AND a.planned_date = a.sla_due_date THEN NULL

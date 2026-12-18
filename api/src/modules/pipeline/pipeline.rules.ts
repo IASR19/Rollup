@@ -19,6 +19,10 @@
  *
  * A released step the admin does not want done yet (out of the week's goal) waits in On hold: the
  * executor sees it but cannot start it, and no deadline runs until the admin puts it in A fazer.
+ *
+ * A step in A fazer or Em execução that something is blocking goes to Pendência: nobody starts or
+ * delivers it and its deadline is paused until an admin registers how it was solved. Then it goes
+ * back to where it was (activity-pendency.service.ts), so it is neither an action nor a board move.
  */
 
 export enum ActivityState {
@@ -27,6 +31,8 @@ export enum ActivityState {
   ON_HOLD = 'ON_HOLD',
   TODO = 'TODO',
   IN_PROGRESS = 'IN_PROGRESS',
+  /** Stopped by a pendency (an open row of `issues`), with the deadline paused. */
+  PENDING = 'PENDING',
   DELIVERED = 'DELIVERED',
   IN_REVIEW = 'IN_REVIEW',
   APPROVED = 'APPROVED',
@@ -43,6 +49,7 @@ export const STATE_ORDER: ActivityState[] = [
   ActivityState.ON_HOLD,
   ActivityState.TODO,
   ActivityState.IN_PROGRESS,
+  ActivityState.PENDING,
   ActivityState.DELIVERED,
   ActivityState.IN_REVIEW,
   ActivityState.APPROVED,
@@ -57,6 +64,7 @@ export const STATE_LABEL: Record<ActivityState, string> = {
   ON_HOLD: 'On hold',
   TODO: 'A fazer',
   IN_PROGRESS: 'Em execução',
+  PENDING: 'Pendência',
   DELIVERED: 'Entregue pelo executor',
   IN_REVIEW: 'Em revisão interna',
   APPROVED: 'Aprovado internamente',
@@ -84,11 +92,18 @@ export const OPEN_STATES: ActivityState[] = [
   ActivityState.ON_HOLD,
   ActivityState.TODO,
   ActivityState.IN_PROGRESS,
+  ActivityState.PENDING,
 ];
 
-/** A step can leave the flow (or be marked done before Rollup) only while nothing was delivered. */
+/** Where a pendency can stop a step, and where the step goes back to. */
+export const PAUSABLE_STATES: ActivityState[] = [ActivityState.TODO, ActivityState.IN_PROGRESS];
+
+/**
+ * A step can leave the flow (or be marked done before Rollup) only while nothing was delivered and
+ * no pendency is open on it.
+ */
 export const FLOW_EDITABLE_STATES: ActivityState[] = [
-  ...OPEN_STATES,
+  ...OPEN_STATES.filter((s) => s !== ActivityState.PENDING),
   ActivityState.PRE_COMPLETED,
   ActivityState.NOT_APPLICABLE,
 ];
@@ -387,6 +402,7 @@ export const BOARD_LABEL: Record<ActivityState, string> = {
   ON_HOLD: 'On hold',
   TODO: 'A fazer',
   IN_PROGRESS: 'Em andamento',
+  PENDING: 'Pendência',
   DELIVERED: 'Entregue',
   IN_REVIEW: 'Em revisão',
   APPROVED: 'Aprovado',

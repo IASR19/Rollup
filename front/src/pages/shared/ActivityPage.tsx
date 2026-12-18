@@ -1,6 +1,6 @@
 import { Box, Button, Tooltip } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarClock, Pencil, Unlock } from 'lucide-react';
+import { ArrowLeft, CalendarClock, OctagonPause, Pencil, Unlock } from 'lucide-react';
 import { useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router-dom';
 
@@ -10,16 +10,18 @@ import { AiReviewPanel } from '@/features/ai-review/AiReviewPanel';
 import { aiReviewBlockMessage, aiReviewBlocksDelivery } from '@/features/ai-review/format';
 import { FileList, UploadBox } from '@/features/activities/FileList';
 import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
-import { activityKeys, useActivity } from '@/features/activities/queries';
+import { OpenPendencyDialog, PendencyList, ResolvePendencyDialog } from '@/features/activities/PendencyDialogs';
+import { activityKeys, useActivity, useSetColumn } from '@/features/activities/queries';
 import { PreviousFiles } from '@/features/activities/PreviousFiles';
 import { SiteTimeline } from '@/features/activities/SiteTimeline';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { EmailSignalButton } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityDetail, type ActivityHistoryItem, type FileItem, type TransitionAction } from '@/features/activities/types';
+import { ColumnEntryDialog } from '@/features/board/ColumnEntryDialog';
 import { useLookups } from '@/features/projects/queries';
 import { ScopeDetail } from '@/features/projects/ScopeDetail';
 import { FLOW_LABEL, type FlowStatus, flowStatusOf, OPEN_STATES, revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
-import { formatDateTime, formatDay } from '@/lib/format';
+import { formatDateTime, formatDay, plural } from '@/lib/format';
 import { api, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { SelectInput, TextInput } from '@/shared/ui/Fields';
@@ -29,9 +31,32 @@ import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
 import { tokens } from '@/theme/tokens';
 
+/** "Entrou em X" (with what was filled in) or "Saiu de X". */
+function describeColumn(data: ActivityHistoryItem['data']): string {
+  const {
+    from,
+    to,
+    values = [],
+  } = (data ?? {}) as {
+    from?: { title: string } | null;
+    to?: { title: string } | null;
+    values?: { label: string; type: string; value: string | boolean }[];
+  };
+  if (!to) return `Saiu da coluna "${from?.title ?? ''}" do quadro`;
+  const filled = values.map((v) => `${v.label}: ${typeof v.value === 'boolean' ? (v.value ? 'sim' : 'não') : v.type === 'DATE' ? formatDay(v.value) : v.value}`);
+  return [`Entrou na coluna "${to.title}" do quadro`, ...filled].join(' · ');
+}
+
 function describe(e: ActivityHistoryItem): string {
   switch (e.kind) {
+    case 'COLUMN':
+      return describeColumn(e.data);
     case 'STATE':
+      if (e.action === 'PEND') return 'Entrou em Pendência: prazo pausado';
+      if (e.action === 'UNPEND') {
+        const days = Number(e.data?.businessDays ?? 0);
+        return `Pendência resolvida: voltou para ${e.toState ? STATE_LABEL[e.toState] : '—'}${days ? `, com ${plural(days, 'dia útil somado', 'dias úteis somados')} ao prazo` : ', sem mudar o prazo'}`;
+      }
       if (e.action === 'AUTO') return e.toState === 'TODO' ? 'Pronta para entrega' : 'Voltou a aguardar a etapa anterior';
       if (e.action === 'REJECT') return `Reprovado na revisão interna (${revisionLabel(e.revision)})`;
       if (e.action === 'CLIENT_RETURN') return `Devolvido pelo cliente (${revisionLabel(e.revision)})`;
@@ -256,7 +281,8 @@ function FlowPanel({ activity }: { activity: ActivityDetail }) {
     onSuccess: (res) => done(res, 'Fluxo do site atualizado.'),
     onError: (e) => toast(errorMessage(e), 'error'),
   });
-  const editable = !activity.lastDeliveredAt && [...OPEN_STATES, 'PRE_COMPLETED', 'NOT_APPLICABLE'].includes(activity.state);
+  const pending = activity.state === 'PENDING';
+  const editable = !pending && !activity.lastDeliveredAt && [...OPEN_STATES, 'PRE_COMPLETED', 'NOT_APPLICABLE'].includes(activity.state);
   const releasable = !activity.deliveryReleased && !activity.awaitsClient && OPEN_STATES.includes(activity.state);
   return (
     <Panel>
@@ -287,10 +313,53 @@ function FlowPanel({ activity }: { activity: ActivityDetail }) {
           value={flowStatusOf(activity.state)}
           onValueChange={(v) => flow.mutate(v as FlowStatus)}
           disabled={!editable || flow.isPending}
-          help={editable ? undefined : 'Depois de uma entrega a etapa não sai mais do fluxo.'}
+          help={editable ? undefined : pending ? 'Resolva a pendência antes de mudar o fluxo.' : 'Depois de uma entrega a etapa não sai mais do fluxo.'}
           options={(Object.keys(FLOW_LABEL) as FlowStatus[]).map((k) => ({ value: k, label: FLOW_LABEL[k] }))}
         />
       </PanelBody>
+    </Panel>
+  );
+}
+
+/** Where the task is shown on the board, for whoever may put it in (or take it out of) a created column. */
+function ColumnPanel({ activity }: { activity: ActivityDetail }) {
+  const toast = useToast();
+  const setColumn = useSetColumn();
+  const [key, setKey] = useState('');
+  const [asking, setAsking] = useState(false);
+  const option = activity.columnOptions.find((o) => o.key === key);
+  const submit = () => {
+    if (!option) return;
+    if (option.fields.length || option.missing) {
+      setAsking(true);
+      return;
+    }
+    setColumn.mutate(
+      { id: activity.id, columnId: option.key === activity.state ? null : option.key, expectedState: activity.state },
+      { onSuccess: () => toast(`Movida para "${option.title}".`), onError: (e) => toast(errorMessage(e), 'error') },
+    );
+  };
+  return (
+    <Panel>
+      <PanelHead title="Coluna no quadro" />
+      <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+        <Box sx={{ fontSize: 14, fontWeight: 700, color: tokens.ink }}>{activity.column?.title ?? STATE_LABEL[activity.state]}</Box>
+        <SelectInput
+          label="Mover para"
+          value={option ? key : ''}
+          onValueChange={setKey}
+          placeholder="Escolha a coluna"
+          options={activity.columnOptions.map((o) => ({ value: o.key, label: o.title }))}
+        />
+        <Box>
+          <Button size="small" variant="cta" disabled={!option || setColumn.isPending} onClick={submit}>
+            Mover
+          </Button>
+        </Box>
+      </PanelBody>
+      {asking && option && (
+        <ColumnEntryDialog card={activity} column={{ id: option.key, title: option.title, fields: option.fields }} missing={option.missing} onClose={() => setAsking(false)} />
+      )}
     </Panel>
   );
 }
@@ -310,7 +379,7 @@ export default function ActivityPage() {
   const ownPartner = user?.partner?.id;
   const query = useActivity(activityId);
   const [action, setAction] = useState<TransitionAction | null>(null);
-  const [editing, setEditing] = useState<'forecast' | 'planning' | null>(null);
+  const [editing, setEditing] = useState<'forecast' | 'planning' | 'openPendency' | 'resolvePendency' | null>(null);
 
   if (query.isPending) return <LoadingBlock />;
   if (query.isError) return <ErrorBlock error={query.error} onRetry={() => query.refetch()} />;
@@ -344,39 +413,52 @@ export default function ActivityPage() {
           <Box component="span" sx={{ display: 'inline-flex', gap: 1.25, alignItems: 'center', flexWrap: 'wrap' }}>
             {a.site.siteCode} · {a.deliverable.name}
             <StatusChip label={STATE_LABEL[a.state]} tone={STATE_TONE[a.state]} />
+            {a.column && <StatusChip label={a.column.title} tone="lime" />}
             <StatusChip label={revisionLabel(a.revision)} tone="neutral" />
             {a.reworkSource && a.state !== 'APPROVED' && <StatusChip label={a.reworkSource === 'CLIENT' ? 'Devolvido pelo cliente' : 'Reprovado'} tone="red" />}
             {a.overdue && <StatusChip label="Atrasado" tone="red" />}
           </Box>
         }
         subtitle={[a.site.name, a.site.city ? `${a.site.city}/${a.site.uf}` : a.site.uf, seesAll ? (a.partner?.name ?? 'Sem executor') : null].filter(Boolean).join(' — ')}
-        actions={a.actions.map((act) => {
-          const needsFile = act === 'DELIVER' && !a.hasSubmission;
-          const needsReview = act === 'DELIVER' && aiReviewBlocksDelivery(a.aiReview);
-          const button = (
-            <Button
-              key={act}
-              variant={act === 'REJECT' || act === 'CLIENT_RETURN' || act === 'RECALL' ? 'outline' : 'cta'}
-              disabled={needsFile || needsReview}
-              onClick={() => setAction(act)}
-              sx={act === 'REJECT' || act === 'CLIENT_RETURN' ? { color: tokens.danger } : undefined}
-            >
-              {ACTION_LABEL[act]}
+        actions={[
+          ...a.actions.map((act) => {
+            const needsFile = act === 'DELIVER' && !a.hasSubmission;
+            const needsReview = act === 'DELIVER' && aiReviewBlocksDelivery(a.aiReview);
+            const button = (
+              <Button
+                key={act}
+                variant={act === 'REJECT' || act === 'CLIENT_RETURN' || act === 'RECALL' ? 'outline' : 'cta'}
+                disabled={needsFile || needsReview}
+                onClick={() => setAction(act)}
+                sx={act === 'REJECT' || act === 'CLIENT_RETURN' ? { color: tokens.danger } : undefined}
+              >
+                {ACTION_LABEL[act]}
+              </Button>
+            );
+            const blocked = needsReview
+              ? aiReviewBlockMessage(a.aiReview.status, a.aiReview.errorCode, a.aiReview.stale)
+              : needsFile
+                ? `Envie o arquivo da ${revisionLabel(a.revision)} para entregar.`
+                : null;
+            return blocked ? (
+              <Tooltip key={act} title={blocked}>
+                <span>{button}</span>
+              </Tooltip>
+            ) : (
+              button
+            );
+          }),
+          a.canOpenPendency && (
+            <Button key="open-pendency" variant="outline" startIcon={<OctagonPause size={15} />} onClick={() => setEditing('openPendency')}>
+              Levantar pendência
             </Button>
-          );
-          const blocked = needsReview
-            ? aiReviewBlockMessage(a.aiReview.status, a.aiReview.errorCode, a.aiReview.stale)
-            : needsFile
-              ? `Envie o arquivo da ${revisionLabel(a.revision)} para entregar.`
-              : null;
-          return blocked ? (
-            <Tooltip key={act} title={blocked}>
-              <span>{button}</span>
-            </Tooltip>
-          ) : (
-            button
-          );
-        })}
+          ),
+          a.canResolvePendency && (
+            <Button key="resolve-pendency" variant="cta" onClick={() => setEditing('resolvePendency')}>
+              Resolver pendência
+            </Button>
+          ),
+        ]}
       />
 
       <Panel sx={{ mb: 2.5 }}>
@@ -398,6 +480,18 @@ export default function ActivityPage() {
 
       <TwoCol ratio="1.5fr .8fr">
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
+          {a.pendency && (
+            <Note tone="red">
+              Tarefa parada por uma pendência: <strong>{a.pendency.title}</strong>. O prazo está pausado
+              {a.pendency.dueDateIfSolvedToday && ` (se for resolvida hoje, fica em ${formatDay(a.pendency.dueDateIfSolvedToday)})`}.
+              {!a.canResolvePendency && ' A equipe Rollup avisa quando ela puder continuar.'}
+            </Note>
+          )}
+          {a.columnLocked && (
+            <Note tone="yellow">
+              {a.column ? `A tarefa está na coluna "${a.column.title}" do quadro` : 'A equipe Rollup separou esta tarefa no quadro'}: só quem foi autorizado pode movê-la agora.
+            </Note>
+          )}
           {a.awaitsClient && OPEN_STATES.includes(a.state) && (
             <Note tone="yellow">
               Esta etapa aguarda a aprovação do cliente em {a.blockedBy ?? 'a etapa anterior'} deste site.{' '}
@@ -456,6 +550,14 @@ export default function ActivityPage() {
               ))}
             </PanelBody>
           </Panel>
+          {a.pendencies.length > 0 && (
+            <Panel>
+              <PanelHead title="Pendências" subtitle="O que parou esta tarefa, e como foi resolvido." />
+              <PanelBody>
+                <PendencyList items={a.pendencies} />
+              </PanelBody>
+            </Panel>
+          )}
           <AiReviewPanel activity={a} isOwnTask={isOwnTask} canEdit={canEdit} />
           {(a.site.scope || a.site.scopeDetail) && (
             <Panel>
@@ -542,12 +644,15 @@ export default function ActivityPage() {
               {a.lastDeliveredAt && <Between label="Última entrega" value={formatDateTime(a.lastDeliveredAt)} strong={false} />}
             </PanelBody>
           </Panel>
+          {a.columnOptions.length > 0 && <ColumnPanel activity={a} />}
           {canEdit && <FlowPanel activity={a} />}
         </Box>
       </TwoCol>
 
       {action && <TransitionDialog activity={a} action={action} categories={a.rejectionCategories} onClose={() => setAction(null)} />}
       {editing === 'forecast' && <ForecastDialog activity={a} onClose={() => setEditing(null)} />}
+      {editing === 'openPendency' && <OpenPendencyDialog card={a} onClose={() => setEditing(null)} />}
+      {editing === 'resolvePendency' && <ResolvePendencyDialog card={a} onClose={() => setEditing(null)} />}
       {editing === 'planning' && <PlanningDialog activity={a} onClose={() => setEditing(null)} />}
     </>
   );

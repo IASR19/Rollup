@@ -74,7 +74,7 @@ export const TOURS: Record<Role, TourSegment[]> = {
         {
           target: 'board-columns',
           title: 'Arraste para avançar',
-          body: 'Cada coluna é uma situação da tarefa. Arraste o cartão para a próxima: só as colunas permitidas aceitam, e reprovar pede categoria e motivo. Clique no cartão para abrir a tarefa.',
+          body: 'Cada coluna é uma situação da tarefa. Arraste o cartão para a próxima: só as colunas permitidas aceitam, e reprovar pede categoria e motivo. Tarefa parada por um problema vai para Pendência, com o prazo pausado. Clique no cartão para abrir a tarefa.',
         },
         {
           target: 'board-select',

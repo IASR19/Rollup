@@ -1,10 +1,13 @@
 import {
+  type CollisionDetection,
   DndContext,
   type DragEndEvent,
   DragOverlay,
   type DragStartEvent,
   KeyboardSensor,
   PointerSensor,
+  pointerWithin,
+  rectIntersection,
   TouchSensor,
   useDraggable,
   useDroppable,
@@ -12,21 +15,27 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import { Box, Button, InputAdornment, OutlinedInput } from '@mui/material';
-import { CalendarClock, Check, FileText, Search, Trash2, UserPlus, X } from 'lucide-react';
+import { CalendarClock, Check, FileText, Lock, Search, Settings2, Trash2, UserPlus, X } from 'lucide-react';
 import { memo, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { useArea } from '@/context/area';
-import { activityKeys, useBoard, useTransition } from '@/features/activities/queries';
+import { activityKeys, useBoard, useSetColumn, useTransition } from '@/features/activities/queries';
 import { MoveDialog } from '@/features/activities/MoveDialog';
+import { OpenPendencyDialog, ResolvePendencyDialog } from '@/features/activities/PendencyDialogs';
 import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { ClientReportButton } from '@/features/email-signal/ClientReportDialog';
 import { AssignedNote } from '@/features/email-signal/EmailSignalDialog';
-import { ACTION_LABEL, type ActivityCard, actionForMove, NEEDS_REASON, targetState, type TransitionAction } from '@/features/activities/types';
+import { ACTION_LABEL, type ActivityCard, NEEDS_REASON, type TransitionAction } from '@/features/activities/types';
+import { BoardConfigDialog } from '@/features/board/BoardConfigDialog';
+import { ColumnEntryDialog } from '@/features/board/ColumnEntryDialog';
+import { columnKeyOf, dropOn, missingFor } from '@/features/board/drop';
+import { useBoardColumns } from '@/features/board/queries';
+import type { BoardColumnView } from '@/features/board/types';
 import { useLookups, useProject } from '@/features/projects/queries';
-import { type ActivityState, OPEN_STATES, revisionLabel, STATE_LABEL, STATE_ORDER, STATE_TONE } from '@/features/projects/types';
+import { type ActivityState, OPEN_STATES, revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
 import { formatDay, formatInt } from '@/lib/format';
 import { api, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
@@ -42,6 +51,9 @@ import { chipTones, noteTones, tokens } from '@/theme/tokens';
 const COLUMN_PAGE = 60;
 const FILTERS = ['projectDeliverableId', 'partnerId', 'search', 'overdue'] as const;
 
+/** The column under the pointer, not the one the card covers most: neighbours are easy to mix up. Keyboard drags have no pointer. */
+const underPointer: CollisionDetection = (args) => (args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args));
+
 const SMALL_CHIP = { fontSize: 10.5, py: '1px', px: '5px' };
 
 /**
@@ -56,6 +68,8 @@ const CardBody = memo(function CardBody({ card, dragging = false }: { card: Acti
   const parallel = card.state === 'IN_PROGRESS' && !card.deliveryReleased;
   const waitsClient = card.state === 'BLOCKED' && card.awaitsClient;
   const kind = card.site.kind?.toUpperCase();
+  // Stopped by a pendency: the date shown is the one it will have if solved today.
+  const due = card.pendency ? card.pendency.dueDateIfSolvedToday : card.dueDate;
   return (
     <Box
       sx={{
@@ -86,6 +100,23 @@ const CardBody = memo(function CardBody({ card, dragging = false }: { card: Acti
       >
         {card.deliverable.name} · {place}
       </Box>
+      {card.pendency && (
+        <Box
+          title={card.pendency.title}
+          sx={{
+            mt: 0.75,
+            fontSize: 12,
+            color: tokens.danger,
+            overflowWrap: 'anywhere',
+            display: '-webkit-box',
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
+          }}
+        >
+          {card.pendency.title}
+        </Box>
+      )}
       {(kind || card.site.coverage || reworked || noPackage || parallel || waitsClient) && (
         <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.75 }}>
           {kind && <StatusChip label={kind} tone={kind === 'SN' ? 'blue' : 'lime'} sx={SMALL_CHIP} />}
@@ -102,10 +133,15 @@ const CardBody = memo(function CardBody({ card, dragging = false }: { card: Acti
         </Box>
         <Box sx={{ fontSize: 12, fontWeight: 600, color: tokens.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{card.site.siteCode}</Box>
         {card.revision > 0 && <Box sx={{ fontSize: 11, fontWeight: 700, color: tokens.subtle, flexShrink: 0 }}>{revisionLabel(card.revision)}</Box>}
+        {card.columnLocked && (
+          <Box title="Só quem foi autorizado nesta coluna move a tarefa" aria-label="Travada nesta coluna" role="img" sx={{ color: tokens.subtle, display: 'flex', flexShrink: 0 }}>
+            <Lock size={13} />
+          </Box>
+        )}
         <Box sx={{ flex: 1 }} />
-        {card.dueDate && (
+        {due && (
           <Box
-            title={card.overdue ? 'Atrasado' : 'Prazo'}
+            title={card.pendency ? 'Prazo pausado: data se a pendência for resolvida hoje' : card.overdue ? 'Atrasado' : 'Prazo'}
             sx={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -118,7 +154,7 @@ const CardBody = memo(function CardBody({ card, dragging = false }: { card: Acti
             }}
           >
             <CalendarClock size={13} aria-hidden />
-            {formatDay(card.dueDate)}
+            {formatDay(due)}
           </Box>
         )}
         <PersonAvatar name={card.partner?.name} />
@@ -147,7 +183,7 @@ function DraggableCard({ card, onOpen }: { card: ActivityCard; onOpen: (c: Activ
   );
 }
 
-/** Read-only (PMO): the card only opens the task; nothing to drag. */
+/** Read-only (PMO): the card only opens the task, unless a created column lets them move it. */
 function OpenCard({ card, onOpen }: { card: ActivityCard; onOpen: (c: ActivityCard) => void }) {
   return (
     <Box
@@ -221,7 +257,7 @@ function SelectableCard({ card, selected, onToggle }: { card: ActivityCard; sele
 }
 
 function Column({
-  state,
+  column,
   cards,
   allowed,
   dragging,
@@ -231,7 +267,7 @@ function Column({
   readOnly,
   action,
 }: {
-  state: ActivityState;
+  column: BoardColumnView;
   cards: ActivityCard[];
   allowed: boolean;
   dragging: boolean;
@@ -239,18 +275,18 @@ function Column({
   /** Set while selecting cards to assign. */
   selection: Set<string> | null;
   onToggle: (c: ActivityCard) => void;
-  /** PMO: cards open the task and are never dragged. */
+  /** PMO: cards open the task; only those a created column lets them move are dragged. */
   readOnly: boolean;
   /** A tool on the column header (the daily report on "Enviado ao cliente"). */
   action?: ReactNode;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: state, disabled: !allowed });
+  const { setNodeRef, isOver } = useDroppable({ id: column.key, disabled: !allowed });
   const [shown, setShown] = useState(COLUMN_PAGE);
   return (
     <Box
       ref={setNodeRef}
       component="section"
-      aria-label={`${STATE_LABEL[state]}: ${cards.length}`}
+      aria-label={`${column.title}: ${cards.length}`}
       sx={{
         width: 272,
         flexShrink: 0,
@@ -266,7 +302,12 @@ function Column({
       }}
     >
       <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, px: 1.5, pt: 1.5, pb: 1 }}>
-        <Box sx={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: tokens.muted }}>{STATE_LABEL[state]}</Box>
+        <Box
+          title={column.custom ? `Tarefas na etapa ${STATE_LABEL[column.baseState]}` : undefined}
+          sx={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: tokens.muted, overflowWrap: 'anywhere' }}
+        >
+          {column.title}
+        </Box>
         <Box sx={{ fontSize: 12, fontWeight: 600, color: tokens.subtle, fontVariantNumeric: 'tabular-nums' }}>{formatInt(cards.length)}</Box>
         {action && <Box sx={{ ml: 'auto', alignSelf: 'center' }}>{action}</Box>}
       </Box>
@@ -276,7 +317,7 @@ function Column({
           .map((c) =>
             selection ? (
               <SelectableCard key={c.id} card={c} selected={selection.has(c.id)} onToggle={onToggle} />
-            ) : readOnly ? (
+            ) : readOnly && !c.columnTargets.length ? (
               <OpenCard key={c.id} card={c} onOpen={onOpen} />
             ) : (
               <DraggableCard key={c.id} card={c} onOpen={onOpen} />
@@ -307,7 +348,12 @@ export default function BoardPage() {
   const [dragged, setDragged] = useState<ActivityCard | null>(null);
   const [pending, setPending] = useState<{ card: ActivityCard; action: TransitionAction } | null>(null);
   // Admin moving a card in the executor's place (the executor forgot to).
-  const [moving, setMoving] = useState<{ card: ActivityCard; to: ActivityState } | null>(null);
+  const [moving, setMoving] = useState<{ card: ActivityCard; to: ActivityState; column?: BoardColumnView } | null>(null);
+  // Entering a created column that asks for something; opening and solving a pendency.
+  const [entering, setEntering] = useState<{ card: ActivityCard; column: BoardColumnView } | null>(null);
+  const [pendency, setPendency] = useState<{ card: ActivityCard; open: boolean } | null>(null);
+  const [configuring, setConfiguring] = useState(false);
+  const setColumn = useSetColumn();
   // Assignment by selection (tasks first, people later): null = not selecting.
   const [selection, setSelection] = useState<Set<string> | null>(null);
   const [assignTo, setAssignTo] = useState('');
@@ -379,14 +425,18 @@ export default function BoardPage() {
   }, [params, projectId]);
   const board = useBoard(query, Boolean(projectId));
 
-  const columns = useMemo(() => {
-    const map = new Map<ActivityState, ActivityCard[]>(STATE_ORDER.map((s) => [s, []]));
-    // Steps outside the site's flow (already done / not applicable) are not on the board.
-    for (const c of board.data?.items ?? []) map.get(c.state)?.push(c);
-    return map;
-  }, [board.data]);
+  const layout = useBoardColumns(projectId);
+  const columns = useMemo(() => layout.data?.columns ?? [], [layout.data]);
 
-  const allowedTargets = useMemo(() => new Set(dragged ? [...dragged.actions.map(targetState), ...dragged.moves] : []), [dragged]);
+  const cardsOf = useMemo(() => {
+    const map = new Map<string, ActivityCard[]>(columns.map((c) => [c.key, []]));
+    const keys = new Set(map.keys());
+    // Steps outside the site's flow (already done / not applicable) are not on the board.
+    for (const c of board.data?.items ?? []) map.get(columnKeyOf(c, keys))?.push(c);
+    return map;
+  }, [board.data, columns]);
+
+  const allowedTargets = useMemo(() => new Set(dragged ? columns.filter((c) => dropOn(dragged, c)).map((c) => c.key) : []), [dragged, columns]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -398,18 +448,30 @@ export default function BoardPage() {
   const onDragEnd = (e: DragEndEvent) => {
     const card = e.active.data.current as ActivityCard;
     setDragged(null);
-    const to = e.over?.id as ActivityState | undefined;
-    if (!to || to === card.state) return;
+    const column = columns.find((c) => c.key === e.over?.id);
+    const drop = column && dropOn(card, column);
+    if (!column || !drop) return;
+    if (drop.kind === 'OPEN_PENDENCY' || drop.kind === 'RESOLVE_PENDENCY') {
+      setPendency({ card, open: drop.kind === 'OPEN_PENDENCY' });
+      return;
+    }
+    if (drop.kind === 'COLUMN') {
+      if (drop.columnId && (column.fields.length || missingFor(column, card))) {
+        setEntering({ card, column });
+        return;
+      }
+      setColumn.mutate(
+        { id: card.id, columnId: drop.columnId, expectedState: card.state },
+        { onSuccess: () => toast(`${card.site.siteCode}: movida para "${column.title}".`), onError: (err) => toast(errorMessage(err), 'error') },
+      );
+      return;
+    }
     // Forward moves by an admin: any later column, in the executor's place (one e-mail to the executor).
-    if (card.moves.includes(to)) {
-      setMoving({ card, to });
+    if (drop.kind === 'MOVE') {
+      setMoving({ card, to: drop.to, column: drop.columnId ? column : undefined });
       return;
     }
-    const action = actionForMove(card.state, to);
-    if (!action || !card.actions.includes(action)) {
-      toast(`Não é possível mover de "${STATE_LABEL[card.state]}" para "${STATE_LABEL[to]}".`, 'warning');
-      return;
-    }
+    const { action } = drop;
     if (action === 'DELIVER' && !card.hasSubmission) {
       toast('Para entregar, envie o arquivo da revisão atual na página da atividade.', 'warning');
       return;
@@ -436,7 +498,7 @@ export default function BoardPage() {
     <>
       <PageHeading
         title="Quadro"
-        subtitle="Arraste o cartão para a próxima etapa, ou para On hold o que não é para fazer agora. Só as colunas permitidas para aquele cartão aceitam o movimento; reprovar pede categoria e motivo."
+        subtitle="Arraste o cartão para a próxima etapa, para On hold o que não é para fazer agora, ou para Pendência o que parou por um problema. Só as colunas permitidas para aquele cartão aceitam o movimento."
       />
       <Panel sx={{ mb: 2, p: 2 }} tour="board-filters">
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: '1.3fr 1fr 1fr 1.2fr auto' }, gap: 1.5, alignItems: 'end' }}>
@@ -505,10 +567,12 @@ export default function BoardPage() {
         ) : (
           <EmptyState title="Nenhum projeto ativo." />
         )
-      ) : board.isPending ? (
+      ) : board.isPending || layout.isPending ? (
         <LoadingBlock />
       ) : board.isError ? (
         <ErrorBlock error={board.error} onRetry={() => board.refetch()} />
+      ) : layout.isError ? (
+        <ErrorBlock error={layout.error} onRetry={() => layout.refetch()} />
       ) : (
         <>
           {assigned && !selection && (
@@ -555,6 +619,11 @@ export default function BoardPage() {
                     Selecionar tarefas
                   </Button>
                 )}
+                {layout.data.canConfigure && (
+                  <Button size="small" variant="outline" startIcon={<Settings2 size={15} />} onClick={() => setConfiguring(true)}>
+                    Configurar quadro
+                  </Button>
+                )}
                 {(board.data.unassigned ?? 0) > 0 && params.get('partnerId') !== 'none' && (
                   <Button size="small" variant="link" onClick={() => setParam('partnerId', 'none')}>
                     {board.data.unassigned === 1 ? '1 tarefa aberta sem executor' : `${formatInt(board.data.unassigned ?? 0)} tarefas abertas sem executor`}
@@ -568,20 +637,24 @@ export default function BoardPage() {
               Mostrando os primeiros {formatInt(board.data.limit)} cartões (por prazo). Use os filtros para ver o restante.
             </Note>
           )}
-          <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragged(null)}>
-            <Box sx={{ display: 'flex', gap: 1.25, overflowX: 'auto', pb: 1.5, alignItems: 'flex-start' }} aria-busy={transition.isPending} data-tour="board-columns">
-              {STATE_ORDER.map((s) => (
+          <DndContext sensors={sensors} collisionDetection={underPointer} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragged(null)}>
+            <Box
+              sx={{ display: 'flex', gap: 1.25, overflowX: 'auto', pb: 1.5, alignItems: 'flex-start' }}
+              aria-busy={transition.isPending || setColumn.isPending}
+              data-tour="board-columns"
+            >
+              {columns.map((c) => (
                 <Column
-                  key={s}
-                  state={s}
-                  cards={columns.get(s) ?? []}
-                  allowed={allowedTargets.has(s)}
+                  key={c.key}
+                  column={c}
+                  cards={cardsOf.get(c.key) ?? []}
+                  allowed={allowedTargets.has(c.key)}
                   dragging={dragged !== null}
                   onOpen={open}
                   selection={selection}
                   onToggle={toggle}
                   readOnly={!canEdit}
-                  action={canEdit && s === 'SENT_TO_CLIENT' ? <ClientReportButton projectId={projectId} /> : undefined}
+                  action={canEdit && c.key === 'SENT_TO_CLIENT' ? <ClientReportButton projectId={projectId} /> : undefined}
                 />
               ))}
             </Box>
@@ -604,7 +677,24 @@ export default function BoardPage() {
         contar para pagamento. Tarefas que já entraram num pagamento ao executor não são excluídas.
       </ConfirmDialog>
 
-      {moving && <MoveDialog card={moving.card} to={moving.to} onClose={() => setMoving(null)} />}
+      {moving && <MoveDialog card={moving.card} to={moving.to} column={moving.column} onClose={() => setMoving(null)} />}
+      {entering && (
+        <ColumnEntryDialog
+          card={entering.card}
+          column={{ id: entering.column.key, title: entering.column.title, fields: entering.column.fields }}
+          missing={missingFor(entering.column, entering.card)}
+          onClose={() => setEntering(null)}
+        />
+      )}
+      {pendency?.open && <OpenPendencyDialog card={pendency.card} onClose={() => setPendency(null)} />}
+      {pendency && !pendency.open && <ResolvePendencyDialog card={pendency.card} onClose={() => setPendency(null)} />}
+      {configuring && project.data && (
+        <BoardConfigDialog
+          project={{ id: projectId, name: project.data.name }}
+          projects={projects.map((p) => ({ id: p.id, name: p.name }))}
+          onClose={() => setConfiguring(false)}
+        />
+      )}
 
       {pending && (
         <TransitionDialog

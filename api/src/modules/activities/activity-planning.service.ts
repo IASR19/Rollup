@@ -92,7 +92,7 @@ export class ActivityPlanningService {
     const rows: { site_id: string }[] = await manager.query(
       `WITH upd AS (
          UPDATE activities a
-            SET state = $3::text::activity_state, available_at = NULL, sla_due_date = NULL,
+            SET state = $3::text::activity_state, board_column_id = NULL, available_at = NULL, sla_due_date = NULL,
                 planned_date = CASE WHEN a.planned_date = a.sla_due_date THEN NULL ELSE a.planned_date END,
                 updated_at = now(), updated_by = $4
           WHERE a.id = $1 AND a.state = $2::text::activity_state AND a.deleted_at IS NULL
@@ -135,7 +135,7 @@ export class ActivityPlanningService {
           FOR UPDATE
        ), upd AS (
          UPDATE activities a
-            SET state = $2::activity_state,
+            SET state = $2::activity_state, board_column_id = NULL,
                 -- Leaving the flow stops every clock; back in the flow the release is recomputed.
                 delivery_released_at = NULL, delivery_release_source = NULL,
                 available_at = NULL, sla_due_date = NULL,
@@ -270,7 +270,9 @@ export class ActivityPlanningService {
               : 'começa quando a etapa anterior for aprovada'
             : t.state === 'ON_HOLD'
               ? 'em On hold: aguarde a equipe Rollup colocar em A fazer'
-              : '',
+              : t.state === 'PENDING'
+                ? 'em Pendência: parada até a equipe Rollup registrar a solução'
+                : '',
         ]
           .filter(Boolean)
           .join(' · '),

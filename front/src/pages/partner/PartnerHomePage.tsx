@@ -44,6 +44,7 @@ const columns: Column<ActivityCard>[] = [
     render: (a) => (
       <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
         <StatusChip label={STATE_LABEL[a.state]} tone={STATE_TONE[a.state]} />
+        {a.column && <StatusChip label={a.column.title} tone="neutral" />}
         {a.reworkSource && ['TODO', 'IN_PROGRESS'].includes(a.state) && <StatusChip label={a.reworkSource === 'CLIENT' ? 'Devolvido pelo cliente' : 'Reprovado'} tone="red" />}
         {a.state === 'TODO' && !a.packageReady && <StatusChip label="Aguardando pacote" tone="yellow" />}
         {a.state === 'IN_PROGRESS' && !a.deliveryReleased && <StatusChip label="Entrega ainda não liberada" tone="neutral" />}
@@ -102,7 +103,7 @@ export default function PartnerHomePage() {
 
   const s = summary.data;
   // The sample row is "A fazer": the counter shows it too, so the two do not contradict each other.
-  const count = (k: 'BLOCKED' | 'ON_HOLD' | 'TODO' | 'IN_PROGRESS' | 'DELIVERED' | 'IN_REVIEW') => (s?.byState[k] ?? 0) + (demo && k === 'TODO' ? 1 : 0);
+  const count = (k: 'BLOCKED' | 'ON_HOLD' | 'TODO' | 'IN_PROGRESS' | 'PENDING' | 'DELIVERED' | 'IN_REVIEW') => (s?.byState[k] ?? 0) + (demo && k === 'TODO' ? 1 : 0);
 
   return (
     <>
@@ -116,6 +117,7 @@ export default function PartnerHomePage() {
             { label: 'Em andamento', value: formatInt(count('IN_PROGRESS')) },
             { label: 'Aguardando liberação', value: formatInt(count('BLOCKED')) },
             ...(count('ON_HOLD') ? [{ label: 'On hold', value: formatInt(count('ON_HOLD')) }] : []),
+            ...(count('PENDING') ? [{ label: 'Com pendência', value: formatInt(count('PENDING')) }] : []),
             { label: 'Atrasadas', value: formatInt(s.overdue), color: s.overdue ? tokens.danger : undefined },
             { label: 'Em revisão Rollup', value: formatInt(count('DELIVERED') + count('IN_REVIEW')) },
           ]}

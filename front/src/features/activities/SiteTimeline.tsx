@@ -11,7 +11,7 @@ import type { TimelineStep } from './types';
 
 /** Nothing left to wait for: a document only sent to the client is still under way. */
 const DONE: ActivityState[] = ['CLIENT_APPROVED', 'PRE_COMPLETED'];
-const UNDER_WAY: ActivityState[] = ['IN_PROGRESS', 'DELIVERED', 'IN_REVIEW', 'APPROVED', 'SENT_TO_CLIENT'];
+const UNDER_WAY: ActivityState[] = ['IN_PROGRESS', 'PENDING', 'DELIVERED', 'IN_REVIEW', 'APPROVED', 'SENT_TO_CLIENT'];
 const DOT = 22;
 
 /**

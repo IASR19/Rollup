@@ -58,6 +58,9 @@ const PARTNER_ROUTES = [
   'GET /api/activities/:id',
   'POST /api/activities/:id/transitions',
   'PUT /api/activities/:id/forecast',
+  // Stops their own task (solving is ADMIN-only); created columns of the board that name them.
+  'POST /api/activities/:id/pendency',
+  'PUT /api/activities/:id/column',
   // AI pre-review of their own task (scoped in AiReviewsService: another company's task is 404).
   'GET /api/activities/:id/ai-review',
   'POST /api/activities/:id/ai-review',
@@ -94,6 +97,10 @@ const PARTNER_ROUTES = [
   'GET /api/aux-docs/projects/:projectId/tree',
 ].sort();
 const PMO_ROUTES = [
+  // The one write besides their own account: a board column says by itself who uses it, and the
+  // superadmin may name the PMO (decision I126). Nobody is named by default.
+  'PUT /api/activities/:id/column',
+  'GET /api/projects/:projectId/board',
   'GET /api/auth/me',
   'POST /api/auth/password',
   'POST /api/auth/password/code',

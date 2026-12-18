@@ -7,14 +7,17 @@ import {
   IsDateString,
   IsEnum,
   IsIn,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
+  MinLength,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
+import { IssueOwner } from '../../issues/entities/issue.entity';
 import { ActivityState, TransitionAction } from '../../pipeline/pipeline.rules';
 
 /** Most tasks assigned in one board selection. */
@@ -202,6 +205,84 @@ export class MoveActivityDto {
   @IsOptional()
   @IsUUID()
   nextPartnerId?: string | null;
+
+  /** Created column of the step `to` to put it in, once there. */
+  @IsOptional()
+  @IsUUID()
+  columnId?: string | null;
+
+  /** What the column asks for, by field id (checked against the column in the service). */
+  @IsOptional()
+  @IsObject()
+  values?: Record<string, unknown>;
+}
+
+/** Puts the card in a created column of its step, or takes it out (null). */
+export class SetColumnDto {
+  @ValidateIf((o: SetColumnDto) => o.columnId !== null)
+  @IsUUID()
+  columnId: string | null;
+
+  @IsEnum(ActivityState)
+  expectedState: ActivityState;
+
+  @IsOptional()
+  @IsObject()
+  values?: Record<string, unknown>;
+}
+
+const trimText = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
+
+/** Stops the task: what the problem is, when it was found and who it was reported to. */
+export class OpenPendencyDto {
+  @IsEnum(ActivityState)
+  expectedState: ActivityState;
+
+  @Transform(trimText)
+  @IsString()
+  @MinLength(3, { message: 'Diga qual é a pendência.' })
+  @MaxLength(160)
+  title: string;
+
+  @IsOptional()
+  @Transform(trimOrNull)
+  @IsString()
+  @MaxLength(4000)
+  description?: string | null;
+
+  @IsDateString({ strict: true }, { message: 'Informe quando a pendência foi levantada.' })
+  @MaxLength(10)
+  raisedOn: string;
+
+  @Transform(trimText)
+  @IsString()
+  @MinLength(2, { message: 'Informe para quem a pendência foi reportada.' })
+  @MaxLength(160)
+  reportedTo: string;
+
+  /** Who has to act to solve it. */
+  @IsEnum(IssueOwner)
+  owner: IssueOwner;
+}
+
+/** Puts the task back to work: who solved it, when and how. */
+export class ResolvePendencyDto {
+  @Transform(trimText)
+  @IsString()
+  @MinLength(2, { message: 'Informe quem resolveu.' })
+  @MaxLength(160)
+  solvedBy: string;
+
+  @IsDateString({ strict: true }, { message: 'Informe quando foi resolvida.' })
+  @MaxLength(10)
+  solvedOn: string;
+
+  @Transform(trimText)
+  @IsString()
+  @MinLength(3, { message: 'Diga como a pendência foi resolvida.' })
+  @MaxLength(2000)
+  resolution: string;
 }
 
 /** Cards returned at once by the board (filters narrow bigger projects). */

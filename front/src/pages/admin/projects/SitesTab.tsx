@@ -56,7 +56,7 @@ const FILTER_KEYS = [
 
 function isOverdue(a: SiteActivity) {
   const due = a.dueDate;
-  return Boolean(due && due < todayLocal() && a.state !== 'BLOCKED' && a.state !== 'ON_HOLD' && !DONE_STATES.includes(a.state));
+  return Boolean(due && due < todayLocal() && a.state !== 'BLOCKED' && a.state !== 'ON_HOLD' && a.state !== 'PENDING' && !DONE_STATES.includes(a.state));
 }
 
 /** One deliverable of a site: state, company and due date. */

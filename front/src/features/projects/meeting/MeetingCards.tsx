@@ -118,7 +118,13 @@ export function SummaryBody({ r }: { r: MeetingReport }) {
         <Tile
           label="Aguardando liberação"
           value={formatInt(r.counts.WAITING)}
-          sub={r.counts.ON_HOLD ? `dependem da etapa anterior · mais ${formatInt(r.counts.ON_HOLD)} em On hold` : 'dependem da etapa anterior'}
+          sub={[
+            'dependem da etapa anterior',
+            r.counts.ON_HOLD && `mais ${formatInt(r.counts.ON_HOLD)} em On hold`,
+            r.counts.PENDING && `${formatInt(r.counts.PENDING)} em pendência`,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         />
       </Box>
       <Box sx={{ mt: 2.5 }}>

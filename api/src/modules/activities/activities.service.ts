@@ -8,12 +8,22 @@ import {
   BusinessException,
   ConflictException,
   ResourceNotFoundException,
+  UnauthorizedOperationException,
 } from '../../common/exceptions';
 import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { todaySaoPaulo } from '../../shared/helpers/business-days';
 import { withTransaction } from '../../shared/helpers/transaction';
 import { AiReviewsService } from '../ai-reviews/ai-reviews.service';
 import { AuditService } from '../audit/audit.service';
+import {
+  BoardColumnRules,
+  canPut,
+  canTake,
+  canView,
+  missingRequirement,
+  readFields,
+} from '../board/board.rules';
+import { BoardService } from '../board/board.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { FileKind } from '../files/entities/stored-file.entity';
 import { FilesService } from '../files/files.service';
@@ -34,6 +44,7 @@ import {
   FlowStatus,
   movePath,
   OPEN_STATES,
+  PAUSABLE_STATES,
   revisionLabel,
   STATE_LABEL,
   TransitionAction,
@@ -43,7 +54,15 @@ import { confidentialText } from '../pmo/pmo.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { ReviewsService } from '../reviews/reviews.service';
 import { escapeLike } from '../sites/sites.service';
-import { dueDateSql, OPEN_STATES_SQL, overdueSql } from './activity.sql';
+import {
+  businessDaysBetweenSql,
+  dueDateSql,
+  localDateSql,
+  OPEN_STATES_SQL,
+  overdueSql,
+  pushDateSql,
+} from './activity.sql';
+import { ActivityPendencyService } from './activity-pendency.service';
 import { ActivityPlanningService } from './activity-planning.service';
 import {
   ActivityListQuery,
@@ -52,6 +71,9 @@ import {
   DeleteActivitiesDto,
   ForecastDto,
   MoveActivityDto,
+  OpenPendencyDto,
+  ResolvePendencyDto,
+  SetColumnDto,
   TransitionDto,
   UpdateActivityDto,
 } from './dto/activity.dto';
@@ -71,6 +93,7 @@ interface CardRow {
   project_name: string;
   nickname: string;
   confidential: boolean;
+  client_name: string;
   dependency_trigger: DependencyTriggerValue;
   project_deliverable_id: string;
   deliverable_type_id: string;
@@ -108,6 +131,14 @@ interface CardRow {
   ai_review_status: AiReviewStatus | null;
   ai_review_error_code: string | null;
   ai_review_stale: boolean;
+  /** Created column of the board; counts only while it hangs from `state` (see columnOf). */
+  board_column_id: string | null;
+  /** The open pendency that stopped the task (state PENDING). */
+  pendency_title: string | null;
+  pendency_since: Date | null;
+  pendency_state: ActivityState | null;
+  /** The due date if the pendency were solved today. */
+  pendency_due: string | null;
 }
 
 /** One step of the site, for the timeline of the task page. */
@@ -142,7 +173,7 @@ interface EventRow {
 const CARD_SELECT = (todayParam: string) => `
   SELECT a.id, a.site_id, s.site_code, s.client_code, s.name AS site_name, s.uf, s.city,
          pmo.kind AS site_kind, pmo.coverage AS site_coverage,
-         a.project_id, pr.name AS project_name, pr.nickname, pr.confidential, pr.dependency_trigger::text AS dependency_trigger,
+         a.project_id, pr.name AS project_name, pr.nickname, pr.confidential, pr.client_name, pr.dependency_trigger::text AS dependency_trigger,
          a.project_deliverable_id, a.deliverable_type_id, dt.code, dt.name AS deliverable_name,
          a.state, a.revision, a.rework_source, a.partner_id, pa.name AS partner_name,
          to_char(a.planned_date, 'YYYY-MM-DD') AS planned_date,
@@ -162,7 +193,11 @@ const CARD_SELECT = (todayParam: string) => `
                    AND f.status = 'READY' AND f.deleted_at IS NULL) AS has_submission,
          ${AiReviewsService.isRequiredSql} AS ai_review_required,
          ar.status::text AS ai_review_status, ar.error_code AS ai_review_error_code,
-         COALESCE(${AiReviewsService.staleSql}, false) AS ai_review_stale
+         COALESCE(${AiReviewsService.staleSql}, false) AS ai_review_stale,
+         a.board_column_id,
+         pend.title AS pendency_title, pend.created_at AS pendency_since, pend.paused_state AS pendency_state,
+         CASE WHEN pend.id IS NOT NULL
+              THEN to_char(${pushDateSql(dueDateSql(), 'pend.days')}, 'YYYY-MM-DD') END AS pendency_due
     FROM activities a
     JOIN sites s ON s.id = a.site_id AND s.deleted_at IS NULL
     JOIN projects pr ON pr.id = a.project_id
@@ -190,7 +225,14 @@ const CARD_SELECT = (todayParam: string) => `
       SELECT ps.kind, ps.scope->>'coverage' AS coverage FROM pmo_site_links l
         JOIN pmo_sites ps ON ps.id = l.pmo_site_id AND ps.deleted_at IS NULL
        WHERE l.site_id = a.site_id AND l.deleted_at IS NULL
-       ORDER BY l.synced_at DESC LIMIT 1) pmo ON true`;
+       ORDER BY l.synced_at DESC LIMIT 1) pmo ON true
+    LEFT JOIN LATERAL (
+      SELECT i.id, i.title, i.created_at, i.paused_state,
+             ${businessDaysBetweenSql(localDateSql('i.created_at'), localDateSql('now()'))} AS days
+        FROM issues i
+       WHERE a.state = 'PENDING' AND i.activity_id = a.id AND i.paused_state IS NOT NULL
+         AND i.status = 'OPEN' AND i.deleted_at IS NULL
+       LIMIT 1) pend ON true`;
 
 /** `data` of a STATE event: the new revision of a rework, the origin of a system action. */
 function eventData(newRevision: number | null, source: string | undefined) {
@@ -229,6 +271,12 @@ function contextOf(r: CardRow): TransitionContext {
   };
 }
 
+/** The created column the card is in: it must still hang from the card's state. */
+function columnOf(r: CardRow, columns: BoardColumnRules[]): BoardColumnRules | null {
+  if (!r.board_column_id) return null;
+  return columns.find((c) => c.id === r.board_column_id && c.baseState === r.state) ?? null;
+}
+
 @Injectable()
 export class ActivitiesService {
   constructor(
@@ -241,12 +289,17 @@ export class ActivitiesService {
     private readonly reviews: ReviewsService,
     private readonly notifications: NotificationsService,
     private readonly aiReviews: AiReviewsService,
+    private readonly boards: BoardService,
+    private readonly pendencies: ActivityPendencyService,
   ) {}
 
   /** A card as the given user may see it (partners: nickname of confidential projects, no client). */
-  private card(r: CardRow, user: ClsUser) {
+  private card(r: CardRow, user: ClsUser, columns: BoardColumnRules[]) {
     const partnerView = user.role === UserRole.PARTNER;
     const hidden = partnerView && r.confidential;
+    const column = columnOf(r, columns);
+    const locked = column !== null && !canTake(column, user);
+    const owns = partnerView && r.partner_id !== null && r.partner_id === user.partnerId;
     return {
       id: r.id,
       site: {
@@ -301,9 +354,40 @@ export class ActivitiesService {
                 : null,
             }
           : null,
-      actions: availableActions(contextOf(r), actorOf(user)),
+      // In a created column, only whoever may take cards out of it moves the task on.
+      actions: locked ? [] : availableActions(contextOf(r), actorOf(user)),
       /** Columns an admin may move the card to in the executor's place (board). */
-      moves: availableMoves(contextOf(r), actorOf(user)),
+      moves: locked ? [] : availableMoves(contextOf(r), actorOf(user)),
+      /** Created column it is in, when the user may see that column. */
+      column: column && canView(column, user) ? { id: column.id, title: column.title } : null,
+      columnLocked: locked,
+      /** Columns the user may put it in without changing its step (its step's own column = out). */
+      columnTargets: locked
+        ? []
+        : [
+            ...(column ? [r.state as string] : []),
+            ...columns
+              .filter(
+                (c) =>
+                  c.projectId === r.project_id &&
+                  c.baseState === r.state &&
+                  c.id !== column?.id &&
+                  canPut(c, user),
+              )
+              .map((c) => c.id),
+          ],
+      /** What stops the task (state PENDING), and where it goes back to. */
+      pendency: r.pendency_title
+        ? {
+            title: hidden ? confidentialText(r.pendency_title, r.client_name) : r.pendency_title,
+            since: r.pendency_since,
+            returnsTo: r.pendency_state,
+            dueDateIfSolvedToday: r.pendency_due,
+          }
+        : null,
+      canOpenPendency:
+        !locked && PAUSABLE_STATES.includes(r.state) && (user.role === UserRole.ADMIN || owns),
+      canResolvePendency: r.state === ActivityState.PENDING && user.role === UserRole.ADMIN,
     };
   }
 
@@ -345,8 +429,9 @@ export class ActivitiesService {
       params,
     );
     const truncated = rows.length > BOARD_LIMIT;
+    const columns = await this.boards.columnsOf(rows.map((r) => r.project_id));
     return {
-      items: rows.slice(0, BOARD_LIMIT).map((r) => this.card(r, user)),
+      items: rows.slice(0, BOARD_LIMIT).map((r) => this.card(r, user, columns)),
       truncated,
       limit: BOARD_LIMIT,
       ...(seesAll(user.role) ? { unassigned: await this.unassignedCount(q, user) } : {}),
@@ -530,16 +615,25 @@ export class ActivitiesService {
   async get(id: string, user: ClsUser) {
     const row = await this.loadCard(id, user);
     const partnerView = user.role === UserRole.PARTNER;
-    const [submissions, inputPackage, previousFiles, events, categories, pipeline, [work]] =
-      await Promise.all([
-        this.files.list({ activityId: id, kind: FileKind.SUBMISSION }, partnerView),
-        this.files.list(
-          { siteId: row.site_id, kind: FileKind.INPUT_PACKAGE, packageFor: id },
-          partnerView,
-        ),
-        this.files.list({ beforeTask: id }, partnerView),
-        this.ds.query<EventRow[]>(
-          `SELECT e.id, e.kind, e.from_state, e.to_state, e.revision, e.action, e.reason, e.data, e.created_at,
+    const columns = await this.boards.columnsOf([row.project_id]);
+    const [
+      submissions,
+      inputPackage,
+      previousFiles,
+      events,
+      categories,
+      pipeline,
+      [work],
+      pendencies,
+    ] = await Promise.all([
+      this.files.list({ activityId: id, kind: FileKind.SUBMISSION }, partnerView),
+      this.files.list(
+        { siteId: row.site_id, kind: FileKind.INPUT_PACKAGE, packageFor: id },
+        partnerView,
+      ),
+      this.files.list({ beforeTask: id }, partnerView),
+      this.ds.query<EventRow[]>(
+        `SELECT e.id, e.kind, e.from_state, e.to_state, e.revision, e.action, e.reason, e.data, e.created_at,
                 u.name AS user_name, u.role AS user_role, rc.name AS category
            FROM activity_events e
            LEFT JOIN users u ON u.id = e.created_by
@@ -547,39 +641,40 @@ export class ActivitiesService {
           WHERE e.activity_id = $1
           ORDER BY e.created_at DESC, e.id
           LIMIT 300`,
-          [id],
-        ),
-        this.ds.query<{ id: string; name: string }[]>(
-          `SELECT id, name FROM rejection_categories WHERE project_id = $1 AND active = true AND deleted_at IS NULL ORDER BY position, name`,
-          [row.project_id],
-        ),
-        this.ds.query<PipelineRow[]>(
-          `SELECT a.id, a.state, dt.code, dt.name, pa.name AS partner_name,
+        [id],
+      ),
+      this.ds.query<{ id: string; name: string }[]>(
+        `SELECT id, name FROM rejection_categories WHERE project_id = $1 AND active = true AND deleted_at IS NULL ORDER BY position, name`,
+        [row.project_id],
+      ),
+      this.ds.query<PipelineRow[]>(
+        `SELECT a.id, a.state, dt.code, dt.name, pa.name AS partner_name,
                 a.started_at, a.last_delivered_at, a.approved_at, a.sent_at, a.client_approved_at
            FROM activities a
            JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
            JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
            LEFT JOIN partners pa ON pa.id = a.partner_id
           WHERE a.site_id = $1 AND a.deleted_at IS NULL ORDER BY pd.position`,
-          [row.site_id],
-        ),
-        // What will be done on the site (scope and its detail, e.g. everything the PMO sheet says).
-        this.ds.query<
-          {
-            scope: string | null;
-            scope_detail: string | null;
-            tower_owner: string | null;
-            client_name: string;
-          }[]
-        >(
-          `SELECT sc.name AS scope, s.scope_detail, s.tower_owner, pr.client_name FROM sites s
+        [row.site_id],
+      ),
+      // What will be done on the site (scope and its detail, e.g. everything the PMO sheet says).
+      this.ds.query<
+        {
+          scope: string | null;
+          scope_detail: string | null;
+          tower_owner: string | null;
+          client_name: string;
+        }[]
+      >(
+        `SELECT sc.name AS scope, s.scope_detail, s.tower_owner, pr.client_name FROM sites s
            JOIN projects pr ON pr.id = s.project_id
            LEFT JOIN scopes sc ON sc.id = s.scope_id
           WHERE s.id = $1`,
-          [row.site_id],
-        ),
-      ]);
-    const card = this.card(row, user);
+        [row.site_id],
+      ),
+      this.pendencies.list(this.ds.manager, row, user),
+    ]);
+    const card = this.card(row, user, columns);
     // Confidential project: the executor never sees the client, not even inside the scope text.
     const hide = (text: string | null) =>
       partnerView && row.confidential && work ? confidentialText(text, work.client_name) : text;
@@ -613,6 +708,18 @@ export class ActivitiesService {
         sentAt: p.sent_at,
         clientApprovedAt: p.client_approved_at,
       })),
+      /** Every pendency the task had, the newest first. */
+      pendencies,
+      /** Where the user may put it from the task page, with what each column asks for. */
+      columnOptions: card.columnTargets.map((key) => {
+        const c = columns.find((x) => x.id === key);
+        return {
+          key,
+          title: c?.title ?? BOARD_LABEL[row.state],
+          fields: c?.fields ?? [],
+          missing: c ? missingRequirement(c, this.standing(row)) : null,
+        };
+      }),
       submissions,
       inputPackage,
       // Deliveries and attachments of the steps before this one (grouped by `activity` on screen).
@@ -641,25 +748,32 @@ export class ActivitiesService {
               unlinked: true,
             })
           : [],
-      history: events.map((e) => ({
-        id: e.id,
-        kind: e.kind,
-        fromState: e.from_state,
-        toState: e.to_state,
-        revision: e.revision,
-        action: e.action,
-        reason: e.reason,
-        category: e.category,
-        // Partners never see other companies (reassignment data) nor internal user names.
-        data: partnerView && e.kind === 'ASSIGN' ? null : e.data,
-        createdAt: e.created_at,
-        userName:
-          partnerView && e.user_role !== 'PARTNER'
-            ? e.user_name
-              ? 'Equipe Rollup'
-              : null
-            : e.user_name,
-      })),
+      history: events
+        .filter((e) => this.seesEvent(e, columns, user))
+        .map((e) => ({
+          id: e.id,
+          kind: e.kind,
+          fromState: e.from_state,
+          toState: e.to_state,
+          revision: e.revision,
+          action: e.action,
+          reason: e.reason,
+          category: e.category,
+          // Partners never see other companies (reassignment data) nor internal user names.
+          data:
+            partnerView && e.kind === 'ASSIGN'
+              ? null
+              : e.kind === 'COLUMN' && e.data
+                ? { ...e.data, values: this.columnValues(e.data, hide) }
+                : e.data,
+          createdAt: e.created_at,
+          userName:
+            partnerView && e.user_role !== 'PARTNER'
+              ? e.user_name
+                ? 'Equipe Rollup'
+                : null
+              : e.user_name,
+        })),
     };
   }
 
@@ -684,13 +798,9 @@ export class ActivitiesService {
     const outbox: Outbox = [];
     const result = await withTransaction(this.ds, async (manager) => {
       const row = await this.loadCard(id, user, manager, true);
-      if (row.state !== dto.expectedState)
-        throw new ConflictException(
-          CommonErrorCodes.STALE_STATE,
-          `Esta atividade mudou para "${STATE_LABEL[row.state]}" enquanto você olhava. Atualize a tela.`,
-          { state: row.state },
-        );
+      this.assertFresh(row, dto.expectedState);
       await opts.precondition?.(manager);
+      await this.assertMayTake(manager, row, user);
       if (dto.rejectionCategoryId) {
         const ok: unknown[] = await manager.query(
           `SELECT 1 FROM rejection_categories WHERE id = $1 AND project_id = $2 AND deleted_at IS NULL`,
@@ -728,13 +838,9 @@ export class ActivitiesService {
     const outbox: Outbox = [];
     await withTransaction(this.ds, async (manager) => {
       let row = await this.loadCard(id, user, manager, true);
-      if (row.state !== dto.expectedState)
-        throw new ConflictException(
-          CommonErrorCodes.STALE_STATE,
-          `Esta atividade mudou para "${STATE_LABEL[row.state]}" enquanto você olhava. Atualize a tela.`,
-          { state: row.state },
-        );
+      this.assertFresh(row, dto.expectedState);
       const from = row.state;
+      await this.assertMayTake(manager, row, user);
       if (!availableMoves(contextOf(row), actorOf(user)).includes(dto.to))
         throw new BusinessException(
           CommonErrorCodes.TRANSITION_NOT_ALLOWED,
@@ -774,6 +880,7 @@ export class ActivitiesService {
           CommonErrorCodes.TRANSITION_NOT_ALLOWED,
           `Não foi possível mover para "${BOARD_LABEL[dto.to]}".`,
         );
+      if (dto.columnId) await this.putInColumn(manager, row, dto.columnId, dto.values ?? {}, user);
       if (dto.to !== ActivityState.CLIENT_APPROVED)
         await this.notifications.notifyPartner(
           manager,
@@ -817,7 +924,12 @@ export class ActivitiesService {
     if (!res.ok) throw new BusinessException(CommonErrorCodes[res.code], res.message);
 
     const today = todaySaoPaulo();
-    const set: string[] = ['state = $2', 'updated_at = now()', 'updated_by = $3'];
+    const set: string[] = [
+      'state = $2',
+      'board_column_id = NULL',
+      'updated_at = now()',
+      'updated_by = $3',
+    ];
     const params: unknown[] = [id, res.to, user.id];
     switch (action) {
       case TransitionAction.START:
@@ -937,7 +1049,9 @@ export class ActivitiesService {
     const nextStatus = next
       ? next.state === ActivityState.ON_HOLD
         ? 'está em On hold: aguarde a equipe Rollup colocar em A fazer.'
-        : `${next.state === ActivityState.IN_PROGRESS ? 'segue em andamento, com a entrega liberada' : 'está liberada, em A fazer'}${next.due ? ` (prazo ${next.due})` : ''}.`
+        : next.state === ActivityState.PENDING
+          ? 'está parada por uma pendência: a equipe Rollup avisa quando ela for resolvida.'
+          : `${next.state === ActivityState.IN_PROGRESS ? 'segue em andamento, com a entrega liberada' : 'está liberada, em A fazer'}${next.due ? ` (prazo ${next.due})` : ''}.`
       : '';
     const samePerson = !!next?.partnerId && next.partnerId === row.partner_id;
     await this.notifications.notifyPartner(
@@ -1042,6 +1156,171 @@ export class ActivitiesService {
     }
   }
 
+  private assertFresh(row: CardRow, expected: ActivityState) {
+    if (row.state !== expected)
+      throw new ConflictException(
+        CommonErrorCodes.STALE_STATE,
+        `Esta atividade mudou para "${STATE_LABEL[row.state]}" enquanto você olhava. Atualize a tela.`,
+        { state: row.state },
+      );
+  }
+
+  /** What a created column may require, as the task stands. */
+  private standing(row: CardRow) {
+    return {
+      hasExecutor: row.partner_id !== null,
+      hasSubmission: row.has_submission,
+      hasDueDate: row.due_date !== null,
+    };
+  }
+
+  /** A column's comings and goings are told only to who sees every column they name. */
+  private seesEvent(e: EventRow, columns: BoardColumnRules[], user: ClsUser) {
+    if (e.kind !== 'COLUMN') return true;
+    const sides = [e.data?.from, e.data?.to].filter(Boolean) as { id: string }[];
+    return sides.every((s) => {
+      const c = columns.find((x) => x.id === s.id);
+      // Deleted column: only the admins keep its history.
+      return c ? canView(c, user) : user.role === UserRole.ADMIN;
+    });
+  }
+
+  private columnValues(
+    data: Record<string, unknown>,
+    hide: (text: string | null) => string | null,
+  ) {
+    const values = (data.values ?? []) as { label: string; value: string | boolean }[];
+    return values.map((v) => ({
+      ...v,
+      value: typeof v.value === 'string' ? hide(v.value) : v.value,
+    }));
+  }
+
+  /** "Quem mexe": a card in a created column only leaves it by who may take it out. */
+  private async assertMayTake(manager: EntityManager, row: CardRow, user: ClsUser) {
+    if (!row.board_column_id) return;
+    const column = columnOf(row, await this.boards.columnsOf([row.project_id], manager));
+    if (!column || canTake(column, user)) return;
+    throw new UnauthorizedOperationException(
+      canView(column, user)
+        ? `Você não tem permissão para tirar tarefas da coluna "${column.title}".`
+        : 'A equipe Rollup separou esta tarefa no quadro: só quem foi autorizado pode movê-la agora.',
+    );
+  }
+
+  /** Puts a locked card in a created column of its own step, with what the column asks for. */
+  private async putInColumn(
+    manager: EntityManager,
+    row: CardRow,
+    columnId: string,
+    values: Record<string, unknown>,
+    user: ClsUser,
+  ) {
+    // Neither deleted nor hung from another step while the card goes in.
+    await manager.query(`SELECT id FROM board_columns WHERE id = $1 FOR SHARE`, [columnId]);
+    const columns = await this.boards.columnsOf([row.project_id], manager);
+    const to = columns.find((c) => c.id === columnId);
+    if (!to || !canView(to, user)) throw new ResourceNotFoundException('Coluna');
+    if (!canPut(to, user))
+      throw new UnauthorizedOperationException(
+        `Você não tem permissão para colocar tarefas na coluna "${to.title}".`,
+      );
+    if (to.baseState !== row.state)
+      throw new BusinessException(
+        CommonErrorCodes.TRANSITION_NOT_ALLOWED,
+        `A coluna "${to.title}" só recebe tarefas em "${BOARD_LABEL[to.baseState]}".`,
+      );
+    const missing = missingRequirement(to, this.standing(row));
+    if (missing) throw new BusinessException(CommonErrorCodes.VALIDATION_FAILED, missing);
+    const read = readFields(to.fields, values);
+    if (!read.ok) throw new BusinessException(CommonErrorCodes.VALIDATION_FAILED, read.message);
+    await this.recordColumn(manager, row, columnOf(row, columns), to, read.filled, user);
+  }
+
+  private async recordColumn(
+    manager: EntityManager,
+    row: CardRow,
+    from: BoardColumnRules | null,
+    to: BoardColumnRules | null,
+    values: unknown[],
+    user: ClsUser,
+  ) {
+    const side = (c: BoardColumnRules | null) => (c ? { id: c.id, title: c.title } : null);
+    await manager.query(
+      `UPDATE activities SET board_column_id = $2, updated_at = now(), updated_by = $3 WHERE id = $1`,
+      [row.id, to?.id ?? null, user.id],
+    );
+    await manager.query(
+      `INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, revision, action, data, created_by, created_at)
+       VALUES ($1, $2, $3, $4, 'COLUMN', $5, 'COLUMN', $6, $7, clock_timestamp())`,
+      [
+        row.id,
+        row.project_id,
+        row.site_id,
+        row.partner_id,
+        row.revision,
+        { from: side(from), to: side(to), values },
+        user.id,
+      ],
+    );
+    await this.audit.record(
+      'activity.column',
+      'activity',
+      row.id,
+      { from: from?.title ?? null, to: to?.title ?? null },
+      manager,
+    );
+  }
+
+  /**
+   * Puts the card in a created column of the step it is in, or takes it out (`columnId` null). Open
+   * to every role: who may do it is what each column says (board.rules.ts).
+   */
+  async setColumn(id: string, dto: SetColumnDto, user: ClsUser) {
+    await withTransaction(this.ds, async (manager) => {
+      const row = await this.loadCard(id, user, manager, true);
+      this.assertFresh(row, dto.expectedState);
+      const current = columnOf(row, await this.boards.columnsOf([row.project_id], manager));
+      if ((current?.id ?? null) === dto.columnId) return;
+      await this.assertMayTake(manager, row, user);
+      if (dto.columnId) await this.putInColumn(manager, row, dto.columnId, dto.values ?? {}, user);
+      else await this.recordColumn(manager, row, current, null, [], user);
+    });
+    return this.get(id, user);
+  }
+
+  /** Stops the task until the problem is solved (admin, or the executor on its own task). */
+  async openPendency(id: string, dto: OpenPendencyDto, user: ClsUser) {
+    const outbox: Outbox = [];
+    await withTransaction(this.ds, async (manager) => {
+      const row = await this.loadCard(id, user, manager, true);
+      this.assertFresh(row, dto.expectedState);
+      await this.assertMayTake(manager, row, user);
+      const issueId = await this.pendencies.open(manager, row, dto, user, outbox);
+      await this.audit.record(
+        'activity.pendency.open',
+        'activity',
+        id,
+        { issueId, from: row.state },
+        manager,
+      );
+    });
+    await this.notifications.flush(outbox);
+    return this.get(id, user);
+  }
+
+  /** Admin registers who solved it, when and how: the task goes back to where it was. */
+  async resolvePendency(id: string, dto: ResolvePendencyDto, user: ClsUser) {
+    const outbox: Outbox = [];
+    await withTransaction(this.ds, async (manager) => {
+      const row = await this.loadCard(id, user, manager, true);
+      const res = await this.pendencies.resolve(manager, row, dto, user, outbox);
+      await this.audit.record('activity.pendency.resolve', 'activity', id, { ...res }, manager);
+    });
+    await this.notifications.flush(outbox);
+    return this.get(id, user);
+  }
+
   /** Partner's own delivery forecast (or the admin on its behalf). */
   async setForecast(id: string, dto: ForecastDto, user: ClsUser) {
     await withTransaction(this.ds, async (manager) => {
@@ -1093,6 +1372,7 @@ export class ActivitiesService {
           CommonErrorCodes.ACTIVITY_BLOCKED,
           awaitsClientMessage(contextOf(row)),
         );
+      await this.assertMayTake(manager, row, user);
       await this.planning.release(manager, [id], user.id);
       await this.audit.record('activity.release', 'activity', id, undefined, manager);
     });
@@ -1102,6 +1382,12 @@ export class ActivitiesService {
   async setFlow(id: string, status: FlowStatus, user: ClsUser) {
     await withTransaction(this.ds, async (manager) => {
       const row = await this.loadCard(id, user, manager, true);
+      if (row.state === ActivityState.PENDING)
+        throw new BusinessException(
+          CommonErrorCodes.FLOW_NOT_EDITABLE,
+          'Resolva a pendência antes de mudar a situação desta etapa no fluxo.',
+        );
+      await this.assertMayTake(manager, row, user);
       if (row.first_delivered_at || !FLOW_EDITABLE_STATES.includes(row.state))
         throw new BusinessException(
           CommonErrorCodes.FLOW_NOT_EDITABLE,

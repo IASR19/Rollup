@@ -8,6 +8,7 @@ import { ClsUser, UserRole } from '../../common/types/cls-user';
 import { withTransaction } from '../../shared/helpers/transaction';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService, Outbox } from '../notifications/notifications.service';
+import { confidentialText } from '../pmo/pmo.rules';
 import { CreateIssueDto, IssueListQuery, ResolveIssueDto, UpdateIssueDto } from './dto/issue.dto';
 import { Issue, IssueOwner, IssueStatus } from './entities/issue.entity';
 
@@ -23,6 +24,9 @@ interface IssueRow {
   project_name: string;
   nickname: string;
   confidential: boolean;
+  client_name: string;
+  /** Set when the issue stopped the task (board column Pendência). */
+  paused_state: string | null;
   site_id: string;
   site_code: string;
   client_code: string;
@@ -54,7 +58,7 @@ export class IssuesService {
 
   private async rows(where: string[], params: unknown[], manager: EntityManager = this.ds.manager) {
     return manager.query<IssueRow[]>(
-      `SELECT i.id, i.project_id, pr.name AS project_name, pr.nickname, pr.confidential, i.site_id, s.site_code, s.client_code,
+      `SELECT i.id, i.project_id, pr.name AS project_name, pr.nickname, pr.confidential, pr.client_name, i.paused_state, i.site_id, s.site_code, s.client_code,
               i.activity_id, dt.name AS deliverable_name, a.partner_id, i.title, i.description, i.owner, i.status,
               to_char(i.due_date, 'YYYY-MM-DD') AS due_date, i.resolution, i.resolved_at, i.created_at,
               cu.name AS creator, cu.role AS creator_role, ru.name AS resolver, ru.role AS resolver_role
@@ -74,6 +78,8 @@ export class IssuesService {
 
   private view(r: IssueRow, user: ClsUser) {
     const partnerView = user.role === UserRole.PARTNER;
+    const text = (t: string | null) =>
+      partnerView && r.confidential ? confidentialText(t, r.client_name) : t;
     const mask = (name: string | null, role: string | null) =>
       partnerView && role !== 'PARTNER' && name ? 'Equipe Rollup' : name;
     return {
@@ -84,18 +90,21 @@ export class IssuesService {
       },
       site: { id: r.site_id, siteCode: r.site_code, clientCode: r.client_code },
       activity: r.activity_id ? { id: r.activity_id, deliverableName: r.deliverable_name } : null,
-      title: r.title,
-      description: r.description,
+      title: text(r.title),
+      description: text(r.description),
       owner: r.owner,
       ownerLabel: OWNER_LABEL[r.owner],
       status: r.status,
       dueDate: r.due_date,
-      resolution: r.resolution,
+      resolution: text(r.resolution),
       resolvedAt: r.resolved_at,
       createdAt: r.created_at,
       createdBy: mask(r.creator, r.creator_role),
       resolvedBy: mask(r.resolver, r.resolver_role),
-      canResolve: r.status === IssueStatus.OPEN && (!partnerView || r.owner === IssueOwner.PARTNER),
+      canResolve:
+        r.status === IssueStatus.OPEN &&
+        !r.paused_state &&
+        (!partnerView || r.owner === IssueOwner.PARTNER),
     };
   }
 
@@ -221,10 +230,20 @@ export class IssuesService {
     return this.view(await this.one(id, user), user);
   }
 
+  /** One that stopped the task is solved on the task: that is what puts it back to work. */
+  private assertNotPausing(r: IssueRow) {
+    if (r.paused_state)
+      throw new BusinessException(
+        CommonErrorCodes.ISSUE_NOT_ALLOWED,
+        'Esta pendência parou a tarefa: ela é tratada na página da tarefa ou no Quadro.',
+      );
+  }
+
   async resolve(id: string, dto: ResolveIssueDto, user: ClsUser) {
     const outbox: Outbox = [];
     const row = await withTransaction(this.ds, async (manager) => {
       const r = await this.one(id, user, manager);
+      this.assertNotPausing(r);
       if (r.status !== IssueStatus.OPEN)
         throw new BusinessException(
           CommonErrorCodes.ISSUE_NOT_ALLOWED,
@@ -252,6 +271,7 @@ export class IssuesService {
 
   async reopen(id: string, user: ClsUser) {
     const r = await this.one(id, user);
+    this.assertNotPausing(r);
     if (r.status === IssueStatus.OPEN) return this.view(r, user);
     await this.ds.getRepository(Issue).update(id, {
       status: IssueStatus.OPEN,

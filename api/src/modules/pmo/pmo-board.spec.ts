@@ -7,6 +7,7 @@ describe('pmo status interno (board)', () => {
       ActivityState.BLOCKED,
       ActivityState.ON_HOLD,
       ActivityState.TODO,
+      ActivityState.PENDING,
       ActivityState.IN_PROGRESS,
       ActivityState.DELIVERED,
       ActivityState.IN_REVIEW,

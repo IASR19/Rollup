@@ -1,4 +1,5 @@
 import type { ActivityAiReview } from '@/features/ai-review/types';
+import type { ColumnField } from '@/features/board/types';
 import type { ActivityState } from '@/features/projects/types';
 
 export type TransitionAction = 'START' | 'DELIVER' | 'START_REVIEW' | 'APPROVE' | 'REJECT' | 'SEND_TO_CLIENT' | 'CLIENT_APPROVE' | 'CLIENT_RETURN' | 'RECALL';
@@ -146,11 +147,43 @@ export interface ActivityCard {
   actions: TransitionAction[];
   /** Columns an admin may move the card to in the executor's place (board); empty for everyone else. */
   moves: ActivityState[];
+  /** Created column of the board it is in, when this user may see that column. */
+  column: { id: string; title: string } | null;
+  /** In a created column this user may not take it out of: nothing moves it. */
+  columnLocked: boolean;
+  /** Created columns it may go to without changing its step; its step's own key = out of the column. */
+  columnTargets: string[];
+  /** What stops the task (Pendência) and where it goes back to. */
+  pendency: { title: string; since: string; returnsTo: ActivityState; dueDateIfSolvedToday: string | null } | null;
+  canOpenPendency: boolean;
+  canResolvePendency: boolean;
+}
+
+/** Who has to act to solve a pendency. */
+export type PendencyOwner = 'PARTNER' | 'ROLLUP' | 'CLIENT';
+
+export const PENDENCY_OWNER_LABEL: Record<PendencyOwner, string> = { CLIENT: 'Cliente', ROLLUP: 'Equipe Rollup', PARTNER: 'Executor' };
+
+export interface Pendency {
+  id: string;
+  open: boolean;
+  title: string;
+  description: string | null;
+  owner: PendencyOwner;
+  raisedOn: string | null;
+  reportedTo: string | null;
+  openedAt: string;
+  openedBy: string | null;
+  solvedBy: string | null;
+  solvedOn: string | null;
+  resolution: string | null;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
 }
 
 export interface ActivityHistoryItem {
   id: string;
-  kind: 'STATE' | 'ASSIGN' | 'DATES' | 'FORECAST' | 'RELEASE' | 'FLOW';
+  kind: 'STATE' | 'ASSIGN' | 'DATES' | 'FORECAST' | 'RELEASE' | 'FLOW' | 'COLUMN';
   fromState: ActivityState | null;
   toState: ActivityState | null;
   revision: number;
@@ -189,6 +222,10 @@ export interface ActivityDetail extends ActivityCard {
   inputPackage: FileItem[];
   /** Deliveries and task attachments of the earlier steps of the site (see `activity`). */
   previousFiles: FileItem[];
+  /** Every pendency the task had, the newest first. */
+  pendencies: Pendency[];
+  /** Where this user may put it on the board (`columnTargets`), with what each column asks for. */
+  columnOptions: { key: string; title: string; fields: ColumnField[]; missing: string | null }[];
   rejectionCategories: { id: string; name: string }[];
   allowedExtensions: string[];
   /** Admin only: the project's attachment fields. */
