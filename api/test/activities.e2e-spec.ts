@@ -355,6 +355,25 @@ describe('Activities, transitions and files (e2e)', () => {
     expect(site.body.stage).toBe(`DELIV:${project.pipeline[1].id}`);
   });
 
+  it('the board search takes several sites separated by ";"', async () => {
+    const project = await createProject(ctx);
+    const admin = http(ctx.app, ctx.admin);
+    await admin.post('/sites/import/commit').send({ projectId: project.id, rows: sites(3, 'MSR') });
+    const found = async (search: string) => {
+      const res = await admin
+        .get(`/activities?projectId=${project.id}&projectDeliverableId=${project.pipeline[0].id}`)
+        .query({ search })
+        .expect(200);
+      return (res.body.items as { site: { siteCode: string } }[])
+        .map((i) => i.site.siteCode)
+        .sort();
+    };
+    expect(await found('MSR001')).toEqual(['MSR001']);
+    expect(await found(' msr001 ; MSR-3;;MSR001; ')).toEqual(['MSR001', 'MSR003']);
+    expect(await found(' ; ')).toHaveLength(3);
+    expect(await found('MSR001; nada')).toEqual(['MSR001']);
+  });
+
   it('admin plans one activity and the board filters overdue work', async () => {
     const project = await createProject(ctx);
     const admin = http(ctx.app, ctx.admin);

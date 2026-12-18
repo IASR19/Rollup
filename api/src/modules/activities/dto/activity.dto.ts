@@ -57,7 +57,7 @@ export class ActivityListQuery {
 
   @IsOptional()
   @IsString()
-  @MaxLength(80)
+  @MaxLength(4000, { message: 'A busca aceita até 4.000 caracteres por vez.' })
   search?: string;
 
   @IsOptional()

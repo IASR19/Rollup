@@ -50,7 +50,7 @@ import {
   TransitionAction,
   TransitionContext,
 } from '../pipeline/pipeline.rules';
-import { confidentialText } from '../pmo/pmo.rules';
+import { confidentialText, searchTerms } from '../pmo/pmo.rules';
 import { PipelineSyncService } from '../projects/pipeline-sync.service';
 import { ReviewsService } from '../reviews/reviews.service';
 import { escapeLike } from '../sites/sites.service';
@@ -408,10 +408,12 @@ export class ActivitiesService {
     if (q.targetId) where.push(`s.target_id = ${p(q.targetId)}`);
     // Open work includes steps waiting for release: they can be started early.
     if (q.open) where.push(`a.state IN ${OPEN_STATES_SQL}`);
-    if (q.search) {
-      const term = p(`%${escapeLike(q.search.trim())}%`);
+    // Several sites at once: terms separated by ";" (any of them matches), as in the PMO panel.
+    const terms = searchTerms(q.search);
+    if (terms.length) {
+      const any = `ANY(${p(terms.map((t) => `%${escapeLike(t)}%`))}::text[])`;
       where.push(
-        `(s.client_code ILIKE ${term} OR s.site_code ILIKE ${term} OR s.name ILIKE ${term} OR s.city ILIKE ${term})`,
+        `(s.client_code ILIKE ${any} OR s.site_code ILIKE ${any} OR s.name ILIKE ${any} OR s.city ILIKE ${any})`,
       );
     }
     return where;

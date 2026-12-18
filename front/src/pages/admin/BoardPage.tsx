@@ -526,7 +526,7 @@ export default function BoardPage() {
           />
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
             <Box component="label" htmlFor="board-search" sx={{ fontSize: 13, fontWeight: 600, color: tokens.label }}>
-              Buscar
+              Buscar (vários: separe por ;)
             </Box>
             <OutlinedInput
               id="board-search"
