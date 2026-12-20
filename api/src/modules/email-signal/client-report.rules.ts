@@ -25,6 +25,8 @@ export interface ReportRow {
   technologies: string | null;
   /** Day it was sent to the client, YYYY-MM-DD. */
   sentDate: string;
+  /** Which time the client receives it: 1 = first send, 2 = after one client return, and so on. */
+  sendNumber: number;
 }
 
 export interface ReportVars {
@@ -44,6 +46,7 @@ export const REPORT_COLUMNS = [
   { key: 'TECHNOLOGIES', title: 'Tecnologias' },
   { key: 'META_PLAN', title: 'Meta plan' },
   { key: 'SENT_DATE', title: 'Data real' },
+  { key: 'SEND', title: 'Tipo de entrega' },
 ] as const;
 export type ReportColumn = (typeof REPORT_COLUMNS)[number]['key'];
 export const REPORT_COLUMN_KEYS: readonly ReportColumn[] = REPORT_COLUMNS.map((c) => c.key);
@@ -82,6 +85,9 @@ const BLANK = '—';
 export function activityLabel(code: string): string {
   return code === WAR_ROOM_CODE ? 'WR' : code;
 }
+
+/** As the client reads it: the first delivery, or a revision after the client returned it. */
+export const sendLabel = (n: number) => (n > 1 ? 'Entrega de revisão' : 'Primeira entrega');
 
 /** SN → "Site novo", AS → "Ampliação de site"; anything else as the sheet has it. */
 const KIND_LABEL: Record<string, [string, string]> = {
@@ -129,6 +135,7 @@ function reportCell(r: ReportRow, key: ReportColumn): string {
     TECHNOLOGIES: r.technologies,
     META_PLAN: metaPlanLabel(r.target),
     SENT_DATE: dateLabel(r.sentDate),
+    SEND: sendLabel(r.sendNumber),
   }[key];
   return value?.trim() || BLANK;
 }

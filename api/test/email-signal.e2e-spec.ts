@@ -140,6 +140,7 @@ describe('Controle de e-mail (e2e)', () => {
       'TECHNOLOGIES',
       'META_PLAN',
       'SENT_DATE',
+      'SEND',
     ]);
     expect(fresh.body.defaults.columns).toEqual(fresh.body.columns);
 
@@ -372,6 +373,21 @@ describe('Controle de e-mail (e2e)', () => {
     expect(today.body.html).toMatch(/<td[^>]*>WR<\/td>/);
     expect(today.body.html).toContain('Data real');
     expect(today.body.html).not.toContain('Valor');
+    expect(today.body.html).toMatch(/<td[^>]*>Primeira entrega<\/td>/);
+
+    // Once the client returned it, the same task goes back as a resend.
+    await ctx.ds.query(
+      `INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, from_state, to_state,
+                                    revision, action, created_by)
+       SELECT activity_id, project_id, site_id, partner_id, kind, from_state, to_state, revision,
+              'CLIENT_RETURN', created_by
+         FROM activity_events WHERE activity_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [wr('CEIIP').id],
+    );
+    const resend = await admin()
+      .get(`/email-signal/client-report/preview?projectId=${project.id}`)
+      .expect(200);
+    expect(resend.body.html).toMatch(/<td[^>]*>Entrega de revisão<\/td>/);
 
     const yesterday = (
       await ctx.ds.query(

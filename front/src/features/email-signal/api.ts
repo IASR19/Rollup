@@ -28,6 +28,7 @@ export const REPORT_COLUMNS = [
   { key: 'TECHNOLOGIES', title: 'Tecnologias' },
   { key: 'META_PLAN', title: 'Meta plan' },
   { key: 'SENT_DATE', title: 'Data real' },
+  { key: 'SEND', title: 'Tipo de entrega' },
 ] as const;
 
 /** The e-mails a project configures (same keys as the API). */

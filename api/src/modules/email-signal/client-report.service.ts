@@ -25,6 +25,7 @@ interface Row {
   pmo_scope: unknown;
   kind: string | null;
   sent_date: string;
+  send_number: number;
 }
 
 /**
@@ -73,6 +74,7 @@ export class ClientReportService {
       kind: r.kind,
       technologies: technologiesFrom(r.pmo_scope),
       sentDate: r.sent_date,
+      sendNumber: r.send_number,
     }));
     // The project's report template: recipients, copy, text and columns (decision I115).
     const template = await this.templates.reportTemplate(q.projectId);
@@ -93,14 +95,17 @@ export class ClientReportService {
   /**
    * Tasks sent to the client on `date` (São Paulo) and not returned since: a document the client
    * sent back the same day is back in progress and stays out. Grouped by activity, in the order of
-   * the project pipeline (all WRs, then PPIs, then BOQs…).
+   * the project pipeline (all WRs, then PPIs, then BOQs…). The send number counts the client's
+   * returns only: an internal rejection bumps the revision but never reached the client.
    */
   private rows(projectId: string, date: string): Promise<Row[]> {
     return this.ds.query(
       `SELECT s.site_code, s.client_code, s.city, s.uf,
               COALESCE(t.month, pmo.meta_month) AS target, dt.code AS document_code,
               pmo.scope AS pmo_scope, pmo.kind,
-              to_char(a.sent_at AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') AS sent_date
+              to_char(a.sent_at AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') AS sent_date,
+              (SELECT COUNT(*) FROM activity_events e
+                WHERE e.activity_id = a.id AND e.action = 'CLIENT_RETURN')::int + 1 AS send_number
          FROM activities a
          JOIN sites s ON s.id = a.site_id AND s.deleted_at IS NULL
          JOIN deliverable_types dt ON dt.id = a.deliverable_type_id

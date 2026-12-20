@@ -7,6 +7,7 @@ import {
   reportBody,
   ReportRow,
   reportSubject,
+  sendLabel,
   summaryLine,
   technologiesFrom,
 } from './client-report.rules';
@@ -23,6 +24,7 @@ const row = (over: Partial<ReportRow> = {}): ReportRow => ({
   kind: 'SN',
   technologies: '4G 700/1800 · 5G 3500',
   sentDate: '2026-12-13',
+  sendNumber: 1,
   ...over,
 });
 
@@ -37,7 +39,26 @@ describe('client daily report', () => {
       'Tecnologias',
       'Meta plan',
       'Data real',
+      'Tipo de entrega',
     ]);
+  });
+
+  it('tells a first send from a resend after the client returned it', () => {
+    expect(sendLabel(1)).toBe('Primeira entrega');
+    expect(sendLabel(2)).toBe('Entrega de revisão');
+    expect(sendLabel(3)).toBe('Entrega de revisão');
+    expect(sendLabel(0)).toBe('Primeira entrega');
+    const body = reportBody(
+      { ...D, columns: ['SIGLA', 'SEND'] },
+      {
+        projeto: 'P',
+        date: '2026-12-13',
+        rows: [row(), row({ siteCode: 'PEIDT', sendNumber: 3 })],
+      },
+    );
+    expect(body.text).toContain(
+      'Sigla | Tipo de entrega\nPEAPG | Primeira entrega\nPEIDT | Entrega de revisão',
+    );
   });
 
   it('names the activity and the type of site as the client does', () => {
@@ -121,10 +142,10 @@ describe('client daily report', () => {
     expect(body.text).toContain('Total: 2 war rooms · 1 site novo · 1 ampliação de site');
     expect(body.text).toContain('Atenciosamente,');
     expect(body.text).toContain(
-      'Atividade | Sigla | Código do cliente | Cidade/UF | Tipo de site | Tecnologias | Meta plan | Data real',
+      'Atividade | Sigla | Código do cliente | Cidade/UF | Tipo de site | Tecnologias | Meta plan | Data real | Tipo de entrega',
     );
     expect(body.text).toContain(
-      'WR | PEAPG | PE588700 | Água Preta/PE | Site novo | 4G 700/1800 · 5G 3500 | jan/27 | 13/12/2026',
+      'WR | PEAPG | PE588700 | Água Preta/PE | Site novo | 4G 700/1800 · 5G 3500 | jan/27 | 13/12/2026 | Primeira entrega',
     );
     expect(body.text).toContain('WR | PEIDT | PE588700 | PE | Ampliação de site |');
     expect(body.html).toContain('<th style=');
