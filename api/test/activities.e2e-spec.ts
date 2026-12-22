@@ -259,6 +259,40 @@ describe('Activities, transitions and files (e2e)', () => {
     ).toBe(true);
     expect(hist.submissions).toHaveLength(3);
 
+    // Trail on the site timeline: each revision, who did what and why it was rejected.
+    const [adminName] = (
+      await ctx.ds.query(
+        `SELECT u.name FROM activity_events e JOIN users u ON u.id = e.created_by
+          WHERE e.activity_id = $1 AND e.action = 'APPROVE'`,
+        [first.id as string],
+      )
+    ).map((r: { name: string }) => r.name);
+    type Trail = {
+      revision: number;
+      entries: { kind: string; by: string; category: string | null; reason: string | null }[];
+    }[];
+    const firstId = first.id as string;
+    const nextId = next.id as string;
+    type Detail = { pipeline: { id: string; trail: Trail }[] };
+    const step = (body: Detail, id: string) => body.pipeline.find((p) => p.id === id)!;
+    const adminView = (await admin.get(`/activities/${firstId}`).expect(200)).body as Detail;
+    const partnerView = hist as Detail;
+    const trail = step(adminView, firstId).trail;
+    expect(trail.map((r) => [r.revision, r.entries.map((e) => e.kind)])).toEqual([
+      [0, ['STARTED', 'DELIVERED', 'REJECTED']],
+      [1, ['DELIVERED', 'APPROVED']],
+    ]);
+    expect(trail[0].entries[2]).toMatchObject({
+      by: adminName,
+      category: proj.body.rejectionCategories[0].label,
+      reason: 'Falta a cota da torre.',
+    });
+    expect(trail[1].entries[1].by).toBe(adminName);
+    // The executor: only this task's trail, with the team instead of internal names.
+    const partnerTrail = step(partnerView, firstId).trail;
+    expect(partnerTrail[0].entries[2].by).toBe('Equipe Rollup');
+    expect(step(partnerView, nextId).trail).toEqual([]);
+
     // Logical delete: the row stays, the file disappears from lists. The executor only deletes
     // files of the revision in progress (I113): an approved one is refused.
     expect((await http(ctx.app, a.session).delete(`/files/${sub1b.body.id}`)).status).toBe(400);

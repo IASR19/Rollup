@@ -6,6 +6,7 @@ import { formatDateShort } from '@/lib/format';
 import { StatusChip } from '@/shared/ui/Feedback';
 import { tokens } from '@/theme/tokens';
 
+import { StepTrail } from './StepTrail';
 import { executorOf, milestones } from './timeline';
 import type { TimelineStep } from './types';
 
@@ -16,7 +17,8 @@ const DOT = 22;
 
 /**
  * The site's pipeline as a green line with one dot per step: who does it, where it stands and when it
- * moved (check = done, filled centre = under way, hollow = not started, grey dash = not part of this site). Side by side on wide screens, one below the other on the phone.
+ * moved, by whom (check = done, filled centre = under way, hollow = not started, grey dash = not part of this site), and each
+ * step's trail of revisions when the user may see it. Side by side on wide screens, one below the other on the phone.
  */
 export function SiteTimeline({ steps, currentId }: { steps: TimelineStep[]; currentId: string }) {
   // A step that does not apply does not break the line: it goes on as it came.
@@ -98,9 +100,12 @@ export function SiteTimeline({ steps, currentId }: { steps: TimelineStep[]; curr
             <StatusChip label={STATE_LABEL[s.state]} tone={STATE_TONE[s.state]} sx={{ my: 0.75 }} />
             {milestones(s).map((m) => (
               <Box key={m.label} sx={{ fontSize: 12, color: tokens.muted, fontVariantNumeric: 'tabular-nums' }}>
-                {m.label} em {formatDateShort(m.at)}
+                {m.label}
+                {m.by && !m.registered && ` por ${m.by}`} em {formatDateShort(m.at)}
+                {m.by && m.registered && ` (registrado por ${m.by})`}
               </Box>
             ))}
+            <StepTrail rounds={s.trail ?? []} />
           </Box>
         );
       })}

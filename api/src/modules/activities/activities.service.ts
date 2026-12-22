@@ -66,6 +66,7 @@ import {
 } from './activity.sql';
 import { ActivityPendencyService } from './activity-pendency.service';
 import { ActivityPlanningService } from './activity-planning.service';
+import { TrailEvent, trailOf, TrailRound } from './activity-trail';
 import {
   ActivityListQuery,
   AssignActivitiesDto,
@@ -694,6 +695,10 @@ export class ActivitiesService {
       this.pendencies.list(this.ds.manager, row, user),
     ]);
     const card = this.card(row, user, columns);
+    const trails = await this.trails(
+      partnerView ? [row.id] : pipeline.map((p) => p.id),
+      partnerView,
+    );
     // Confidential project: the executor never sees the client, not even inside the scope text.
     const hide = (text: string | null) =>
       partnerView && row.confidential && work ? confidentialText(text, work.client_name) : text;
@@ -726,6 +731,11 @@ export class ActivitiesService {
         approvedAt: p.approved_at,
         sentAt: p.sent_at,
         clientApprovedAt: p.client_approved_at,
+        /**
+         * What happened to each revision and who did it (admin and PMO: every step; the executor:
+         * only this task, with the team's names hidden). Empty when not shown.
+         */
+        trail: trails.get(p.id) ?? [],
       })),
       /** Every pendency the task had, the newest first. */
       pendencies,
@@ -794,6 +804,45 @@ export class ActivitiesService {
               : e.user_name,
         })),
     };
+  }
+
+  /** Trail of each task (activity-trail.ts): its events and who uploaded each revision's files. */
+  private async trails(activityIds: string[], partnerView: boolean) {
+    const [events, uploads] = await Promise.all([
+      this.ds.query<TrailEvent[]>(
+        `SELECT e.activity_id, e.kind::text AS kind, e.action, e.revision, e.reason, e.data, e.created_at,
+                u.name AS user_name, u.role::text AS user_role, rc.name AS category
+           FROM activity_events e
+           LEFT JOIN users u ON u.id = e.created_by
+           LEFT JOIN rejection_categories rc ON rc.id = e.rejection_category_id
+          WHERE e.activity_id = ANY($1) AND e.kind IN ('STATE', 'RELEASE')
+          ORDER BY e.created_at, e.id`,
+        [activityIds],
+      ),
+      this.ds.query<{ activity_id: string; revision: number; names: string[] }[]>(
+        `SELECT f.activity_id, f.revision, array_agg(DISTINCT u.name ORDER BY u.name) AS names
+           FROM files f JOIN users u ON u.id = f.created_by
+          WHERE f.activity_id = ANY($1) AND f.kind = 'SUBMISSION' AND f.status = 'READY'
+            AND f.deleted_at IS NULL
+          GROUP BY f.activity_id, f.revision`,
+        [activityIds],
+      ),
+    ]);
+    const result = new Map<string, TrailRound[]>();
+    for (const id of activityIds) {
+      const uploaders = new Map(
+        uploads.filter((u) => u.activity_id === id).map((u) => [u.revision, u.names]),
+      );
+      result.set(
+        id,
+        trailOf(
+          events.filter((e) => e.activity_id === id),
+          uploaders,
+          { partnerView },
+        ),
+      );
+    }
+    return result;
   }
 
   /**

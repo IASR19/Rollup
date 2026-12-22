@@ -455,6 +455,30 @@ describe('Controle de e-mail (e2e)', () => {
           )
         ).status,
       ).toBe(400);
+
+    // Grouped by the site's goal, month by month (not by site code): CEXXB (02/2027) before CEIIP
+    // (03/2027), both sent today.
+    await ctx.ds.query(`UPDATE activities SET sent_at = now() WHERE id = $1`, [wr('CEXXB').id]);
+    const goals: { id: string; month: string }[] = await ctx.ds.query(
+      `INSERT INTO targets (project_id, month) VALUES ($1, '2027-03'), ($1, '2027-02')
+       ON CONFLICT (project_id, month) DO UPDATE SET month = EXCLUDED.month RETURNING id, month`,
+      [project.id],
+    );
+    const goal = new Map(goals.map((g) => [g.month, g.id]));
+    for (const [code, month] of [
+      ['CEIIP', '2027-03'],
+      ['CEXXB', '2027-02'],
+    ])
+      await ctx.ds.query(
+        `UPDATE sites SET target_id = $3 WHERE project_id = $1 AND site_code = $2`,
+        [project.id, code, goal.get(month)],
+      );
+    const byGoal = (
+      await admin().get(`/email-signal/client-report/preview?projectId=${project.id}`).expect(200)
+    ).body.html as string;
+    expect(byGoal.indexOf('CEXXB')).toBeGreaterThan(-1);
+    expect(byGoal.indexOf('CEXXB')).toBeLessThan(byGoal.indexOf('CEIIP'));
+
     const pmo = await userSession(ctx, UserRole.PMO);
     expect(
       (

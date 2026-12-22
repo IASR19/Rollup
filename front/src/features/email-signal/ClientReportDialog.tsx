@@ -67,7 +67,7 @@ export function ClientReportDialog({ projectId, onClose }: { projectId: string; 
                 sx={{ width: '100%', height: 320, border: `1px solid ${tokens.line}`, borderRadius: '6px', background: '#fff' }}
               />
               <Note tone="info">
-                Entram só as atividades enviadas ao cliente nesse dia, agrupadas na ordem do pipeline do projeto (os de dias anteriores, ainda em análise, ficam de fora). O botão
+                Entram só as atividades enviadas ao cliente nesse dia, agrupadas pela meta do site, mês a mês (fevereiro, depois março…; sem meta no fim), e dentro de cada meta na ordem do pipeline do projeto (os de dias anteriores, ainda em análise, ficam de fora). O botão
                 baixa um rascunho (.eml): abra o arquivo, confira no Outlook e envie.
               </Note>
             </>

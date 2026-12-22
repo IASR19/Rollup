@@ -199,6 +199,28 @@ export interface ActivityHistoryItem {
 }
 
 /** One step of the site: who does it and when it moved (dates of a past revision may remain after a return). */
+/** One thing that happened to a revision of a task (see the API's activity-trail.ts). */
+export type TrailKind =
+  'STARTED' | 'DELIVERED' | 'RECALLED' | 'REVIEW_STARTED' | 'APPROVED' | 'REJECTED' | 'SENT' | 'CLIENT_APPROVED' | 'CLIENT_RETURNED' | 'PENDING' | 'PENDING_SOLVED' | 'RELEASED';
+
+export interface TrailEntry {
+  kind: TrailKind;
+  at: string;
+  /** Who did it (null: the system; "Equipe Rollup" for an executor looking at the team's actions). */
+  by: string | null;
+  /** Done by the team on the board in the executor's place. */
+  byTeamMove: boolean;
+  category: string | null;
+  reason: string | null;
+  /** Delivered: who uploaded the files, when not only who delivered. */
+  uploadedBy: string[];
+}
+
+export interface TrailRound {
+  revision: number;
+  entries: TrailEntry[];
+}
+
 export interface TimelineStep {
   id: string;
   code: string;
@@ -211,6 +233,8 @@ export interface TimelineStep {
   approvedAt: string | null;
   sentAt: string | null;
   clientApprovedAt: string | null;
+  /** Each revision and who did what (admin and PMO: every step; the executor: only their task). */
+  trail?: TrailRound[];
 }
 
 export interface ActivityDetail extends ActivityCard {

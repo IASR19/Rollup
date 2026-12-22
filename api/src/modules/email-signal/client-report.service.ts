@@ -94,8 +94,9 @@ export class ClientReportService {
 
   /**
    * Tasks sent to the client on `date` (São Paulo) and not returned since: a document the client
-   * sent back the same day is back in progress and stays out. Grouped by activity, in the order of
-   * the project pipeline (all WRs, then PPIs, then BOQs…). The send number counts the client's
+   * sent back the same day is back in progress and stays out. Grouped by the site's goal (meta), in
+   * month order (all of February, then March…; no goal last), then by activity in the order of the
+   * project pipeline (WRs, then PPIs, then BOQs…) and site code. The send number counts the client's
    * returns only: an internal rejection bumps the revision but never reached the client.
    */
   private rows(projectId: string, date: string): Promise<Row[]> {
@@ -119,7 +120,7 @@ export class ClientReportService {
         WHERE a.project_id = $1 AND a.deleted_at IS NULL
           AND a.state IN ('SENT_TO_CLIENT', 'CLIENT_APPROVED')
           AND (a.sent_at AT TIME ZONE 'America/Sao_Paulo')::date = $2::date
-        ORDER BY pd.position, s.site_code`,
+        ORDER BY COALESCE(t.month, pmo.meta_month) NULLS LAST, pd.position, s.site_code`,
       [projectId, date],
     );
   }
