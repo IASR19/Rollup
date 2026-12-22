@@ -30,6 +30,7 @@ import { ClientReportButton } from '@/features/email-signal/ClientReportDialog';
 import { AssignedNote } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityCard, NEEDS_REASON, type TransitionAction } from '@/features/activities/types';
 import { BoardConfigDialog } from '@/features/board/BoardConfigDialog';
+import { exportBoard } from '@/features/board/export';
 import { ColumnEntryDialog } from '@/features/board/ColumnEntryDialog';
 import { columnKeyOf, dropOn, missingFor } from '@/features/board/drop';
 import { useBoardColumns } from '@/features/board/queries';
@@ -43,6 +44,7 @@ import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { CheckLine, SelectInput } from '@/shared/ui/Fields';
 import { PageHeading, Panel } from '@/shared/ui/Layout';
 import { PersonAvatar } from '@/shared/ui/PersonAvatar';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
 import { chipTones, noteTones, tokens } from '@/theme/tokens';
@@ -490,6 +492,24 @@ export default function BoardPage() {
   };
 
   const open = (c: ActivityCard) => navigate(`${base}/atividades/${c.id}`);
+  const onExport = () => {
+    const keys = new Set(columns.map((c) => c.key));
+    const partnerId = params.get('partnerId');
+    const projectName = project.data?.name ?? projects.find((p) => p.id === projectId)?.name ?? 'projeto';
+    return exportBoard({
+      cards: board.data?.items ?? [],
+      columns,
+      columnOf: (c) => columnKeyOf(c, keys),
+      projectName,
+      filters: [
+        ['Documento', pipeline.find((p) => p.id === params.get('projectDeliverableId'))?.name ?? ''],
+        ['Executor', partnerId === 'none' ? 'Sem executor' : (lookups.data?.partners?.find((p) => p.id === partnerId)?.name ?? '')],
+        ['Busca', params.get('search') ?? ''],
+        ['Só atrasados', params.get('overdue') === 'true' ? 'Sim' : ''],
+      ],
+      truncated: board.data?.truncated ? { limit: board.data.limit } : null,
+    });
+  };
   const unassignedOpen = (board.data?.items ?? []).filter((c) => !c.partner && OPEN_STATES.includes(c.state));
   const activeFilters = FILTERS.some((k) => params.get(k));
   const pipeline = project.data?.pipeline ?? [];
@@ -624,6 +644,7 @@ export default function BoardPage() {
                     Configurar quadro
                   </Button>
                 )}
+                <ExportButton disabled={!board.data.items.length} onExport={onExport} />
                 {(board.data.unassigned ?? 0) > 0 && params.get('partnerId') !== 'none' && (
                   <Button size="small" variant="link" onClick={() => setParam('partnerId', 'none')}>
                     {board.data.unassigned === 1 ? '1 tarefa aberta sem executor' : `${formatInt(board.data.unassigned ?? 0)} tarefas abertas sem executor`}

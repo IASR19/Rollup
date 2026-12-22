@@ -1,6 +1,7 @@
 import { Box } from '@mui/material';
 import { useSearchParams } from 'react-router-dom';
 
+import { useAiFilterLabels } from '@/features/ai-admin/export';
 import { useAiFilters } from '@/features/ai-admin/filters';
 import { excludedCaption, percent, perDoc } from '@/features/ai-admin/format';
 import { useAiRankings } from '@/features/ai-admin/queries';
@@ -10,6 +11,8 @@ import { CellTitle, type Column, DataTable } from '@/shared/ui/DataTable';
 import { StatusChip } from '@/shared/ui/Feedback';
 import { SelectInput } from '@/shared/ui/Fields';
 import { Muted, Panel, PanelBody, Stack } from '@/shared/ui/Layout';
+import { exportXlsx, sheet } from '@/shared/export/xlsx';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 
 import { AiFilters } from './AiFilters';
@@ -48,12 +51,48 @@ const PERSON_COLUMNS: Column<RankedPerson>[] = [
   { key: 'zero', header: 'Sem nenhum ajuste', align: 'right', render: (r) => num(percent(r.zeroPct)) },
 ];
 
+function exportRanking(kind: RankingKind, items: RankedTopic[] | RankedPerson[], filters: [string, string][]) {
+  const label = KINDS.find((k) => k.value === kind)!.label;
+  const sheets =
+    kind === 'topics'
+      ? [
+          sheet<RankedTopic>({
+            name: label,
+            rows: items as RankedTopic[],
+            columns: [
+              { header: 'Tema', value: (r) => r.topic ?? 'sem tema', width: 34 },
+              { header: 'Seção', value: (r) => r.section, width: 22 },
+              { header: 'Ocorrências', value: (r) => r.occurrences, format: 'int', width: 12 },
+              { header: 'Documentos', value: (r) => r.docs, format: 'int', width: 12 },
+              { header: '% dos documentos', value: (r) => r.docsPct, format: 'percent', width: 14 },
+              { header: 'Importantes', value: (r) => r.important, format: 'int', width: 12 },
+            ],
+          }),
+        ]
+      : [
+          sheet<RankedPerson>({
+            name: label,
+            rows: items as RankedPerson[],
+            columns: [
+              { header: 'Executor', value: (r) => r.partnerName, width: 26 },
+              { header: 'Empresa', value: (r) => r.companyName ?? 'Sem empresa', width: 22 },
+              { header: 'Documentos analisados', value: (r) => r.docs, format: 'int', width: 14 },
+              { header: 'Importantes por documento', value: (r) => r.importantPerDoc, format: 'number', width: 16 },
+              { header: 'Recomendados por documento', value: (r) => r.recommendedPerDoc, format: 'number', width: 16 },
+              { header: 'Sem nenhum ajuste', value: (r) => r.zeroPct, format: 'percent', width: 14 },
+            ],
+          }),
+        ];
+  return exportXlsx(sheets, { fileName: `ia-ranking-${kind}`, title: `IA · Ranking · ${label}`, filters });
+}
+
 export default function RankingsTab() {
   const filters = useAiFilters();
   const [params, setParams] = useSearchParams();
   const raw = params.get('ranking');
   const kind: RankingKind = KINDS.some((k) => k.value === raw) ? (raw as RankingKind) : 'topics';
   const result = useAiRankings(kind, filters.values);
+  const labels = useAiFilterLabels(filters.values, filters.month, kind === 'topics');
   const setKind = (v: string) =>
     setParams(
       (prev) => {
@@ -67,8 +106,11 @@ export default function RankingsTab() {
 
   return (
     <Stack>
-      <Box sx={{ maxWidth: 280 }}>
-        <SelectInput label="Ranking" value={kind} onValueChange={setKind} options={KINDS} />
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 2, flexWrap: 'wrap' }}>
+        <Box sx={{ width: 280, maxWidth: '100%' }}>
+          <SelectInput label="Ranking" value={kind} onValueChange={setKind} options={KINDS} />
+        </Box>
+        <ExportButton disabled={!result.data?.items.length} onExport={() => exportRanking(kind, result.data!.items, labels)} />
       </Box>
       <AiFilters filters={filters} withPartner={kind === 'topics'} />
       {result.isPending ? (

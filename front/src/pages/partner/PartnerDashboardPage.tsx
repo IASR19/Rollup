@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { exportMyFinance } from '@/features/finance/export';
 import { itemColumns, PayoutDialog } from '@/features/finance/PayoutDialog';
 import type { MyFinance } from '@/features/finance/types';
 import { formatDay, formatInt, formatMoney, formatMonth } from '@/lib/format';
@@ -10,6 +11,7 @@ import { api } from '@/shared/api/client';
 import { CellTitle, type Column, DataTable } from '@/shared/ui/DataTable';
 import { Note, StatsRail } from '@/shared/ui/Feedback';
 import { PageHeading, Panel, PanelBody, PanelHead } from '@/shared/ui/Layout';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { tokens } from '@/theme/tokens';
 
@@ -37,6 +39,13 @@ export default function PartnerDashboardPage() {
         eyebrow="Meu painel"
         title="Valores e produção"
         subtitle="Um documento entra em “a receber” quando o cliente aprova. No fechamento do mês, ele é pago e passa para “recebido”."
+        actions={
+          <ExportButton
+            size="medium"
+            disabled={!data.data || (!data.data.receivable.length && !data.data.payouts.length)}
+            onExport={() => exportMyFinance(data.data!)}
+          />
+        }
       />
       {data.isPending ? (
         <LoadingBlock />

@@ -9,10 +9,12 @@ import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { SelectInput, TextInput } from '@/shared/ui/Fields';
 import { Panel, PanelBody, PanelHead } from '@/shared/ui/Layout';
 import { Pager } from '@/shared/ui/Pager';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { tokens } from '@/theme/tokens';
 
 import { ExecutiveProjectMark } from './ExecutiveProjectMark';
+import { exportPmts } from './export';
 import { PmtsDialog, PoChip } from './PmtsDialog';
 import { SlicerStrip } from './Slicer';
 import { anySlicer } from './slicers';
@@ -227,11 +229,17 @@ export function PmtsPicker({
         title={title}
         subtitle={subtitle}
         actions={
-          picker.listFilter ? (
-            <Button variant="link" onClick={picker.resetList}>
-              Limpar filtros
-            </Button>
-          ) : undefined
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+            {picker.listFilter && (
+              <Button variant="link" onClick={picker.resetList}>
+                Limpar filtros
+              </Button>
+            )}
+            <ExportButton
+              disabled={!list.data?.total}
+              onExport={() => exportPmts({ query: picker.exportQuery, filters, search: filters.search, status: projectId ? status : '', projectName })}
+            />
+          </Box>
         }
       />
       <PanelBody>

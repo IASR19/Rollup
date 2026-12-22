@@ -13,7 +13,7 @@ import { useToast } from '@/shared/ui/Toast';
 import { tokens } from '@/theme/tokens';
 
 import type { ProjectDetail } from '../types';
-import { downloadBlob } from '../workbook';
+import { downloadBlob } from '@/shared/export/files';
 import { buildWorkbook, fileBase, type SectionKey, sheetHasRows, totalLabel } from './excel';
 import { type CardHeader, DueBody, ExportCard, HandsBody, PmoBody, StepsBody, SummaryBody, WeeksBody } from './MeetingCards';
 import { buildReport, type MeetingData, type MeetingFilters, type MeetingReport } from './report';

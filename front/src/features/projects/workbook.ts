@@ -1,21 +1,6 @@
+import { downloadBlob, excel, slug } from '@/shared/export/files';
+
 import { type CellValue, cellToValue, FIELD_LABEL, IMPORT_FIELDS, parseCsv, SITUATIONS, TASK_KIND_LABEL, type TaskKind } from './sheet';
-
-/** exceljs is large: loaded only when a spreadsheet is actually read or written. */
-export async function excel() {
-  const mod = await import('exceljs');
-  return (mod as unknown as { default?: typeof mod }).default ?? mod;
-}
-
-export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 export interface LoadedSheet {
   name: string;
@@ -65,14 +50,6 @@ const columnLetter = (n: number) => {
   for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
   return s;
 };
-
-const slug = (v: string) =>
-  v
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
 
 /** Rows of the template that get the drop-down lists. */
 const TEMPLATE_ROWS = 5000;

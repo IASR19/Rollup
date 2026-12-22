@@ -18,6 +18,8 @@ import { CellTitle, type Column, DataTable } from '@/shared/ui/DataTable';
 import { Note, StatsRail, StatusChip } from '@/shared/ui/Feedback';
 import { CheckLine, fieldError, SelectInput, TextInput } from '@/shared/ui/Fields';
 import { PageHeading, Panel } from '@/shared/ui/Layout';
+import { exportXlsx, sheet } from '@/shared/export/xlsx';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
 import type { Tone } from '@/theme/tokens';
@@ -193,6 +195,28 @@ function UserFormDialog({
   );
 }
 
+function exportUsers(rows: UserRow[]) {
+  return exportXlsx(
+    [
+      sheet({
+        name: 'Usuários',
+        rows,
+        columns: [
+          { header: 'Nome', value: (u) => u.name, width: 28 },
+          { header: 'E-mail', value: (u) => u.email, width: 32 },
+          { header: 'Perfil', value: (u) => (u.superAdmin ? 'Superadmin' : ROLE_LABEL[u.role]), width: 14 },
+          { header: 'Executor vinculado', value: (u) => u.partner?.name, width: 24 },
+          { header: 'Situação', value: (u) => STATUS[u.status].label, width: 20 },
+          { header: 'Ativo', value: (u) => u.active, width: 8 },
+          { header: 'Último acesso', value: (u) => u.lastLoginAt, format: 'datetime', width: 17 },
+          { header: 'Criado em', value: (u) => u.createdAt, format: 'datetime', width: 17 },
+        ],
+      }),
+    ],
+    { fileName: 'usuarios', title: 'Usuários da Rollup' },
+  );
+}
+
 export default function UsersPage() {
   const toast = useToast();
   const [formOpen, setFormOpen] = useState(false);
@@ -288,18 +312,21 @@ export default function UsersPage() {
         title="Usuários"
         subtitle="Quem entra na Rollup. Executores veem apenas as próprias atividades; o PMO consulta tudo, sem valores, e não altera nada."
         actions={
-          canEdit && (
-          <Button
-            variant="cta"
-            startIcon={<UserPlus />}
-            onClick={() => {
-              setEditing(null);
-              setFormOpen(true);
-            }}
-          >
-            Convidar usuário
-          </Button>
-          )
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+            <ExportButton size="medium" disabled={!users.data?.items.length} onExport={() => exportUsers(users.data?.items ?? [])} />
+            {canEdit && (
+              <Button
+                variant="cta"
+                startIcon={<UserPlus />}
+                onClick={() => {
+                  setEditing(null);
+                  setFormOpen(true);
+                }}
+              >
+                Convidar usuário
+              </Button>
+            )}
+          </Box>
         }
       />
       {users.isPending ? (

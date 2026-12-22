@@ -4,13 +4,16 @@ import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { formatUsd } from '@/features/ai-admin/format';
 import { percent, perDoc } from '@/features/ai-admin/format';
 import { useAiFilters } from '@/features/ai-admin/filters';
-import { useAiEffectiveness } from '@/features/ai-admin/queries';
+import { cleanQuery, useAiFilterLabels } from '@/features/ai-admin/export';
+import { filterQuery, useAiEffectiveness } from '@/features/ai-admin/queries';
 import type { EffectivenessItem } from '@/features/ai-admin/types';
 import { revisionLabel } from '@/features/projects/types';
 import { formatDateShort, formatInt, plural } from '@/lib/format';
 import { CellTitle, type Column, DataTable } from '@/shared/ui/DataTable';
 import { StatsRail } from '@/shared/ui/Feedback';
 import { Muted, Panel, PanelBody, Stack } from '@/shared/ui/Layout';
+import { exportXlsx, fetchAllPages, sheet } from '@/shared/export/xlsx';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { tokens } from '@/theme/tokens';
 
@@ -51,6 +54,31 @@ export default function EffectivenessTab() {
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get('pag')) || 1);
   const result = useAiEffectiveness(filters.values, page);
+  const labels = useAiFilterLabels(filters.values, filters.month, false);
+  const onExport = async () => {
+    const rows = await fetchAllPages<EffectivenessItem>('/ai-admin/effectiveness', cleanQuery(filterQuery(filters.values, false)));
+    await exportXlsx(
+      [
+        sheet({
+          name: 'Documentos analisados',
+          rows,
+          columns: [
+            { header: 'Site', value: (r) => r.siteCode, width: 13 },
+            { header: 'Tipo de atividade', value: (r) => r.typeName, width: 22 },
+            { header: 'Revisão', value: (r) => revisionLabel(r.revision), width: 9 },
+            { header: 'Executor', value: (r) => r.partnerName, width: 24 },
+            { header: 'Empresa', value: (r) => r.companyName ?? 'Sem empresa', width: 22 },
+            { header: 'Data', value: (r) => r.finishedAt, format: 'datetime', width: 17 },
+            { header: 'Ajustes importantes', value: (r) => r.important, format: 'int', width: 12 },
+            { header: 'Ajustes recomendados', value: (r) => r.recommended, format: 'int', width: 12 },
+            { header: 'Entrega automática', value: (r) => r.autoDelivered, width: 12 },
+            { header: 'Custo (US$)', value: (r) => r.costMicroUsd / 1_000_000, format: 'number', width: 12 },
+          ],
+        }),
+      ],
+      { fileName: 'ia-efetividade', title: 'IA · Efetividade (documentos analisados)', filters: labels },
+    );
+  };
   const goTo = (p: number) =>
     setParams(
       (prev) => {
@@ -65,6 +93,9 @@ export default function EffectivenessTab() {
   return (
     <Stack>
       <AiFilters filters={filters} />
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <ExportButton disabled={!result.data?.total} onExport={onExport} />
+      </Box>
       {result.isPending ? (
         <LoadingBlock />
       ) : result.isError ? (

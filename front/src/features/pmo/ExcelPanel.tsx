@@ -5,11 +5,13 @@ import { useState } from 'react';
 
 import { formatDateShort, formatInt, plural } from '@/lib/format';
 import { api } from '@/shared/api/client';
+import { exportXlsx, sheet } from '@/shared/export/xlsx';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { tokens } from '@/theme/tokens';
 
 import { SlicerStrip } from './Slicer';
-import { anySlicer, type PanelData, type SlicerKey, slicerQuery, type SlicerSelection } from './slicers';
+import { anySlicer, type PanelData, SLICERS, type SlicerKey, slicerLabel, slicerQuery, type SlicerSelection } from './slicers';
 
 type Kind = 'SN' | 'AS';
 
@@ -65,6 +67,34 @@ function headerColor(i: number, n: number): string {
   return `rgb(${from.map((f, k) => Math.round(f + (to[k] - f) * t)).join(',')})`;
 }
 
+const headerOf = (kind: Kind, key: string, label: string) => {
+  const h = HEADER[key];
+  return typeof h === 'string' ? h : (h?.[kind] ?? label.toUpperCase());
+};
+
+/** The Esteira as on screen: one line per stage with the ✓ (went past) and ✗ (stopped in it). */
+function exportEsteira(kind: Kind, data: PanelData, selection: SlicerSelection) {
+  return exportXlsx(
+    [
+      sheet({
+        name: `Esteira ${kind}`,
+        rows: data.esteira[kind],
+        columns: [
+          { header: 'Coluna da planilha', value: (s) => headerOf(kind, s.key, s.label), width: 24 },
+          { header: 'Etapa', value: (s) => s.label, width: 24 },
+          { header: 'Passaram (✓)', value: (s) => s.ok, format: 'int', width: 14 },
+          { header: 'Parados na etapa (✗)', value: (s) => s.nok, format: 'int', width: 20 },
+        ],
+      }),
+    ],
+    {
+      fileName: `esteira-${kind.toLowerCase()}-painel-pmo`,
+      title: `Painel PMO · Esteira ${kind} (como no Excel) · ${data.total} sites no escopo`,
+      filters: SLICERS.map(({ key, caption }): [string, string] => [caption, (selection[key] ?? []).map((v) => slicerLabel(key, v)).join(', ')]),
+    },
+  );
+}
+
 const panelKey = (kind: Kind, selection: SlicerSelection) => ['pmo', 'panel', kind, slicerQuery(selection)];
 const fetchPanel = (kind: Kind, selection: SlicerSelection) => api.get<PanelData>('/pmo/panel', { kind, ...slicerQuery(selection) });
 
@@ -112,7 +142,9 @@ function EsteiraBlock({ kind }: { kind: Kind }) {
             <Box sx={{ background: SHEET.badge, color: '#FFFFFF', fontWeight: 700, fontSize: 13, textAlign: 'center', py: 0.5, border: '1px solid #C55A11' }}>Esteira {kind}</Box>
           </Box>
           <SlicerStrip excel height={96} data={data} selection={selection} onChange={setSlicer} />
-          <Box sx={{ flex: 1, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end', minWidth: 120 }}>
+          <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'flex-end', gap: 0.75, minWidth: 120 }}>
+            {/* While another selection loads, `data` is still the previous one: wait for the new numbers. */}
+            <ExportButton disabled={!data || panel.isPlaceholderData} onExport={() => exportEsteira(kind, data!, selection)} />
             <ButtonBase
               disabled={!filtered}
               onClick={() => setSelection({})}
@@ -164,7 +196,6 @@ function EsteiraTable({ kind, stages }: { kind: Kind; stages: PanelData['esteira
         <tr>
           <th aria-label="Situação" />
           {stages.map((s, i) => {
-            const h = HEADER[s.key];
             return (
               <Box
                 component="th"
@@ -182,7 +213,7 @@ function EsteiraTable({ kind, stages }: { kind: Kind; stages: PanelData['esteira
                   boxShadow: 'inset 0 -3px 0 rgba(0,0,0,.18)',
                 }}
               >
-                {typeof h === 'string' ? h : (h?.[kind] ?? s.label.toUpperCase())}
+                {headerOf(kind, s.key, s.label)}
               </Box>
             );
           })}

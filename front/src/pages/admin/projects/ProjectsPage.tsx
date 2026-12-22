@@ -15,6 +15,8 @@ import { StatusChip } from '@/shared/ui/Feedback';
 import { CheckLine, fieldError, SelectInput, TextArea, TextInput } from '@/shared/ui/Fields';
 import { FormDialog } from '@/shared/ui/FormDialog';
 import { FormGrid, PageHeading, Panel } from '@/shared/ui/Layout';
+import { exportXlsx, sheet } from '@/shared/export/xlsx';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
 
@@ -128,6 +130,31 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+function exportProjects(rows: ProjectSummary[]) {
+  return exportXlsx(
+    [
+      sheet({
+        name: 'Projetos',
+        rows,
+        columns: [
+          { header: 'Projeto', value: (p) => p.name, width: 28 },
+          { header: 'Apelido (visto pelos executores)', value: (p) => p.nickname, width: 24 },
+          { header: 'Confidencial', value: (p) => p.confidential, width: 12 },
+          { header: 'Cliente', value: (p) => p.clientName, width: 22 },
+          { header: 'Vendor', value: (p) => p.vendorName, width: 18 },
+          { header: 'Início', value: (p) => p.startDate, format: 'day', width: 12 },
+          { header: 'Fim', value: (p) => p.endDate, format: 'day', width: 12 },
+          { header: 'Sites', value: (p) => p.siteCount, format: 'int', width: 10 },
+          { header: 'Situação', value: (p) => (p.active ? 'Ativo' : 'Encerrado'), width: 11 },
+          { header: 'Observações', value: (p) => p.notes, width: 30 },
+          { header: 'Criado em', value: (p) => p.createdAt, format: 'datetime', width: 17 },
+        ],
+      }),
+    ],
+    { fileName: 'projetos', title: 'Projetos' },
+  );
+}
+
 export default function ProjectsPage() {
   const projects = useProjects();
   const navigate = useNavigate();
@@ -181,11 +208,14 @@ export default function ProjectsPage() {
         title="Projetos"
         subtitle="Cada projeto tem o próprio pipeline de documentos, SLA, metas mensais e sites."
         actions={
-          canCreate && (
-            <Button variant="cta" startIcon={<Plus />} onClick={() => setCreating(true)} data-tour="projects-new">
-              Novo projeto
-            </Button>
-          )
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+            <ExportButton size="medium" disabled={!projects.data?.items.length} onExport={() => exportProjects(projects.data?.items ?? [])} />
+            {canCreate && (
+              <Button variant="cta" startIcon={<Plus />} onClick={() => setCreating(true)} data-tour="projects-new">
+                Novo projeto
+              </Button>
+            )}
+          </Box>
         }
       />
       {projects.isPending ? (

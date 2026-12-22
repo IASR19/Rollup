@@ -16,6 +16,8 @@ import { CellTitle, type Column, DataTable } from '@/shared/ui/DataTable';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { CheckLine, fieldError, SelectInput, TextArea, TextInput } from '@/shared/ui/Fields';
 import { FormGrid, PageHeading, Panel } from '@/shared/ui/Layout';
+import { exportXlsx, sheet } from '@/shared/export/xlsx';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
 import { tokens, type Tone } from '@/theme/tokens';
@@ -238,6 +240,52 @@ function ProjectsCell({ executor }: { executor: PartnerRow }) {
   );
 }
 
+const executorSituation = (p: PartnerRow) => (!p.active ? 'Inativo' : p.login ? LOGIN_STATUS[p.login.status].label : 'Sem login');
+
+function exportExecutors(rows: PartnerRow[]) {
+  return exportXlsx(
+    [
+      sheet({
+        name: 'Executores',
+        rows,
+        columns: [
+          { header: 'Executor', value: (p) => p.name, width: 28 },
+          { header: 'E-mail (login)', value: (p) => p.login?.email, width: 30 },
+          { header: 'Empresa', value: (p) => p.company?.name ?? 'Contrato direto', width: 24 },
+          { header: 'CNPJ', value: (p) => formatDocument(p.document ?? p.company?.document ?? null), width: 20 },
+          { header: 'Telefone', value: (p) => p.contactPhone, width: 16 },
+          { header: 'Situação', value: executorSituation, width: 18 },
+          { header: 'Último acesso', value: (p) => p.login?.lastLoginAt, format: 'datetime', width: 17 },
+          { header: 'Projetos liberados', value: (p) => p.projects.linked.map((x) => x.name).join(', '), width: 30 },
+          { header: 'Projetos com tarefa', value: (p) => p.projects.viaTasks.map((x) => x.name).join(', '), width: 30 },
+          { header: 'Observações', value: (p) => p.notes, width: 30 },
+          { header: 'Cadastrado em', value: (p) => p.createdAt, format: 'datetime', width: 17 },
+        ],
+      }),
+    ],
+    { fileName: 'executores', title: 'Executores' },
+  );
+}
+
+function exportCompanies(rows: CompanyRow[]) {
+  return exportXlsx(
+    [
+      sheet({
+        name: 'Empresas',
+        rows,
+        columns: [
+          { header: 'Empresa', value: (c) => c.name, width: 30 },
+          { header: 'CNPJ', value: (c) => formatDocument(c.document), width: 20 },
+          { header: 'Executores ativos', value: (c) => c.executors, format: 'int', width: 16 },
+          { header: 'Situação', value: (c) => (c.active ? 'Ativa' : 'Inativa'), width: 10 },
+          { header: 'Observações', value: (c) => c.notes, width: 36 },
+        ],
+      }),
+    ],
+    { fileName: 'empresas', title: 'Empresas dos executores' },
+  );
+}
+
 function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCreated: (access: TemporaryAccess) => void }) {
   const [dialog, setDialog] = useState<{ editing: PartnerRow | null } | null>(null);
   const [choosing, setChoosing] = useState(false);
@@ -305,13 +353,14 @@ function ExecutorsTab({ companies, onCreated }: { companies: CompanyRow[]; onCre
 
   return (
     <>
-      {canEdit && (
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1.5 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mb: 1.5, flexWrap: 'wrap' }}>
+        <ExportButton size="medium" disabled={!partners.data?.items.length} onExport={() => exportExecutors(partners.data?.items ?? [])} />
+        {canEdit && (
           <Button variant="cta" startIcon={<UserPlus />} onClick={() => setChoosing(true)} data-tour="partners-new">
             Novo executor
           </Button>
-        </Box>
-      )}
+        )}
+      </Box>
       {partners.isPending ? (
         <LoadingBlock />
       ) : partners.isError ? (
@@ -430,11 +479,14 @@ function CompaniesTab({ companies }: { companies: ReturnType<typeof useCompanies
         <Typography sx={{ fontSize: 14, color: 'text.secondary', maxWidth: 560 }}>
           Cadastro opcional para agrupar executores pelo CNPJ da empresa. A empresa não dá acesso a nada: cada executor vê só o que é dele.
         </Typography>
-        {canEdit && (
-          <Button variant="cta" startIcon={<Plus />} onClick={() => setDialog({ editing: null })}>
-            Nova empresa
-          </Button>
-        )}
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          <ExportButton size="medium" disabled={!companies.data?.items.length} onExport={() => exportCompanies(companies.data?.items ?? [])} />
+          {canEdit && (
+            <Button variant="cta" startIcon={<Plus />} onClick={() => setDialog({ editing: null })}>
+              Nova empresa
+            </Button>
+          )}
+        </Box>
       </Box>
       {companies.isPending ? (
         <LoadingBlock />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { excel } from '../workbook';
+import { excel } from '@/shared/export/files';
 import { buildWorkbook, fileBase } from './excel';
 import { buildReport, type MeetingData } from './report';
 

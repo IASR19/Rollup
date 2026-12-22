@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ProjectsPage from '@/pages/admin/projects/ProjectsPage';
 import type { SessionUser } from '@/shared/api/client';
+import { ToastProvider } from '@/shared/ui/Toast';
 
 import { areaOf } from './area';
 
@@ -45,9 +46,11 @@ const person = (role: SessionUser['role'], superAdmin = false): SessionUser => (
 function renderProjects() {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter>
-        <ProjectsPage />
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter>
+          <ProjectsPage />
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }

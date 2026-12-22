@@ -13,6 +13,8 @@ import { formatDay, formatInt } from '@/lib/format';
 import { CellTitle, type Column, DataTable } from '@/shared/ui/DataTable';
 import { Note, StatsRail, StatusChip } from '@/shared/ui/Feedback';
 import { PageHeading, Panel } from '@/shared/ui/Layout';
+import { exportXlsx, sheet } from '@/shared/export/xlsx';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { tokens } from '@/theme/tokens';
 
@@ -64,6 +66,54 @@ const columns: Column<ActivityCard>[] = [
   },
   { key: 'forecast', header: 'Sua previsão', render: (a) => formatDay(a.forecastDate), hideOnMobile: true },
 ];
+
+function exportMine(rows: ActivityCard[], view: View, search: string, truncated: { limit: number } | null) {
+  return exportXlsx(
+    [
+      sheet({
+        name: 'Minhas atividades',
+        rows,
+        columns: [
+          { header: 'Sigla do site', value: (a) => a.site.siteCode, width: 13 },
+          { header: 'Código do cliente', value: (a) => a.site.clientCode, width: 16 },
+          { header: 'Nome do site', value: (a) => a.site.name, width: 26 },
+          { header: 'Cidade', value: (a) => a.site.city, width: 18 },
+          { header: 'UF', value: (a) => a.site.uf, width: 6 },
+          { header: 'Projeto', value: (a) => a.project.name, width: 20 },
+          { header: 'Documento', value: (a) => a.deliverable.name, width: 22 },
+          { header: 'Situação', value: (a) => STATE_LABEL[a.state], width: 20 },
+          { header: 'Revisão', value: (a) => revisionLabel(a.revision), width: 9 },
+          {
+            header: 'Sinais',
+            value: (a) =>
+              [
+                a.reworkSource && !['APPROVED', 'SENT_TO_CLIENT', 'CLIENT_APPROVED'].includes(a.state) ? (a.reworkSource === 'CLIENT' ? 'Devolvido pelo cliente' : 'Reprovado') : null,
+                a.state === 'TODO' && !a.packageReady ? 'Aguardando pacote' : null,
+                a.state === 'IN_PROGRESS' && !a.deliveryReleased ? 'Entrega ainda não liberada' : null,
+                a.pendency ? `Pendência: ${a.pendency.title}` : null,
+              ]
+                .filter(Boolean)
+                .join(', '),
+            width: 30,
+          },
+          { header: 'Prazo', value: (a) => a.dueDate, format: 'day', width: 12 },
+          { header: 'Atrasada', value: (a) => a.overdue, width: 10 },
+          { header: 'Sua previsão', value: (a) => a.forecastDate, format: 'day', width: 13 },
+          { header: 'Última entrega', value: (a) => a.lastDeliveredAt, format: 'datetime', width: 17 },
+        ],
+      }),
+    ],
+    {
+      fileName: 'minhas-atividades',
+      title: 'Minhas atividades',
+      filters: [
+        ['Visão', VIEWS.find((v) => v.key === view)?.label],
+        ['Busca', search],
+      ],
+      note: truncated ? `Só as ${formatInt(truncated.limit)} primeiras atividades; use a busca para exportar as demais.` : undefined,
+    },
+  );
+}
 
 /** Partner home: the company's activities ordered by deadline. */
 export default function PartnerHomePage() {
@@ -163,6 +213,12 @@ export default function PartnerHomePage() {
               </InputAdornment>
             }
             sx={{ width: { xs: '100%', sm: 260 } }}
+          />
+          <ExportButton
+            disabled={!list.data?.items.length}
+            onExport={() =>
+              exportMine(list.data?.items ?? [], view, params.get('busca') ?? '', list.data?.truncated ? { limit: list.data.limit } : null)
+            }
           />
         </Box>
         {list.isPending ? (

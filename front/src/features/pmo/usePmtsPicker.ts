@@ -149,6 +149,8 @@ export function usePmtsPicker(projectId: string) {
     list,
     options: all.data ?? summary.data,
     selectAll: { ...selectAll, run: () => selectAll.mutate(withStatus) },
+    /** Query of the whole list (every page) with the filters in effect: the Excel export. */
+    exportQuery: withStatus,
     pull,
     pulled,
     closePulled: () => setPulled(null),

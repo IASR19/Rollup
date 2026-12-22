@@ -11,6 +11,8 @@ import { CellTitle, type Column, DataTable } from '@/shared/ui/DataTable';
 import { Note, StatsRail, StatusChip } from '@/shared/ui/Feedback';
 import { fieldError, TextInput } from '@/shared/ui/Fields';
 import { PageHeading, Panel, PanelBody, PanelHead } from '@/shared/ui/Layout';
+import { exportXlsx, sheet } from '@/shared/export/xlsx';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
 import { tokens } from '@/theme/tokens';
@@ -54,6 +56,28 @@ const payoutColumns: Column<PayoutRow>[] = [
   { key: 'count', header: 'Documentos', align: 'right', render: (p) => formatInt(p.itemsCount) },
   { key: 'total', header: 'Valor', align: 'right', render: (p) => <strong>{formatMoney(p.totalCents)}</strong> },
 ];
+
+function exportPartners(rows: PartnerRow[]) {
+  return exportXlsx(
+    [
+      sheet({
+        name: 'Por executor',
+        rows,
+        columns: [
+          { header: 'Executor', value: (p) => p.name, width: 28 },
+          { header: 'Ativo', value: (p) => p.active, width: 8 },
+          { header: 'Previsto (R$)', value: (p) => p.forecastCents, format: 'money', width: 16 },
+          { header: 'Previsto (documentos)', value: (p) => p.forecastCount, format: 'int', width: 14 },
+          { header: 'A receber (R$)', value: (p) => p.receivableCents, format: 'money', width: 16 },
+          { header: 'A receber (documentos)', value: (p) => p.receivableCount, format: 'int', width: 14 },
+          { header: 'A receber sem valor', value: (p) => p.missingPrice, format: 'int', width: 14 },
+          { header: 'Pago (R$)', value: (p) => p.paidCents, format: 'money', width: 16 },
+        ],
+      }),
+    ],
+    { fileName: 'financeiro-por-executor', title: 'Financeiro · por executor' },
+  );
+}
 
 /** Financeiro (admin): what each executor has to receive, monthly closings and the export. */
 export default function FinancePage() {
@@ -113,7 +137,10 @@ export default function FinancePage() {
             </Note>
           )}
           <Panel tour="finance-partners">
-            <PanelHead title="Por executor" />
+            <PanelHead
+              title="Por executor"
+              actions={<ExportButton disabled={!summary.data.partners.length} onExport={() => exportPartners(summary.data.partners)} />}
+            />
             <PanelBody flush>
               <DataTable ariaLabel="Valores por executor" columns={partnerColumns} rows={summary.data.partners} rowKey={(p) => p.id} empty={<EmptyState title="Nenhum executor ainda" />} />
             </PanelBody>

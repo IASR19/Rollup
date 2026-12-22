@@ -32,7 +32,7 @@ export function useAiChatStats(month: string) {
 }
 
 /** Filters → query string of the API (`companyId=none` = executors without a company). */
-function filterQuery(f: AiFilterValues, withPartner: boolean) {
+export function filterQuery(f: AiFilterValues, withPartner: boolean) {
   return {
     typeId: f.typeId || undefined,
     from: f.from || undefined,

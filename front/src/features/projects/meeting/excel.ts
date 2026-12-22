@@ -1,6 +1,6 @@
 import { formatDayWeek, formatInt } from '@/lib/format';
+import { excel, slug } from '@/shared/export/files';
 
-import { excel } from '../workbook';
 import { type MeetingReport, OUR_HANDS, PHASE_LABEL, PHASES } from './report';
 
 /** Sections the person picks in the dialog; each one is an image and/or a sheet. */
@@ -208,13 +208,7 @@ export async function buildWorkbook(report: MeetingReport, sections: SectionKey[
 
 /** "reuniao-projeto-x-W50" (no accents or spaces, safe as a file name). */
 export function fileBase(projectName: string, report: MeetingReport) {
-  const slug = projectName
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
-  return `reuniao-${slug || 'projeto'}-${report.week}-${report.today}`;
+  return `reuniao-${slug(projectName) || 'projeto'}-${report.week}-${report.today}`;
 }
 
 export const totalLabel = (r: MeetingReport) => `${formatInt(r.total)} documentos em ${formatInt(r.siteCount)} sites`;

@@ -10,6 +10,7 @@ import { AssignedNote } from '@/features/email-signal/EmailSignalDialog';
 import { ExecutiveProjectMark } from '@/features/pmo/ExecutiveProjectMark';
 import { EXECUTIVE_LABEL, EXECUTIVE_STATUSES } from '@/features/pmo/types';
 import { useLookups, useScopes } from '@/features/projects/queries';
+import { exportSites } from '@/features/projects/sitesExport';
 import {
   DONE_STATES,
   FLOW_LABEL,
@@ -32,6 +33,7 @@ import { CheckLine, SelectInput, TextInput } from '@/shared/ui/Fields';
 import { FormDialog } from '@/shared/ui/FormDialog';
 import { Panel } from '@/shared/ui/Layout';
 import { Pager } from '@/shared/ui/Pager';
+import { ExportButton } from '@/shared/ui/ExportButton';
 import { EmptyState, ErrorBlock, LoadingBlock } from '@/shared/ui/States';
 import { useToast } from '@/shared/ui/Toast';
 import { chipTones, tokens } from '@/theme/tokens';
@@ -421,6 +423,30 @@ export default function SitesTab() {
 
   const targets = project.targets;
   const hasFilters = Object.keys(filters).length > 0;
+  const onExport = () => {
+    const label = (options: { value: string; label: string }[], v?: string) => (v ? (options.find((o) => o.value === v)?.label ?? v) : '');
+    const partner = filters.partnerId === 'none' ? 'Sem executor' : label((lookups.data?.partners ?? []).map((p) => ({ value: p.id, label: p.name })), filters.partnerId);
+    return exportSites({
+      projectId: project.id,
+      projectName: project.name,
+      query: filters,
+      pipeline,
+      filters: [
+        ['Busca', filters.search ?? ''],
+        ['Meta', filters.targetId === 'none' ? 'Sem meta' : label(targets.map((t) => ({ value: t.id, label: formatMonth(t.month) })), filters.targetId)],
+        ['Etapa', label(stageOptions(pipeline), filters.stage)],
+        ['Escopo', label((scopes.data?.items ?? []).map((x) => ({ value: x.id, label: x.name })), filters.scopeId)],
+        ['UF', filters.uf ?? ''],
+        ['Região', filters.region ?? ''],
+        ['Executor', partner],
+        ['Situação do documento', filters.state ? STATE_LABEL[filters.state as keyof typeof STATE_LABEL] : ''],
+        ['Documento', label(pipeline.map((p) => ({ value: p.id, label: p.name })), filters.projectDeliverableId)],
+        ['Pacote de entrada', filters.packageReady === 'true' ? 'Pronto' : filters.packageReady === 'false' ? 'Pendente' : ''],
+        ['Projeto executivo', filters.executiveProject ? EXECUTIVE_LABEL[filters.executiveProject as keyof typeof EXECUTIVE_LABEL] : ''],
+        ['Só atrasados', filters.overdue ? 'Sim' : ''],
+      ],
+    });
+  };
   const refresh = async () => {
     setBulk(null);
     setSelected(new Set());
@@ -560,8 +586,8 @@ export default function SitesTab() {
             </Button>
           </Box>
         </Box>
-        {hasFilters && (
-          <Box sx={{ px: 2, pb: 1.5 }}>
+        <Box sx={{ px: 2, pb: 1.5, display: 'flex', alignItems: 'center', gap: 1 }}>
+          {hasFilters && (
             <Button
               variant="link"
               startIcon={<X size={14} />}
@@ -573,8 +599,10 @@ export default function SitesTab() {
             >
               Limpar filtros
             </Button>
-          </Box>
-        )}
+          )}
+          <Box sx={{ flex: 1 }} />
+          <ExportButton disabled={!sites.data?.total} onExport={onExport} />
+        </Box>
       </Panel>
 
       {canEdit && assigned && <AssignedNote name={assigned.name} target={assigned.target} onDismiss={() => setAssigned(null)} />}
