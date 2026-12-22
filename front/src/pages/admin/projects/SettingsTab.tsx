@@ -82,11 +82,12 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
       deliverableTypeId: p.deliverableTypeId,
       sla: String(p.slaBusinessDays),
       price: p.priceCents ? moneyInputValue(p.priceCents) : '',
+      parallel: Boolean(p.parallelWithPrevious),
     })),
   );
   const [adding, setAdding] = useState('');
   const [custom, setCustom] = useState({ name: '', code: '', codeTouched: false });
-  const include = (id: string) => setItems((list) => [...list, { deliverableTypeId: id, sla: '5', price: '' }]);
+  const include = (id: string) => setItems((list) => [...list, { deliverableTypeId: id, sla: '5', price: '', parallel: false }]);
   const createType = useMutation({
     mutationFn: () => api.post<DeliverableTypeItem>('/catalog/deliverable-types', { name: custom.name.trim(), code: custom.code }),
     onSuccess: async (t) => {
@@ -111,10 +112,11 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
   const save = useMutation({
     mutationFn: () =>
       api.put<ProjectDetail>(`/projects/${project.id}/pipeline`, {
-        items: items.map((i) => ({
-          deliverableTypeId: i.deliverableTypeId,
-          slaBusinessDays: Number(i.sla),
-          priceCents: priceOf(i.price) ?? 0,
+        items: items.map((item, i) => ({
+          deliverableTypeId: item.deliverableTypeId,
+          slaBusinessDays: Number(item.sla),
+          priceCents: priceOf(item.price) ?? 0,
+          parallelWithPrevious: i > 0 && item.parallel,
         })),
       }),
     onSuccess: async (data) => {
@@ -129,6 +131,18 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
       next.splice(to, 0, x);
       return next;
     });
+  /**
+   * What "em paralelo" means for the i-th step, shown only while it is checked: it is released
+   * together with the previous one, when the step before their group passes.
+   */
+  const parallelNote = (i: number) => {
+    if (!items[i].parallel) return null;
+    let start = i;
+    while (start > 0 && items[start].parallel) start--;
+    const together = items.slice(start, i + 1).map((x) => typeName(x.deliverableTypeId));
+    const names = `${together.slice(0, -1).join(', ')} e ${together[together.length - 1]}`;
+    return start > 0 ? `${names} são liberados juntos quando ${typeName(items[start - 1].deliverableTypeId)} passar` : `${names} começam juntos, sem esperar outro documento`;
+  };
 
   return (
     <Panel>
@@ -204,6 +218,19 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
                 <Trash2 size={16} />
               </IconButton>
             </Box>
+            {i > 0 && (
+              <Box sx={{ gridColumn: '2 / -1', mt: -0.5 }}>
+                <CheckLine checked={item.parallel} onChange={(v) => setItems((list) => list.map((x, j) => (j === i ? { ...x, parallel: v } : x)))}>
+                  Em paralelo com {typeName(items[i - 1].deliverableTypeId)}
+                  {parallelNote(i) && (
+                    <Box component="span" sx={{ color: tokens.muted }}>
+                      {' '}
+                      · {parallelNote(i)}
+                    </Box>
+                  )}
+                </CheckLine>
+              </Box>
+            )}
           </Box>
         ))}
         <Box sx={{ display: 'flex', gap: 1.25, alignItems: 'flex-end', flexWrap: 'wrap' }}>
@@ -288,8 +315,9 @@ function PipelinePanel({ project }: { project: ProjectDetail }) {
           </Box>
         )}
         <Note tone="yellow">
-          Ao salvar, cada documento incluído é criado em todos os sites. Um documento digitado também entra no catálogo, para ser usado em outros projetos. Só sai do pipeline um
-          documento que nenhum site começou a produzir.
+          Ao salvar, cada documento incluído é criado em todos os sites, em Aguardando liberação. Cada documento é liberado quando o anterior passa; marcado "em paralelo", ele
+          espera o mesmo documento que o anterior (ex.: PPI e BOQ liberados juntos pela Pré-Solução). Um documento digitado também entra no catálogo, para ser usado em outros
+          projetos. Só sai do pipeline um documento que nenhum site começou a produzir.
         </Note>
         {save.isError && <Note tone="red">{errorMessage(save.error)}</Note>}
         <ActionBar sx={{ pt: 0 }}>

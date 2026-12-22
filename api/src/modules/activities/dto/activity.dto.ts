@@ -89,6 +89,15 @@ export class ChecklistAnswerDto {
   ok: boolean;
 }
 
+/** Client approval: who does one of the next steps of the site that has no executor yet. */
+export class NextPartnerDto {
+  @IsUUID()
+  activityId: string;
+
+  @IsUUID()
+  partnerId: string;
+}
+
 export class TransitionDto {
   @IsEnum(TransitionAction)
   action: TransitionAction;
@@ -115,7 +124,18 @@ export class TransitionDto {
   @Type(() => ChecklistAnswerDto)
   checklist?: ChecklistAnswerDto[];
 
-  /** Client approval: executor of the next step of the site, when it has none yet. */
+  /**
+   * Client approval: executor of each next step of the site that has none yet (PPI and BOQ in
+   * parallel are both next steps of the Pré-Solução).
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => NextPartnerDto)
+  nextPartners?: NextPartnerDto[];
+
+  /** Older clients: executor of the first next step with none yet (`nextPartners` wins). */
   @IsOptional()
   @IsUUID()
   nextPartnerId?: string | null;
@@ -201,7 +221,15 @@ export class MoveActivityDto {
   @IsEnum(ActivityState)
   expectedState: ActivityState;
 
-  /** To Aprovado pelo cliente: executor of the next step of the site, when it has none yet. */
+  /** To Aprovado pelo cliente: executor of each next step of the site that has none yet. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => NextPartnerDto)
+  nextPartners?: NextPartnerDto[];
+
+  /** Older clients: executor of the first next step with none yet (`nextPartners` wins). */
   @IsOptional()
   @IsUUID()
   nextPartnerId?: string | null;

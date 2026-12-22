@@ -60,7 +60,9 @@ import {
   localDateSql,
   OPEN_STATES_SQL,
   overdueSql,
+  predecessorLateralSql,
   pushDateSql,
+  waitAnchorSql,
 } from './activity.sql';
 import { ActivityPendencyService } from './activity-pendency.service';
 import { ActivityPlanningService } from './activity-planning.service';
@@ -117,12 +119,11 @@ interface CardRow {
   package_ready: boolean;
   prev_state: ActivityState | null;
   prev_name: string | null;
-  /** Next step of the site still to be done (skips not applicable and done before Rollup). */
-  next_id: string | null;
-  next_state: ActivityState | null;
-  next_name: string | null;
-  next_partner_id: string | null;
-  next_partner_name: string | null;
+  /**
+   * Next steps of the site still to be done that wait for this one, in pipeline order (skips not
+   * applicable and done before Rollup): more than one when they run in parallel (PPI and BOQ).
+   */
+  next_steps: NextStepRow[] | null;
   has_submission: boolean;
   delivery_released_at: Date | null;
   delivery_release_source: 'AUTO' | 'MANUAL' | null;
@@ -140,6 +141,19 @@ interface CardRow {
   /** The due date if the pendency were solved today. */
   pendency_due: string | null;
 }
+
+/** One of the next steps of a card (JSON from the card query). */
+interface NextStepRow {
+  id: string;
+  state: ActivityState;
+  name: string;
+  partnerId: string | null;
+  partnerName: string | null;
+}
+
+/** Next steps someone still has to do (one already delivered in parallel work is left out). */
+const openNextSteps = (r: Pick<CardRow, 'next_steps'>) =>
+  (r.next_steps ?? []).filter((n) => OPEN_STATES.includes(n.state));
 
 /** One step of the site, for the timeline of the task page. */
 interface PipelineRow {
@@ -187,8 +201,7 @@ const CARD_SELECT = (todayParam: string) => `
          COALESCE(${overdueSql(todayParam)}, false) AS overdue,
          s.input_package_ready_at IS NOT NULL AS package_ready,
          prev.state AS prev_state, prev.name AS prev_name,
-         nxt.id AS next_id, nxt.state AS next_state, nxt.name AS next_name,
-         nxt.partner_id AS next_partner_id, nxt.partner_name AS next_partner_name,
+         nxt.steps AS next_steps,
          EXISTS (SELECT 1 FROM files f WHERE f.activity_id = a.id AND f.revision = a.revision AND f.kind = 'SUBMISSION'
                    AND f.status = 'READY' AND f.deleted_at IS NULL) AS has_submission,
          ${AiReviewsService.isRequiredSql} AS ai_review_required,
@@ -205,21 +218,27 @@ const CARD_SELECT = (todayParam: string) => `
     JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
     LEFT JOIN partners pa ON pa.id = a.partner_id
     LEFT JOIN ai_reviews ar ON ar.activity_id = a.id
+    -- The step this one waits for (the previous one, or the one before its parallel group).
+    LEFT JOIN LATERAL (${predecessorLateralSql('a', 'pd')}) prev ON true
+    -- The next open steps that wait for this one (all of a parallel group; a step in parallel with
+    -- this one does not: it waits for the same earlier step). Steps done before Rollup in between
+    -- are skipped.
     LEFT JOIN LATERAL (
-      SELECT a2.state, dt2.name FROM activities a2
-        JOIN project_deliverables pd2 ON pd2.id = a2.project_deliverable_id
-        JOIN deliverable_types dt2 ON dt2.id = a2.deliverable_type_id
-       WHERE a2.site_id = a.site_id AND a2.deleted_at IS NULL AND pd2.position < pd.position
-         AND a2.state <> 'NOT_APPLICABLE'
-       ORDER BY pd2.position DESC LIMIT 1) prev ON true
-    LEFT JOIN LATERAL (
-      SELECT a3.id, a3.state, dt3.name, a3.partner_id, pa3.name AS partner_name FROM activities a3
+      SELECT json_agg(json_build_object('id', a3.id, 'state', a3.state, 'name', dt3.name,
+                                        'partnerId', a3.partner_id, 'partnerName', pa3.name)
+                      ORDER BY pd3.position) AS steps
+        FROM activities a3
         JOIN project_deliverables pd3 ON pd3.id = a3.project_deliverable_id
         JOIN deliverable_types dt3 ON dt3.id = a3.deliverable_type_id
         LEFT JOIN partners pa3 ON pa3.id = a3.partner_id
        WHERE a3.site_id = a.site_id AND a3.deleted_at IS NULL AND pd3.position > pd.position
          AND a3.state NOT IN ('NOT_APPLICABLE','PRE_COMPLETED')
-       ORDER BY pd3.position LIMIT 1) nxt ON true
+         AND ${waitAnchorSql('pd3')} > pd.position
+         AND NOT EXISTS (
+           SELECT 1 FROM activities a4 JOIN project_deliverables pd4 ON pd4.id = a4.project_deliverable_id
+            WHERE a4.site_id = a.site_id AND a4.deleted_at IS NULL
+              AND a4.state NOT IN ('NOT_APPLICABLE','PRE_COMPLETED')
+              AND pd4.position > pd.position AND pd4.position < ${waitAnchorSql('pd3')})) nxt ON true
     LEFT JOIN LATERAL (
       -- SN/AS and coverage (Outdoor, Indoor…) of the PMO sheet row the site came from.
       SELECT ps.kind, ps.scope->>'coverage' AS coverage FROM pmo_site_links l
@@ -343,17 +362,15 @@ export class ActivitiesService {
       blockedBy: r.delivery_released_at === null ? r.prev_name : null,
       /** Only the client's approval of `blockedBy` releases this step (no early start, no release by hand). */
       awaitsClient: awaitsClient(contextOf(r)),
-      /** Admin: the open step that comes next on the site, to tell (or choose) who does it. */
-      nextStep:
-        user.role === UserRole.ADMIN && r.next_id && OPEN_STATES.includes(r.next_state!)
-          ? {
-              id: r.next_id,
-              name: r.next_name,
-              partner: r.next_partner_id
-                ? { id: r.next_partner_id, name: r.next_partner_name }
-                : null,
-            }
-          : null,
+      /** Admin: the open steps that come next on the site, to tell (or choose) who does each. */
+      nextSteps:
+        user.role === UserRole.ADMIN
+          ? openNextSteps(r).map((n) => ({
+              id: n.id,
+              name: n.name,
+              partner: n.partnerId ? { id: n.partnerId, name: n.partnerName } : null,
+            }))
+          : [],
       // In a created column, only whoever may take cards out of it moves the task on.
       actions: locked ? [] : availableActions(contextOf(r), actorOf(user)),
       /** Columns an admin may move the card to in the executor's place (board). */
@@ -870,7 +887,12 @@ export class ActivitiesService {
           manager,
           row,
           action,
-          { override: true, nextPartnerId: dto.nextPartnerId, moved },
+          {
+            override: true,
+            nextPartners: dto.nextPartners,
+            nextPartnerId: dto.nextPartnerId,
+            moved,
+          },
           user,
           outbox,
           'ADMIN_MOVE',
@@ -1000,62 +1022,77 @@ export class ActivitiesService {
   }
 
   /**
-   * The client approved a document: e-mail to who made it and to who does the next step of the site
-   * (one message when it is the same executor). A next step with no executor gets `nextPartnerId`,
-   * in the same transaction; without it nobody is told until someone is assigned. Runs after the
-   * sync, so the next step is already released.
+   * The client approved a document: e-mail to who made it and to who does each next step of the
+   * site (PPI and BOQ in parallel are both next steps of the Pré-Solução), one message per person.
+   * A next step with no executor gets the one in `nextPartners` (or, from older clients,
+   * `nextPartnerId` for the first of them), in the same transaction; without one nobody is told
+   * until someone is assigned. Runs after the sync, so the next steps are already released.
    */
   private async announceClientApproval(
     manager: EntityManager,
     row: CardRow,
-    dto: { nextPartnerId?: string | null; moved?: string },
+    dto: {
+      nextPartners?: { activityId: string; partnerId: string }[];
+      nextPartnerId?: string | null;
+      moved?: string;
+    },
     user: ClsUser,
     outbox: Outbox,
   ) {
-    let next: {
+    const ids = (row.next_steps ?? []).map((n) => n.id);
+    const locked: {
       id: string;
       state: ActivityState;
-      partnerId: string | null;
+      partner_id: string | null;
       due: string | null;
-    } | null = null;
-    if (row.next_id) {
-      const rows: { state: ActivityState; partner_id: string | null; due: string | null }[] =
-        await manager.query(
-          `SELECT a.state, a.partner_id, to_char(${dueDateSql()}, 'DD/MM/YYYY') AS due
-             FROM activities a WHERE a.id = $1 AND a.deleted_at IS NULL FOR UPDATE`,
-          [row.next_id],
-        );
-      // Already delivered (parallel work): nobody has anything to do about it.
-      if (rows[0] && OPEN_STATES.includes(rows[0].state))
-        next = {
-          id: row.next_id,
-          state: rows[0].state,
-          partnerId: rows[0].partner_id,
-          due: rows[0].due,
-        };
-    }
-    if (next && !next.partnerId && dto.nextPartnerId) {
+    }[] = ids.length
+      ? await manager.query(
+          `SELECT a.id, a.state, a.partner_id, to_char(${dueDateSql()}, 'DD/MM/YYYY') AS due
+             FROM activities a WHERE a.id = ANY($1) AND a.deleted_at IS NULL FOR UPDATE`,
+          [ids],
+        )
+      : [];
+    const current = new Map(locked.map((l) => [l.id, l]));
+    // Already delivered (parallel work): nobody has anything to do about it.
+    const next = (row.next_steps ?? [])
+      .filter((n) => current.has(n.id) && OPEN_STATES.includes(current.get(n.id)!.state))
+      .map((n) => {
+        const c = current.get(n.id)!;
+        return { id: n.id, name: n.name, state: c.state, partnerId: c.partner_id, due: c.due };
+      });
+
+    const chosen = new Map((dto.nextPartners ?? []).map((p) => [p.activityId, p.partnerId]));
+    const unassigned = next.filter((n) => !n.partnerId);
+    if (dto.nextPartnerId && unassigned[0] && !chosen.has(unassigned[0].id))
+      chosen.set(unassigned[0].id, dto.nextPartnerId);
+    for (const n of unassigned) {
+      const partnerId = chosen.get(n.id);
+      if (!partnerId) continue;
       await this.planning.assignPartner(
         manager,
-        { activityIds: [next.id] },
-        dto.nextPartnerId,
+        { activityIds: [n.id] },
+        partnerId,
         user.id,
         outbox,
         false,
       );
-      next.partnerId = dto.nextPartnerId;
+      n.partnerId = partnerId;
     }
 
     const approved = `${row.site_code} · ${row.deliverable_name}`;
-    const nextLink = next ? `/parceiro/atividades/${next.id}` : null;
-    const nextStatus = next
-      ? next.state === ActivityState.ON_HOLD
+    const statusOf = (n: (typeof next)[number]) =>
+      n.state === ActivityState.ON_HOLD
         ? 'está em On hold: aguarde a equipe Rollup colocar em A fazer.'
-        : next.state === ActivityState.PENDING
+        : n.state === ActivityState.PENDING
           ? 'está parada por uma pendência: a equipe Rollup avisa quando ela for resolvida.'
-          : `${next.state === ActivityState.IN_PROGRESS ? 'segue em andamento, com a entrega liberada' : 'está liberada, em A fazer'}${next.due ? ` (prazo ${next.due})` : ''}.`
-      : '';
-    const samePerson = !!next?.partnerId && next.partnerId === row.partner_id;
+          : `${n.state === ActivityState.IN_PROGRESS ? 'segue em andamento, com a entrega liberada' : 'está liberada, em A fazer'}${n.due ? ` (prazo ${n.due})` : ''}.`;
+    const linkOf = (steps: typeof next) =>
+      steps.length === 1 ? `/parceiro/atividades/${steps[0].id}` : '/parceiro';
+    const byPartner = new Map<string, typeof next>();
+    for (const n of next)
+      if (n.partnerId) byPartner.set(n.partnerId, [...(byPartner.get(n.partnerId) ?? []), n]);
+
+    const own = row.partner_id ? (byPartner.get(row.partner_id) ?? []) : [];
     await this.notifications.notifyPartner(
       manager,
       row.partner_id,
@@ -1065,26 +1102,35 @@ export class ActivitiesService {
         body: [
           `O cliente aprovou ${approved} (${revisionLabel(row.revision)}).`,
           dto.moved,
-          samePerson && `A próxima etapa deste site também é sua: ${row.next_name} ${nextStatus}`,
+          ...own.map((n) => `A próxima etapa deste site também é sua: ${n.name} ${statusOf(n)}`),
         ]
           .filter(Boolean)
           .join('\n'),
-        link: samePerson ? nextLink : `/parceiro/atividades/${row.id}`,
+        link: own.length ? linkOf(own) : `/parceiro/atividades/${row.id}`,
       },
       outbox,
     );
-    if (next?.partnerId && !samePerson)
+    for (const [partnerId, steps] of byPartner) {
+      if (partnerId === row.partner_id) continue;
+      const names = steps.map((n) => n.name).join(' e ');
       await this.notifications.notifyPartner(
         manager,
-        next.partnerId,
+        partnerId,
         {
           kind: 'NEXT_STEP',
-          title: `A próxima etapa é sua: ${row.site_code} · ${row.next_name}`,
-          body: `O cliente aprovou ${approved}.\nA próxima etapa deste site, ${row.next_name}, ${nextStatus}`,
-          link: nextLink,
+          title:
+            steps.length === 1
+              ? `A próxima etapa é sua: ${row.site_code} · ${names}`
+              : `As próximas etapas são suas: ${row.site_code} · ${names}`,
+          body: [
+            `O cliente aprovou ${approved}.`,
+            ...steps.map((n) => `A próxima etapa deste site, ${n.name}, ${statusOf(n)}`),
+          ].join('\n'),
+          link: linkOf(steps),
         },
         outbox,
       );
+    }
   }
 
   /**

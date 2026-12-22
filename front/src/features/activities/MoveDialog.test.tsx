@@ -14,7 +14,7 @@ const card = (over: Partial<ActivityCard> = {}): ActivityCard => ({
   id: 'a1',
   state: 'SENT_TO_CLIENT',
   partner: { id: 'p1', name: 'Fulano' },
-  nextStep: { id: 'a2', name: 'PPI', partner: null },
+  nextSteps: [{ id: 'a2', name: 'PPI', partner: null }],
   ...over,
 });
 
@@ -44,7 +44,7 @@ describe('MoveDialog: who does the next step', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     expect(confirm).toBeEnabled();
     fireEvent.click(confirm);
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/activities/a1/move', { to: 'CLIENT_APPROVED', expectedState: 'SENT_TO_CLIENT', nextPartnerId: undefined }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/activities/a1/move', { to: 'CLIENT_APPROVED', expectedState: 'SENT_TO_CLIENT', nextPartners: undefined }));
   });
 
   it('sends the chosen executor', async () => {
@@ -52,11 +52,58 @@ describe('MoveDialog: who does the next step', () => {
     fireEvent.mouseDown(screen.getByRole('combobox'));
     fireEvent.click(await screen.findByRole('option', { name: 'Beltrano' }));
     fireEvent.click(screen.getByRole('button', { name: 'Mover' }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/activities/a1/move', expect.objectContaining({ nextPartnerId: 'p2' })));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/activities/a1/move', expect.objectContaining({ nextPartners: [{ activityId: 'a2', partnerId: 'p2' }] })));
+  });
+
+  it('PPI and BOQ in parallel: one choice per step without executor, all needed to confirm', async () => {
+    renderDialog(
+      card({
+        nextSteps: [
+          { id: 'a2', name: 'PPI', partner: null },
+          { id: 'a3', name: 'BOQ', partner: null },
+        ],
+      }),
+    );
+    expect(screen.getByText('Quem vai fazer PPI?')).toBeInTheDocument();
+    expect(screen.getByText('Quem vai fazer BOQ?')).toBeInTheDocument();
+    const confirm = screen.getByRole('button', { name: 'Mover' });
+    const [ppi, boq] = screen.getAllByRole('combobox');
+    fireEvent.mouseDown(ppi);
+    fireEvent.click(await screen.findByRole('option', { name: 'Beltrano' }));
+    expect(confirm).toBeDisabled();
+    fireEvent.mouseDown(boq);
+    fireEvent.click(await screen.findByRole('option', { name: 'Beltrano' }));
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/activities/a1/move',
+        expect.objectContaining({
+          nextPartners: [
+            { activityId: 'a2', partnerId: 'p2' },
+            { activityId: 'a3', partnerId: 'p2' },
+          ],
+        }),
+      ),
+    );
+  });
+
+  it('tells once who already does both parallel steps', () => {
+    const beltrano = { id: 'p2', name: 'Beltrano' };
+    renderDialog(
+      card({
+        nextSteps: [
+          { id: 'a2', name: 'PPI', partner: beltrano },
+          { id: 'a3', name: 'BOQ', partner: beltrano },
+        ],
+      }),
+    );
+    expect(screen.getByText(/Beltrano também recebe um e-mail, sobre as próximas etapas \(PPI e BOQ\)/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mover' })).toBeEnabled();
   });
 
   it('does not ask when someone has it, nor on other moves', () => {
-    const { unmount } = renderDialog(card({ nextStep: { id: 'a2', name: 'PPI', partner: { id: 'p2', name: 'Beltrano' } } }));
+    const { unmount } = renderDialog(card({ nextSteps: [{ id: 'a2', name: 'PPI', partner: { id: 'p2', name: 'Beltrano' } }] }));
     expect(screen.queryByText('Quem vai fazer PPI?')).toBeNull();
     expect(screen.getByText(/Beltrano também recebe um e-mail/)).toBeInTheDocument();
     unmount();

@@ -21,7 +21,7 @@ interface Card {
   plannedDate: string | null;
   deliverable: { name: string };
   partner: { id: string } | null;
-  nextStep: { id: string; name: string; partner: { id: string } | null } | null;
+  nextSteps: { id: string; name: string; partner: { id: string } | null }[];
 }
 
 describe('On hold, waiting for the client and the client approval e-mails (e2e)', () => {
@@ -250,16 +250,15 @@ describe('On hold, waiting for the client and the client approval e-mails (e2e)'
     const s = await scenario({ trigger: 'CLIENT_APPROVAL', first: a.partnerId });
     await s.move(s.first, 'TODO', 'SENT_TO_CLIENT').expect(200);
     const [first] = await s.cards();
-    expect(first.nextStep).toEqual({
-      id: s.second,
-      name: s.project.pipeline[1].name,
-      partner: null,
-    });
+    expect(first.nextSteps).toEqual([
+      { id: s.second, name: s.project.pipeline[1].name, partner: null },
+    ]);
     // Choosing who does the next step is the admin's: the executor gets no such field.
     const own = (await a.me.get(`/activities/${s.first}`).expect(200)).body as Card;
-    expect(own.nextStep).toBeNull();
+    expect(own.nextSteps).toEqual([]);
 
-    // An inactive executor cancels everything: the approval is not recorded either.
+    // An inactive executor cancels everything: the approval is not recorded either (here sent the
+    // way older clients do, a single nextPartnerId).
     const gone = await executor();
     await ctx.ds.query(`UPDATE partners SET active = false WHERE id = $1`, [gone.partnerId]);
     await s
@@ -269,7 +268,9 @@ describe('On hold, waiting for the client and the client approval e-mails (e2e)'
 
     const sent = await mails(() =>
       s
-        .move(s.first, 'SENT_TO_CLIENT', 'CLIENT_APPROVED', { nextPartnerId: b.partnerId })
+        .move(s.first, 'SENT_TO_CLIENT', 'CLIENT_APPROVED', {
+          nextPartners: [{ activityId: s.second, partnerId: b.partnerId }],
+        })
         .expect(200),
     );
     expect(sent.map((m) => m.to).sort()).toEqual([a.email, b.email].sort());

@@ -81,6 +81,8 @@ export interface PipelineItem {
   aiReviewCapable: boolean;
   /** AI pre-review of this document in this project. */
   aiReviewEnabled?: boolean;
+  /** Runs alongside the step before it: both wait for the same earlier step (e.g. PPI and BOQ). */
+  parallelWithPrevious?: boolean;
 }
 
 export interface ProjectSummary {

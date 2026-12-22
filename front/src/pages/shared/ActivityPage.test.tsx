@@ -63,7 +63,7 @@ function detail(aiReview: ActivityDetail['aiReview']): ActivityDetail {
     hasSubmission: true,
     blockedBy: null,
     awaitsClient: false,
-    nextStep: null,
+    nextSteps: [],
     deliveryReleased: true,
     deliveryReleasedAt: null,
     deliveryReleaseSource: null,

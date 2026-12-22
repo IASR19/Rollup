@@ -87,6 +87,13 @@ export class ProjectDeliverable extends BaseEntity {
   /** Whether the first delivery of this deliverable requires the AI pre-review. */
   @Column({ name: 'ai_review_enabled', type: 'boolean', default: false })
   aiReviewEnabled: boolean;
+
+  /**
+   * Runs alongside the step before it: both wait for the same earlier step (e.g. PPI and BOQ both
+   * released by the Pré-Solução). Ignored on the first step.
+   */
+  @Column({ name: 'parallel_with_previous', type: 'boolean', default: false })
+  parallelWithPrevious: boolean;
 }
 
 /** Delivery month agreed with the client (meta). */
@@ -179,10 +186,18 @@ export class ChecklistItem extends BaseEntity {
   active: boolean;
 }
 
-/** Pipeline of a project created without one: the two documents of the pre-solution flow. */
-export const DEFAULT_PIPELINE: readonly { code: string; slaBusinessDays: number }[] = [
+/**
+ * Pipeline of a project created without one: the pre-solution flow. PPI and BOQ both wait for the
+ * Pré-Solução (BOQ in parallel with the PPI). A code missing from the catalog is left out.
+ */
+export const DEFAULT_PIPELINE: readonly {
+  code: string;
+  slaBusinessDays: number;
+  parallelWithPrevious?: boolean;
+}[] = [
   { code: 'PRE-SOLUCAO', slaBusinessDays: 5 },
   { code: 'PPI', slaBusinessDays: 10 },
+  { code: 'BOQ', slaBusinessDays: 10, parallelWithPrevious: true },
 ];
 
 export const DEFAULT_REJECTION_CATEGORIES = [

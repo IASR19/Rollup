@@ -41,7 +41,7 @@ export function demoActivity(): ActivityCard {
     hasSubmission: false,
     blockedBy: null,
     awaitsClient: false,
-    nextStep: null,
+    nextSteps: [],
     deliveryReleased: true,
     deliveryReleasedAt: null,
     deliveryReleaseSource: null,

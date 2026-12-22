@@ -139,8 +139,11 @@ export interface ActivityCard {
   blockedBy: string | null;
   /** Only the client's approval of `blockedBy` releases it: no early start, no release by hand. */
   awaitsClient: boolean;
-  /** Admin only: the open step that comes next on the site, and who does it (null: nobody yet). */
-  nextStep: { id: string; name: string; partner: { id: string; name: string } | null } | null;
+  /**
+   * Admin only (empty for the others): the open steps that come next on the site, and who does each
+   * (null: nobody yet). More than one when they run in parallel (PPI and BOQ after the Pré-Solução).
+   */
+  nextSteps: { id: string; name: string; partner: { id: string; name: string } | null }[];
   deliveryReleased: boolean;
   deliveryReleasedAt: string | null;
   deliveryReleaseSource: 'AUTO' | 'MANUAL' | null;

@@ -1,12 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 
-import { addBusinessDaysSql } from '../activities/activity.sql';
+import { addBusinessDaysSql, predecessorLateralSql } from '../activities/activity.sql';
 
 /**
  * Keeps activities consistent with the project pipeline and derives what is automatic:
  *  - one activity per (site, project deliverable), created BLOCKED;
- *  - automatic delivery release from the previous step and the project's dependency trigger;
+ *  - automatic delivery release from the step each one waits for (the previous one, or the one
+ *    before its parallel group) and the project's dependency trigger;
  *  - BLOCKED ⇄ TODO from the release (a released step the admin put on hold stays there);
  *  - SLA clock start (available_at) once released and the input package is ready;
  *  - the cached site stage used by filters, the funnel and the dashboards.
@@ -42,18 +43,19 @@ export class PipelineSyncService {
       [siteIds, actorId],
     );
 
-    // 2a. Automatic delivery release: the previous step (in this site's flow — steps marked
-    //     "não se aplica" are skipped) reached the project's trigger, or was done before Rollup.
-    //     An automatic release of a step not started yet is undone if the previous step goes back
+    // 2a. Automatic delivery release: the step it waits for (the previous one in this site's flow —
+    //     steps marked "não se aplica" are skipped —, or the one before its parallel group, e.g.
+    //     PPI and BOQ both behind the Pré-Solução) reached the project's trigger, or was done before
+    //     Rollup. An automatic release of a step not started yet is undone if that step goes back
     //     (e.g. returned by the client); manual releases and started steps keep theirs.
     await manager.query(
       `WITH ordered AS (
          SELECT a.id, a.state::text AS state, a.delivery_released_at, a.delivery_release_source,
-                p.dependency_trigger::text AS trig,
-                LAG(a.state::text) OVER (PARTITION BY a.site_id ORDER BY pd.position) AS prev_state
+                p.dependency_trigger::text AS trig, prev.state AS prev_state
            FROM activities a
            JOIN project_deliverables pd ON pd.id = a.project_deliverable_id
            JOIN projects p ON p.id = a.project_id
+           LEFT JOIN LATERAL (${predecessorLateralSql('a', 'pd')}) prev ON true
           WHERE a.site_id = ANY($1) AND a.deleted_at IS NULL AND a.state <> 'NOT_APPLICABLE'
        ), judged AS (
          SELECT *, (prev_state IS NULL OR prev_state = 'PRE_COMPLETED'

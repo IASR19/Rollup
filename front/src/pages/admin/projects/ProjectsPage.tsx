@@ -108,7 +108,7 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
     onSuccess: async (project) => {
       await qc.invalidateQueries({ queryKey: projectKeys.list });
       await qc.invalidateQueries({ queryKey: ['lookups'] });
-      toast('Projeto criado com o pipeline padrão (Pré-Solução → PPI). Ajuste na aba Configuração.');
+      toast(`Projeto criado com o pipeline padrão (${project.pipeline.map((p) => p.name).join(' → ')}). Ajuste na aba Configuração.`);
       navigate(`/admin/projetos/${project.id}/configuracao`);
     },
   });

@@ -33,7 +33,7 @@ export function TransitionDialog({
   onClose,
   onDone,
 }: {
-  activity: Pick<ActivityCard, 'id' | 'state' | 'revision' | 'site' | 'deliverable' | 'nextStep'>;
+  activity: Pick<ActivityCard, 'id' | 'state' | 'revision' | 'site' | 'deliverable' | 'nextSteps'>;
   action: TransitionAction;
   categories: { id: string; name: string }[];
   onClose: () => void;
@@ -57,7 +57,7 @@ export function TransitionDialog({
         expectedState: activity.state,
         rejectionCategoryId: categoryId || undefined,
         reason: reason.trim() || undefined,
-        nextPartnerId: next.nextPartnerId,
+        nextPartners: next.nextPartners,
       },
       {
         onSuccess: () => {

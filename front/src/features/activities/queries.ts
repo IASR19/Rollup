@@ -43,14 +43,20 @@ export function useMySummary() {
   });
 }
 
+/** Client approval: who does one of the next steps of the site that has no executor yet. */
+export interface NextPartner {
+  activityId: string;
+  partnerId: string;
+}
+
 export interface TransitionInput {
   id: string;
   action: TransitionAction;
   expectedState: string;
   rejectionCategoryId?: string;
   reason?: string;
-  /** Client approval: executor of the next step, when it has none. */
-  nextPartnerId?: string;
+  /** Client approval: executor of each next step that has none. */
+  nextPartners?: NextPartner[];
 }
 
 /** Every activity list and the site views change with a task. */
@@ -93,7 +99,7 @@ export const useResolvePendency = () =>
 
 /** Board: the admin moves a card to a later column in the executor's place (the executor gets an e-mail). */
 export const useMoveActivity = () =>
-  useTaskChange(({ id, ...body }: { id: string; to: ActivityState; expectedState: ActivityState; nextPartnerId?: string; columnId?: string; values?: ColumnValues }) =>
+  useTaskChange(({ id, ...body }: { id: string; to: ActivityState; expectedState: ActivityState; nextPartners?: NextPartner[]; columnId?: string; values?: ColumnValues }) =>
     api.post<ActivityDetail>(`/activities/${id}/move`, body),
   );
 

@@ -143,6 +143,7 @@ export class ProjectsService {
       priceCents: r.priceCents,
       aiReviewEnabled: r.aiReviewEnabled,
       aiReviewCapable: r.deliverableType!.aiReviewCapable,
+      parallelWithPrevious: r.parallelWithPrevious,
     }));
   }
 
@@ -243,6 +244,7 @@ export class ProjectsService {
             sla: i.slaBusinessDays,
             price: i.priceCents,
             ai: i.aiReviewEnabled,
+            par: i.parallelWithPrevious,
           })),
         },
         manager,
@@ -259,7 +261,12 @@ export class ProjectsService {
     const items: PipelineItemDto[] = [];
     for (const d of DEFAULT_PIPELINE) {
       const deliverableTypeId = byCode.get(d.code);
-      if (deliverableTypeId) items.push({ deliverableTypeId, slaBusinessDays: d.slaBusinessDays });
+      if (deliverableTypeId)
+        items.push({
+          deliverableTypeId,
+          slaBusinessDays: d.slaBusinessDays,
+          ...(d.parallelWithPrevious && { parallelWithPrevious: true }),
+        });
     }
     if (!items.length)
       throw new BusinessException(
@@ -311,6 +318,9 @@ export class ProjectsService {
           slaBusinessDays: item.slaBusinessDays,
           ...(item.priceCents !== undefined && { priceCents: item.priceCents }),
           ...(item.aiReviewEnabled !== undefined && { aiReviewEnabled: item.aiReviewEnabled }),
+          ...(item.parallelWithPrevious !== undefined && {
+            parallelWithPrevious: item.parallelWithPrevious,
+          }),
         });
       else
         await repo.insert({
@@ -325,6 +335,7 @@ export class ProjectsService {
             item.aiReviewEnabled ??
             types.find((t) => t.id === item.deliverableTypeId)?.aiReviewCapable ??
             false,
+          parallelWithPrevious: item.parallelWithPrevious ?? false,
         });
     }
     await manager.query(

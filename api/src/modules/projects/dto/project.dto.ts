@@ -53,6 +53,14 @@ export class PipelineItemDto {
   @IsOptional()
   @IsBoolean()
   aiReviewEnabled?: boolean;
+
+  /**
+   * Runs alongside the step before it (both wait for the same earlier step). Omitted keeps the
+   * current value (off when new). Ignored on the first step.
+   */
+  @IsOptional()
+  @IsBoolean()
+  parallelWithPrevious?: boolean;
 }
 
 export class PipelineDto {
@@ -117,7 +125,7 @@ export class CreateProjectDto {
   @MaxLength(4000)
   notes?: string | null;
 
-  /** Initial pipeline (ordered). Defaults to Pré-Solução → PPI when omitted. */
+  /** Initial pipeline (ordered). Defaults to Pré-Solução → PPI + BOQ (in parallel) when omitted. */
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)

@@ -18,6 +18,30 @@ export const isEarlierStepSql = (src: string, own: string) =>
     AND (SELECT pd.position FROM project_deliverables pd WHERE pd.id = ${src}.project_deliverable_id)
       < (SELECT pd.position FROM project_deliverables pd WHERE pd.id = ${own}.project_deliverable_id))`;
 
+/**
+ * Position of the step a pipeline step waits behind (alias of `project_deliverables`): its own,
+ * or, when it runs in parallel with the previous one, that of the first step of its parallel group.
+ * The step it waits for is the last one of the site, in the flow (not "não se aplica"), before it.
+ * -1 when the whole group starts the pipeline (nothing to wait for).
+ */
+export const waitAnchorSql = (pd: string) =>
+  `(SELECT COALESCE(MAX(wx.position), -1) FROM project_deliverables wx
+     WHERE wx.project_id = ${pd}.project_id AND wx.deleted_at IS NULL
+       AND wx.position <= ${pd}.position AND NOT wx.parallel_with_previous)`;
+
+/**
+ * The step `a` (alias of `activities`, its pipeline step aliased `pd`) waits for: the site's last
+ * step in the flow before its wait anchor. A LATERAL subquery returning `id`, `state` (text) and
+ * `name`; no row for a step that waits for nothing.
+ */
+export const predecessorLateralSql = (a: string, pd: string) =>
+  `SELECT wa.id, wa.state::text AS state, wdt.name FROM activities wa
+     JOIN project_deliverables wpd ON wpd.id = wa.project_deliverable_id
+     JOIN deliverable_types wdt ON wdt.id = wa.deliverable_type_id
+    WHERE wa.site_id = ${a}.site_id AND wa.deleted_at IS NULL AND wa.state <> 'NOT_APPLICABLE'
+      AND wpd.position < ${waitAnchorSql(pd)}
+    ORDER BY wpd.position DESC LIMIT 1`;
+
 /** Effective due date of an activity: replanned → planned → SLA. */
 export const dueDateSql = (a = 'a') =>
   `COALESCE(${a}.replanned_date, ${a}.planned_date, ${a}.sla_due_date)`;
