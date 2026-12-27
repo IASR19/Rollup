@@ -62,6 +62,19 @@ export class User extends BaseEntity {
   @Column({ name: 'must_change_password', type: 'boolean', default: false })
   mustChangePassword: boolean;
 
+  /**
+   * What an ADMIN receives, in the bell and by e-mail (Usuários page): deliveries (and
+   * recalls), the daily and the weekly activity report. No effect on the other roles.
+   */
+  @Column({ name: 'notify_deliveries', type: 'boolean', default: true })
+  notifyDeliveries: boolean;
+
+  @Column({ name: 'notify_daily_report', type: 'boolean', default: true })
+  notifyDailyReport: boolean;
+
+  @Column({ name: 'notify_weekly_report', type: 'boolean', default: true })
+  notifyWeeklyReport: boolean;
+
   @Column({ name: 'last_login_at', type: 'timestamptz', nullable: true })
   lastLoginAt: Date | null;
 

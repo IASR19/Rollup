@@ -32,6 +32,9 @@ const PUBLIC_ROUTES = [
   'GET /api/auth/access/:token',
   'GET /api/auth/signup/:token',
   'GET /api/cron/daily',
+  // Acts once in the life of the database (first weekly report); answers with counts only.
+  'GET /api/cron/first-weekly-report',
+  'GET /api/cron/reports',
   'GET /api/health',
   'POST /api/auth/access/accept',
   'POST /api/auth/login',

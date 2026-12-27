@@ -1183,7 +1183,7 @@ export class ActivitiesService {
   }
 
   /**
-   * Who hears about a transition: deliveries and recalls → admins (bell + e-mail); decisions → the
+   * Who hears about a transition: deliveries and recalls → admins who have it on (bell + e-mail); decisions → the
    * partner (rework also by e-mail). The client's approval has its own (announceClientApproval).
    */
   private async announce(
@@ -1208,6 +1208,7 @@ export class ActivitiesService {
           },
           outbox,
           user.id,
+          'deliveries',
         );
         break;
       case TransitionAction.RECALL:
@@ -1221,6 +1222,7 @@ export class ActivitiesService {
           },
           outbox,
           user.id,
+          'deliveries',
         );
         break;
       case TransitionAction.REJECT:

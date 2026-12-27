@@ -71,6 +71,19 @@ export class UpdateUserDto {
   @IsOptional()
   @IsBoolean()
   superAdmin?: boolean;
+
+  /** Notifications of an ADMIN (Usuários page); refused for the other roles. */
+  @IsOptional()
+  @IsBoolean()
+  notifyDeliveries?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyDailyReport?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyWeeklyReport?: boolean;
 }
 
 /** Admin sets a new password for a user (sessions and pending links are revoked). */

@@ -290,7 +290,7 @@ function SettingsPanel() {
         <PanelBody sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
           <Between label="Extensões aceitas nos envios" value={s.allowedExtensions.join(', ')} />
           <Between label="Aviso de prazo vencendo" value={s.deadlineWarningDays === 0 ? 'No dia do prazo' : `${s.deadlineWarningDays} dia(s) antes`} />
-          <Between label="Resumo diário por e-mail" value={s.dailyDigestEnabled ? 'Ligado' : 'Desligado'} />
+          <Between label="Resumo diário aos executores" value={s.dailyDigestEnabled ? 'Ligado' : 'Desligado'} />
         </PanelBody>
       </Panel>
     );
@@ -341,12 +341,11 @@ function SettingsForm({ initial, onSaved }: { initial: Settings; onSaved: (s: Se
           error={fieldError(fe, 'deadlineWarningDays')}
         />
         <CheckLine checked={digest} onChange={setDigest}>
-          Enviar o resumo diário por e-mail
+          Enviar o resumo diário aos executores
         </CheckLine>
         <Note tone="info">
           Toda manhã, cada executor recebe a lista das tarefas dele que estão atrasadas ou vencendo nesse prazo (site, documento, projeto e data), além
-          das devoluções e pendências. Os administradores recebem o total de entregas aguardando revisão, atrasos e pendências. Ninguém recebe
-          resumo vazio.
+          das devoluções e pendências. Ninguém recebe resumo vazio. Os relatórios dos administradores são ligados em Usuários, por pessoa.
         </Note>
         {save.isError && !fe && <Note tone="red">{errorMessage(save.error)}</Note>}
         <ActionBar sx={{ pt: 0 }}>

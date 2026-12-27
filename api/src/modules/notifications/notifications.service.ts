@@ -5,9 +5,9 @@ import { DataSource, EntityManager } from 'typeorm';
 
 import { ClsUser } from '../../common/types/cls-user';
 import { todaySaoPaulo } from '../../shared/helpers/business-days';
-import { dueDateSql, overdueSql } from '../activities/activity.sql';
+import { dueDateSql } from '../activities/activity.sql';
 import { CatalogService } from '../catalog/catalog.service';
-import { MailMessage, MailService } from '../mail/mail.service';
+import { MailMessage, MailService, newWaitBudget } from '../mail/mail.service';
 import { Notification } from './entities/notification.entity';
 
 export interface NotificationInput {
@@ -20,6 +20,15 @@ export interface NotificationInput {
 
 /** E-mails collected inside a transaction and sent only after it commits. */
 export type Outbox = MailMessage[];
+
+/** What each admin turns on or off for themselves or others (Usuários page). */
+export type AdminNotice = 'deliveries' | 'dailyReport' | 'weeklyReport';
+
+const NOTICE_COLUMN: Record<AdminNotice, string> = {
+  deliveries: 'notify_deliveries',
+  dailyReport: 'notify_daily_report',
+  weeklyReport: 'notify_weekly_report',
+};
 
 interface Recipient {
   id: string;
@@ -70,9 +79,11 @@ export class NotificationsService {
     );
   }
 
-  adminUsers(manager: EntityManager): Promise<Recipient[]> {
+  /** Active admins; with `notice`, only the ones who have it on. */
+  adminUsers(manager: EntityManager, notice?: AdminNotice): Promise<Recipient[]> {
     return manager.query(
-      `SELECT id, email, name FROM users WHERE role = 'ADMIN' AND active = true AND deleted_at IS NULL`,
+      `SELECT id, email, name FROM users WHERE role = 'ADMIN' AND active = true AND deleted_at IS NULL
+        ${notice ? `AND ${NOTICE_COLUMN[notice]} = true` : ''}`,
     );
   }
 
@@ -126,14 +137,21 @@ export class NotificationsService {
     n: NotificationInput,
     outbox?: Outbox,
     exceptUserId?: string,
+    notice?: AdminNotice,
   ) {
-    const admins = (await this.adminUsers(manager)).filter((a) => a.id !== exceptUserId);
+    const admins = (await this.adminUsers(manager, notice)).filter((a) => a.id !== exceptUserId);
     await this.notify(manager, admins, n, outbox);
   }
 
-  /** Sends queued e-mails (never throws; failures are logged by the mail service). */
-  async flush(outbox: Outbox) {
-    for (const m of outbox) await this.mail.send(m);
+  /**
+   * Sends queued e-mails (never throws; failures are logged by the mail service). Returns the
+   * addresses whose e-mail did not go out.
+   */
+  async flush(outbox: Outbox): Promise<string[]> {
+    const failed: string[] = [];
+    const budget = newWaitBudget();
+    for (const m of outbox) if (!(await this.mail.send(m, budget))) failed.push(m.to);
+    return failed;
   }
 
   // --- the bell ---
@@ -188,10 +206,9 @@ export class NotificationsService {
   // --- daily digest (cron) ---
 
   /**
-   * One e-mail per person with what needs attention today. Executors: each of their own late tasks
-   * and each task due within the warning window (site, document, project, date), plus rework and
-   * open issues. Admins: deliveries waiting for
-   * review, late work and open issues. Nobody gets an empty digest.
+   * One e-mail per executor with what needs attention today: each of their own late tasks and each
+   * task due within the warning window (site, document, project, date), plus rework and open
+   * issues. Nobody gets an empty digest. The admins have their own reports (ActivityReportService).
    */
   async dailyDigest() {
     const settings = await this.catalog.settings();
@@ -271,27 +288,6 @@ export class NotificationsService {
             body: lines.join('\n').trim(),
             link: mine.length === 1 ? `/parceiro/atividades/${mine[0].id}` : '/parceiro',
           },
-          outbox,
-        );
-      }
-
-      const [admin]: { waiting: number; overdue: number; issues: number }[] = await manager.query(
-        `SELECT COUNT(*) FILTER (WHERE a.state IN ('DELIVERED','IN_REVIEW'))::int AS waiting,
-                COUNT(*) FILTER (WHERE ${overdueSql('$1')})::int AS overdue,
-                (SELECT COUNT(*)::int FROM issues WHERE status = 'OPEN' AND deleted_at IS NULL) AS issues
-           FROM activities a JOIN projects pr ON pr.id = a.project_id AND pr.active = true
-          WHERE a.deleted_at IS NULL`,
-        [today],
-      );
-      if (admin.waiting || admin.overdue || admin.issues) {
-        const lines = [
-          admin.waiting && `• ${admin.waiting} entrega(s) aguardando revisão`,
-          admin.overdue && `• ${admin.overdue} atividade(s) atrasada(s)`,
-          admin.issues && `• ${admin.issues} pendência(s) em aberto`,
-        ].filter(Boolean);
-        await this.notifyAdmins(
-          manager,
-          { kind: 'DIGEST', title: 'Resumo do dia', body: lines.join('\n'), link: '/admin/quadro' },
           outbox,
         );
       }

@@ -32,6 +32,13 @@ export interface CompanyRow {
   executors: number;
 }
 
+/** What an admin receives, in the bell and by e-mail. */
+export interface AdminNotifications {
+  deliveries: boolean;
+  dailyReport: boolean;
+  weeklyReport: boolean;
+}
+
 export interface UserRow {
   id: string;
   name: string;
@@ -39,6 +46,8 @@ export interface UserRow {
   role: Role;
   /** An admin flagged as superadmin (AI and project creation); only superadmins change this account. */
   superAdmin: boolean;
+  /** Admins only (null for the other roles). */
+  notifications: AdminNotifications | null;
   partner: { id: string; name: string } | null;
   active: boolean;
   status: UserStatus;

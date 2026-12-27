@@ -32,5 +32,8 @@
     { "src": "/sw.js", "headers": { "Cache-Control": "no-cache" }, "dest": "/front/sw.js" },
     { "src": "/(.*)", "dest": "/front/index.html" }
   ],
-  "crons": [{ "path": "/api/cron/daily", "schedule": "0 6 * * *" }]
+  "crons": [
+    { "path": "/api/cron/daily", "schedule": "0 6 * * *" },
+    { "path": "/api/cron/reports", "schedule": "10 6 * * *" }
+  ]
 }

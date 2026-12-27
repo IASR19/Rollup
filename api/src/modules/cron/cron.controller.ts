@@ -7,6 +7,7 @@ import { CommonErrorCodes } from '../../common/constants/error-codes';
 import { AppException } from '../../common/exceptions';
 import { Public } from '../auth/decorators/public.decorator';
 import { FilesService } from '../files/files.service';
+import { ActivityReportService } from '../notifications/activity-report.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PostgresThrottlerStorage } from '../throttle/postgres-throttler.storage';
 
@@ -24,10 +25,39 @@ export class CronController {
     private readonly throttle: PostgresThrottlerStorage,
     private readonly files: FilesService,
     private readonly notifications: NotificationsService,
+    private readonly reports: ActivityReportService,
   ) {}
+
+  /**
+   * Called by the deploy workflow when a new version is live. No secret on purpose (GitHub does not
+   * have CRON_SECRET): it only ever acts once, when no weekly report was sent yet, and answers
+   * with counts.
+   */
+  @Get('first-weekly-report')
+  firstWeeklyReport() {
+    return this.reports.sendFirstWeekly();
+  }
 
   @Get('daily')
   async daily(@Headers('authorization') authorization?: string) {
+    this.assertCron(authorization);
+    const purgedRateLimitWindows = await this.throttle.purgeExpired();
+    const abandonedUploads = await this.files.purgeStaleUploads();
+    const digest = await this.notifications.dailyDigest();
+    return { purgedRateLimitWindows, abandonedUploads, digest };
+  }
+
+  /**
+   * Activity reports of the admins. A call of its own, after `daily`: neither the time nor a
+   * failure of the executors' e-mails leaves the admins without theirs.
+   */
+  @Get('reports')
+  sendReports(@Headers('authorization') authorization?: string) {
+    this.assertCron(authorization);
+    return this.reports.sendDue();
+  }
+
+  private assertCron(authorization?: string) {
     const secret = process.env.CRON_SECRET;
     const expected = `Bearer ${secret}`;
     const ok =
@@ -41,10 +71,5 @@ export class CronController {
         CommonErrorCodes.UNAUTHORIZED,
         'Não autorizado.',
       );
-
-    const purgedRateLimitWindows = await this.throttle.purgeExpired();
-    const abandonedUploads = await this.files.purgeStaleUploads();
-    const digest = await this.notifications.dailyDigest();
-    return { purgedRateLimitWindows, abandonedUploads, digest };
   }
 }

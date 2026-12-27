@@ -1,16 +1,18 @@
 import { Box, Button, Dialog, IconButton, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, LockKeyhole, Pencil, Trash2, UserPlus, X } from 'lucide-react';
+import { KeyRound, LockKeyhole, Pencil, Send, Trash2, UserPlus, X } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 
 import { useAuth } from '@/context/AuthContext';
 import { useArea } from '@/context/area';
 import { AccessLinkDialog } from '@/features/admin/AccessLinkDialog';
+import { NotificationSwitch, notificationSummary } from '@/features/admin/NotificationSwitch';
+import { SendWeeklyReportDialog } from '@/features/admin/SendWeeklyReportDialog';
 import { DeleteUserDialog } from '@/features/admin/DeleteUserDialog';
 import { SetPasswordDialog } from '@/features/admin/SetPasswordDialog';
 import { Link as RouterLink } from 'react-router-dom';
 
-import type { AccessLink, UserRow, UsersResponse, UserStatus } from '@/features/admin/types';
+import type { AccessLink, AdminNotifications, UserRow, UsersResponse, UserStatus } from '@/features/admin/types';
 import { formatDateTime } from '@/lib/format';
 import { ROLE_LABEL } from '@/lib/roles';
 import { api, ApiError, errorMessage, type Role } from '@/shared/api/client';
@@ -43,7 +45,10 @@ interface FormState {
   role: Role | '';
   active: boolean;
   superAdmin: boolean;
+  notifications: AdminNotifications;
 }
+
+const ALL_ON: AdminNotifications = { deliveries: true, dailyReport: true, weeklyReport: true };
 
 function UserFormDialog({
   open,
@@ -67,8 +72,9 @@ function UserFormDialog({
           role: editing.role,
           active: editing.active,
           superAdmin: editing.superAdmin,
+          notifications: editing.notifications ?? ALL_ON,
         }
-      : { name: '', email: '', role: '', active: true, superAdmin: false },
+      : { name: '', email: '', role: '', active: true, superAdmin: false, notifications: ALL_ON },
   );
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
   const isSelf = editing?.id === me?.id;
@@ -76,6 +82,8 @@ function UserFormDialog({
   // Only a superadmin grants or removes the flag, never on their own account (the API enforces it too).
   const canSetSuper = Boolean(me?.superAdmin) && !isSelf && !isExecutor;
   const superFlag = canSetSuper ? { superAdmin: form.role === 'ADMIN' && form.superAdmin } : {};
+
+  const setNotice = (key: keyof AdminNotifications, on: boolean) => set('notifications', { ...form.notifications, [key]: on });
 
   const save = useMutation({
     mutationFn: async () => {
@@ -85,6 +93,13 @@ function UserFormDialog({
             name: form.name,
             ...(isExecutor ? {} : { role: form.role }),
             active: form.active,
+            ...(form.role === 'ADMIN'
+              ? {
+                  notifyDeliveries: form.notifications.deliveries,
+                  notifyDailyReport: form.notifications.dailyReport,
+                  notifyWeeklyReport: form.notifications.weeklyReport,
+                }
+              : {}),
             ...superFlag,
           }),
         };
@@ -167,6 +182,22 @@ function UserFormDialog({
             Superadmin (também cuida da Gestão de IA e cria projetos)
           </CheckLine>
         )}
+        {editing && form.role === 'ADMIN' && (
+          <Box role="group" aria-labelledby="user-notices" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <Typography id="user-notices" sx={{ fontSize: 13, fontWeight: 600 }}>
+              Notificações (sininho e e-mail)
+            </Typography>
+            <CheckLine checked={form.notifications.deliveries} onChange={(v) => setNotice('deliveries', v)}>
+              Quando um executor entregar uma atividade
+            </CheckLine>
+            <CheckLine checked={form.notifications.dailyReport} onChange={(v) => setNotice('dailyReport', v)}>
+              Relatório diário (toda manhã, sobre o dia anterior)
+            </CheckLine>
+            <CheckLine checked={form.notifications.weeklyReport} onChange={(v) => setNotice('weeklyReport', v)}>
+              Relatório semanal (segunda de manhã, sobre a semana anterior)
+            </CheckLine>
+          </Box>
+        )}
         {editing && !isSelf && (
           <CheckLine checked={form.active} onChange={(v) => set('active', v)}>
             Usuário ativo (desmarque para bloquear o acesso imediatamente)
@@ -208,6 +239,7 @@ function exportUsers(rows: UserRow[]) {
           { header: 'Executor vinculado', value: (u) => u.partner?.name, width: 24 },
           { header: 'Situação', value: (u) => STATUS[u.status].label, width: 20 },
           { header: 'Ativo', value: (u) => u.active, width: 8 },
+          { header: 'Notificações', value: (u) => u.notifications && notificationSummary(u.notifications), width: 24 },
           { header: 'Último acesso', value: (u) => u.lastLoginAt, format: 'datetime', width: 17 },
           { header: 'Criado em', value: (u) => u.createdAt, format: 'datetime', width: 17 },
         ],
@@ -224,6 +256,7 @@ export default function UsersPage() {
   const [link, setLink] = useState<{ name: string; link: AccessLink } | null>(null);
   const [passwordFor, setPasswordFor] = useState<UserRow | null>(null);
   const [deleting, setDeleting] = useState<UserRow | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
   const { user: me } = useAuth();
   // The PMO reads the list; invitations, passwords and editing are the admin's.
   const { canEdit } = useArea();
@@ -251,6 +284,11 @@ export default function UsersPage() {
       key: 'status',
       header: 'Situação',
       render: (u) => <StatusChip label={STATUS[u.status].label} tone={STATUS[u.status].tone} />,
+    },
+    {
+      key: 'notifications',
+      header: 'Notificações',
+      render: (u) => (u.notifications && u.active ? <NotificationSwitch user={u} disabled={!canEdit || (u.superAdmin && !me?.superAdmin)} /> : '—'),
     },
     {
       key: 'last',
@@ -315,6 +353,11 @@ export default function UsersPage() {
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             <ExportButton size="medium" disabled={!users.data?.items.length} onExport={() => exportUsers(users.data?.items ?? [])} />
             {canEdit && (
+              <Button variant="outline" startIcon={<Send />} onClick={() => setReportOpen(true)}>
+                Enviar relatório semanal
+              </Button>
+            )}
+            {canEdit && (
               <Button
                 variant="cta"
                 startIcon={<UserPlus />}
@@ -358,6 +401,7 @@ export default function UsersPage() {
         </Box>
       )}
       {formOpen && <UserFormDialog open={formOpen} editing={editing} onClose={() => setFormOpen(false)} onCreated={(u, l) => setLink({ name: u.name, link: l })} />}
+      {reportOpen && <SendWeeklyReportDialog users={users.data?.items ?? []} onClose={() => setReportOpen(false)} />}
       <AccessLinkDialog link={link?.link ?? null} name={link?.name ?? ''} onClose={() => setLink(null)} />
       {passwordFor && <SetPasswordDialog userId={passwordFor.id} name={passwordFor.name} onClose={() => setPasswordFor(null)} />}
       <DeleteUserDialog

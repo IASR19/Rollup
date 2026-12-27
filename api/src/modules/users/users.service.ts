@@ -46,6 +46,15 @@ function view({ user, hasPassword, locked }: UserRow) {
     email: user.email,
     role: user.role,
     superAdmin: user.superAdmin,
+    /** Only an ADMIN receives these. */
+    notifications:
+      user.role === UserRole.ADMIN
+        ? {
+            deliveries: user.notifyDeliveries,
+            dailyReport: user.notifyDailyReport,
+            weeklyReport: user.notifyWeeklyReport,
+          }
+        : null,
     partner: user.partner ? { id: user.partner.id, name: user.partner.name } : null,
     active: user.active,
     status,
@@ -263,6 +272,15 @@ export class UsersService {
     if (superAdmin !== user.superAdmin) patch.superAdmin = superAdmin;
     if (partnerId !== user.partnerId) patch.partnerId = partnerId;
     if (dto.active !== undefined && dto.active !== user.active) patch.active = dto.active;
+    for (const key of ['notifyDeliveries', 'notifyDailyReport', 'notifyWeeklyReport'] as const) {
+      if (dto[key] === undefined) continue;
+      if (role !== UserRole.ADMIN)
+        throw new BusinessException(
+          CommonErrorCodes.VALIDATION_FAILED,
+          'Só administradores recebem estas notificações.',
+        );
+      patch[key] = dto[key];
+    }
     // Role, superadmin, executor or status changes revoke every session immediately.
     const revoke =
       'role' in patch || 'superAdmin' in patch || 'partnerId' in patch || 'active' in patch;
@@ -282,6 +300,9 @@ export class UsersService {
           role: patch.role,
           active: patch.active,
           superAdmin: patch.superAdmin,
+          notifyDeliveries: patch.notifyDeliveries,
+          notifyDailyReport: patch.notifyDailyReport,
+          notifyWeeklyReport: patch.notifyWeeklyReport,
         },
         manager,
       );

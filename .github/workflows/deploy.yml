@@ -243,3 +243,19 @@ jobs:
 
       - name: Deploy to Vercel (Production)
         run: vercel deploy --yes --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      # First weekly report to the admins (decision I133). Acts only once: later deploys do nothing.
+      # Never fails the deploy: without it, the next morning cron sends the report.
+      - name: Send the first weekly report (once)
+        continue-on-error: true
+        run: |
+          if ! res=$(curl -fsS --max-time 60 https://rollup.eztechin.com.br/api/cron/first-weekly-report); then
+            echo "::warning title=Relatório semanal::A chamada falhou. Se ele não saiu, o cron da manhã envia."
+            exit 0
+          fi
+          echo "$res"
+          total=$(echo "$res" | jq -r '.recipients')
+          sent=$(echo "$res" | jq -r '.emailsSent')
+          if [ "$sent" != "$total" ]; then
+            echo "::warning title=Relatório semanal::Só $sent de $total e-mails saíram. Reenvie em Usuários > Enviar relatório semanal."
+          fi
