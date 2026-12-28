@@ -277,6 +277,50 @@ describe('On hold, waiting for the client and the client approval e-mails (e2e)'
     expect((await s.cards())[1]).toMatchObject({ state: 'TODO', partner: { id: b.partnerId } });
   });
 
+  it('internal approval: gives the next step to who was chosen, unless someone already has it', async () => {
+    const [a, b, c] = [await executor(), await executor(), await executor()];
+    const s = await scenario({ trigger: 'INTERNAL_APPROVAL', first: a.partnerId });
+    await s.move(s.first, 'TODO', 'IN_REVIEW').expect(200);
+    const sent = await mails(() =>
+      s
+        .move(s.first, 'IN_REVIEW', 'APPROVED', {
+          nextPartners: [{ activityId: s.second, partnerId: b.partnerId }],
+        })
+        .expect(200),
+    );
+    expect(sent.map((m) => m.to).sort()).toEqual([a.email, b.email].sort());
+    expect((await s.cards())[1]).toMatchObject({ state: 'TODO', partner: { id: b.partnerId } });
+
+    // Someone assigned it while the admin was looking at an older board.
+    const t = await scenario({
+      trigger: 'INTERNAL_APPROVAL',
+      first: a.partnerId,
+      second: b.partnerId,
+    });
+    await t.move(t.first, 'TODO', 'IN_REVIEW').expect(200);
+    const kept = await mails(() =>
+      t
+        .move(t.first, 'IN_REVIEW', 'APPROVED', {
+          nextPartners: [{ activityId: t.second, partnerId: c.partnerId }],
+        })
+        .expect(200),
+    );
+    expect(kept.map((m) => m.to)).toEqual([a.email]);
+    expect((await t.cards())[1]).toMatchObject({ partner: { id: b.partnerId } });
+
+    // Straight to the client's approval: whoever does the next step is told once.
+    const u = await scenario({ trigger: 'INTERNAL_APPROVAL', first: a.partnerId });
+    await u.move(u.first, 'TODO', 'IN_REVIEW').expect(200);
+    const once = await mails(() =>
+      u
+        .move(u.first, 'IN_REVIEW', 'CLIENT_APPROVED', {
+          nextPartners: [{ activityId: u.second, partnerId: b.partnerId }],
+        })
+        .expect(200),
+    );
+    expect(once.map((m) => m.to).sort()).toEqual([a.email, b.email].sort());
+  });
+
   it('next step with no executor and "associar depois": only who did it is told', async () => {
     const a = await executor();
     const s = await scenario({ trigger: 'CLIENT_APPROVAL', first: a.partnerId });

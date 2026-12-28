@@ -931,15 +931,19 @@ export class ActivitiesService {
         row = await this.loadCard(id, user, manager, true);
       }
       const moved = `${user.name}, da equipe Rollup, moveu esta tarefa de "${BOARD_LABEL[from]}" para "${BOARD_LABEL[dto.to]}".`;
-      for (const action of movePath(row.state, dto.to) ?? []) {
+      const steps = movePath(row.state, dto.to) ?? [];
+      for (const [i, action] of steps.entries()) {
+        // Who does the next steps goes with the last action only (told once).
         await this.applyStep(
           manager,
           row,
           action,
           {
             override: true,
-            nextPartners: dto.nextPartners,
-            nextPartnerId: dto.nextPartnerId,
+            ...(i === steps.length - 1 && {
+              nextPartners: dto.nextPartners,
+              nextPartnerId: dto.nextPartnerId,
+            }),
             moved,
           },
           user,
@@ -1065,9 +1069,43 @@ export class ActivitiesService {
     if (!dto.override) await this.announce(manager, row, action, dto, user, outbox);
     // Unblocks the next deliverable / refreshes the site stage.
     await this.sync.syncSites(manager, [row.site_id], user.id);
+    if (action === TransitionAction.APPROVE && dto.nextPartners?.length)
+      await this.assignNextSteps(manager, row, dto.nextPartners, user, outbox);
     if (action === TransitionAction.CLIENT_APPROVE)
       await this.announceClientApproval(manager, row, dto, user, outbox);
     return res.to;
+  }
+
+  /**
+   * Internal approval: gives the next steps of the site to who was chosen, in the same transaction,
+   * with the usual notice of a new task. Only steps still with no executor: one set meanwhile is
+   * never replaced. Runs after the sync, so the notice tells whether the step is already released.
+   */
+  private async assignNextSteps(
+    manager: EntityManager,
+    row: CardRow,
+    nextPartners: { activityId: string; partnerId: string }[],
+    user: ClsUser,
+    outbox: Outbox,
+  ) {
+    const next = new Set((row.next_steps ?? []).map((n) => n.id));
+    const chosen = new Map(
+      nextPartners.filter((p) => next.has(p.activityId)).map((p) => [p.activityId, p.partnerId]),
+    );
+    if (!chosen.size) return;
+    const free: { id: string }[] = await manager.query(
+      `SELECT id FROM activities
+        WHERE id = ANY($1) AND partner_id IS NULL AND deleted_at IS NULL AND state IN ${OPEN_STATES_SQL}
+        ORDER BY id FOR UPDATE`,
+      [[...chosen.keys()]],
+    );
+    const byPartner = new Map<string, string[]>();
+    for (const { id } of free) {
+      const partnerId = chosen.get(id)!;
+      byPartner.set(partnerId, [...(byPartner.get(partnerId) ?? []), id]);
+    }
+    for (const [partnerId, activityIds] of byPartner)
+      await this.planning.assignPartner(manager, { activityIds }, partnerId, user.id, outbox);
   }
 
   /**

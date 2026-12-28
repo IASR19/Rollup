@@ -649,7 +649,7 @@ export default function ActivityPage() {
         </Box>
       </TwoCol>
 
-      {action && <TransitionDialog activity={a} action={action} categories={a.rejectionCategories} onClose={() => setAction(null)} />}
+      {action && <TransitionDialog activity={a} action={action} categories={a.rejectionCategories} checklist={a.checklist} onClose={() => setAction(null)} />}
       {editing === 'forecast' && <ForecastDialog activity={a} onClose={() => setEditing(null)} />}
       {editing === 'openPendency' && <OpenPendencyDialog card={a} onClose={() => setEditing(null)} />}
       {editing === 'resolvePendency' && <ResolvePendencyDialog card={a} onClose={() => setEditing(null)} />}

@@ -81,6 +81,15 @@ export function movePath(from: ActivityState, to: ActivityState): TransitionActi
   return null;
 }
 
+/** One thing the internal review checks on a document (project configuration). */
+export interface ChecklistItem {
+  id: string;
+  label: string;
+}
+
+/** Same rule as the API (I37): the internal review answers every item; what is not in `met` is not ok. */
+export const checklistAnswers = (items: ChecklistItem[], met: string[]) => (items.length ? items.map((i) => ({ itemId: i.id, ok: met.includes(i.id) })) : undefined);
+
 /** Actions that need a category and a reason. */
 export const NEEDS_REASON: TransitionAction[] = ['REJECT', 'CLIENT_RETURN'];
 
@@ -254,6 +263,8 @@ export interface ActivityDetail extends ActivityCard {
   /** Where this user may put it on the board (`columnTargets`), with what each column asks for. */
   columnOptions: { key: string; title: string; fields: ColumnField[]; missing: string | null }[];
   rejectionCategories: { id: string; name: string }[];
+  /** Admin only: what the internal review of this document has to answer. */
+  checklist: ChecklistItem[];
   allowedExtensions: string[];
   /** Admin only: the project's attachment fields. */
   attachmentFields: { id: string; name: string }[];

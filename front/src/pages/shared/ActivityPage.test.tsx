@@ -83,6 +83,7 @@ function detail(aiReview: ActivityDetail['aiReview']): ActivityDetail {
     inputPackage: [],
     previousFiles: [],
     rejectionCategories: [],
+    checklist: [],
     allowedExtensions: ['xlsm'],
     attachmentFields: [],
     history: [],

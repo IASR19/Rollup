@@ -29,9 +29,11 @@ import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { ClientReportButton } from '@/features/email-signal/ClientReportDialog';
 import { AssignedNote } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityCard, NEEDS_REASON, type TransitionAction } from '@/features/activities/types';
+import { BulkDecisionDialog } from '@/features/board/BulkDecisionDialog';
 import { BoardConfigDialog } from '@/features/board/BoardConfigDialog';
 import { exportBoard } from '@/features/board/export';
 import { ColumnEntryDialog } from '@/features/board/ColumnEntryDialog';
+import { type Decision, selectionKind, type SelectionKind } from '@/features/board/decide';
 import { columnKeyOf, dropOn, missingFor } from '@/features/board/drop';
 import { useBoardColumns } from '@/features/board/queries';
 import type { BoardColumnView } from '@/features/board/types';
@@ -206,9 +208,13 @@ function OpenCard({ card, onOpen }: { card: ActivityCard; onOpen: (c: ActivityCa
   );
 }
 
-/** Selection mode: a click picks the card for the assignment bar instead of opening it. */
-function SelectableCard({ card, selected, onToggle }: { card: ActivityCard; selected: boolean; onToggle: (c: ActivityCard) => void }) {
-  const selectable = OPEN_STATES.includes(card.state);
+/**
+ * Selection mode: a click picks the card for the selection bar instead of opening it. The first one
+ * picked says what the selection is for (`kind`): cards for something else are not mixed in.
+ */
+function SelectableCard({ card, selected, kind, onToggle }: { card: ActivityCard; selected: boolean; kind: SelectionKind | null; onToggle: (c: ActivityCard) => void }) {
+  const own = selectionKind(card);
+  const selectable = selected || (own !== null && (kind === null || own === kind));
   return (
     <Box
       role="checkbox"
@@ -265,6 +271,7 @@ function Column({
   dragging,
   onOpen,
   selection,
+  selecting,
   onToggle,
   readOnly,
   action,
@@ -274,8 +281,10 @@ function Column({
   allowed: boolean;
   dragging: boolean;
   onOpen: (c: ActivityCard) => void;
-  /** Set while selecting cards to assign. */
-  selection: Set<string> | null;
+  /** Set while selecting cards. */
+  selection: ReadonlyMap<string, ActivityCard> | null;
+  /** What the selection is for (null: nothing picked yet). */
+  selecting: SelectionKind | null;
   onToggle: (c: ActivityCard) => void;
   /** PMO: cards open the task; only those a created column lets them move are dragged. */
   readOnly: boolean;
@@ -318,7 +327,7 @@ function Column({
           .slice(0, shown)
           .map((c) =>
             selection ? (
-              <SelectableCard key={c.id} card={c} selected={selection.has(c.id)} onToggle={onToggle} />
+              <SelectableCard key={c.id} card={c} selected={selection.has(c.id)} kind={selecting} onToggle={onToggle} />
             ) : readOnly && !c.columnTargets.length ? (
               <OpenCard key={c.id} card={c} onOpen={onOpen} />
             ) : (
@@ -356,19 +365,23 @@ export default function BoardPage() {
   const [pendency, setPendency] = useState<{ card: ActivityCard; open: boolean } | null>(null);
   const [configuring, setConfiguring] = useState(false);
   const setColumn = useSetColumn();
-  // Assignment by selection (tasks first, people later): null = not selecting.
-  const [selection, setSelection] = useState<Set<string> | null>(null);
+  // Selected cards, to assign or to decide (kept when the filters change): null = not selecting.
+  const [selection, setSelection] = useState<ReadonlyMap<string, ActivityCard> | null>(null);
+  const first = selection?.values().next().value;
+  const selecting = first ? selectionKind(first) : null;
+  const [deciding, setDeciding] = useState<{ decision: Decision; cards: ActivityCard[] } | null>(null);
   const [assignTo, setAssignTo] = useState('');
   // The last assignment by selection: offers "Sinalizar via e-mail" to that executor.
   const [assigned, setAssigned] = useState<{ partnerId: string; name: string; activityIds: string[] } | null>(null);
   const qc = useQueryClient();
   const assign = useMutation({
-    mutationFn: (partnerId: string | null) => api.post<{ updated: number; skipped: number }>('/activities/assign', { projectId, activityIds: [...(selection ?? [])], partnerId }),
+    mutationFn: (partnerId: string | null) =>
+      api.post<{ updated: number; skipped: number }>('/activities/assign', { projectId, activityIds: [...(selection?.keys() ?? [])], partnerId }),
     onSuccess: (res, partnerId) => {
       const name = lookups.data?.partners?.find((p) => p.id === partnerId)?.name;
       const n = res.updated === 1 ? '1 tarefa' : `${formatInt(res.updated)} tarefas`;
       toast(partnerId ? `${n} atribuída(s) a ${name ?? 'executor'}.` : `Executor removido de ${n}.`);
-      setAssigned(partnerId && res.updated ? { partnerId, name: name ?? 'o executor', activityIds: [...(selection ?? [])] } : null);
+      setAssigned(partnerId && res.updated ? { partnerId, name: name ?? 'o executor', activityIds: [...(selection?.keys() ?? [])] } : null);
       setSelection(null);
       setAssignTo('');
       void qc.invalidateQueries({ queryKey: activityKeys.all });
@@ -379,7 +392,7 @@ export default function BoardPage() {
   // Logical delete of the selected tasks (admin): they leave the board and are not created again.
   const [confirmDelete, setConfirmDelete] = useState(false);
   const remove = useMutation({
-    mutationFn: () => api.post<{ deleted: number; skipped: number }>('/activities/delete', { projectId, activityIds: [...(selection ?? [])] }),
+    mutationFn: () => api.post<{ deleted: number; skipped: number }>('/activities/delete', { projectId, activityIds: [...(selection?.keys() ?? [])] }),
     onSuccess: (res) => {
       const n = res.deleted === 1 ? '1 tarefa excluída' : `${formatInt(res.deleted)} tarefas excluídas`;
       const kept = res.skipped ? ` ${res.skipped === 1 ? '1 ficou' : `${formatInt(res.skipped)} ficaram`}: já está em pagamento ao executor.` : '';
@@ -393,9 +406,9 @@ export default function BoardPage() {
   });
   const toggle = (c: ActivityCard) =>
     setSelection((cur) => {
-      const next = new Set(cur ?? []);
+      const next = new Map(cur ?? []);
       if (next.has(c.id)) next.delete(c.id);
-      else next.add(c.id);
+      else next.set(c.id, c);
       return next;
     });
 
@@ -491,6 +504,20 @@ export default function BoardPage() {
     );
   };
 
+  /** Decides the selection as the board shows it now: what someone moved on meanwhile leaves it. */
+  const decide = (decision: Decision) => {
+    // One hidden by the filters goes as it was when selected (the API checks it again).
+    const now = [...(selection?.values() ?? [])].map((c) => board.data?.items.find((i) => i.id === c.id) ?? c);
+    const cards = now.filter((c) => selectionKind(c) === 'DECIDE');
+    const gone = now.filter((c) => selectionKind(c) !== 'DECIDE');
+    if (gone.length) {
+      toast(`Já não aguarda(m) aprovação e saiu(ram) da seleção: ${gone.map((c) => `${c.site.siteCode} (${STATE_LABEL[c.state]})`).join(', ')}.`, 'warning');
+      setSelection(cards.length ? new Map(cards.map((c) => [c.id, c])) : null);
+    }
+    if (cards.length) setDeciding({ decision, cards });
+  };
+  const checklistOf = (c: ActivityCard) => project.data?.checklist.filter((i) => i.active && i.deliverableTypeId === c.deliverable.typeId) ?? [];
+
   const open = (c: ActivityCard) => navigate(`${base}/atividades/${c.id}`);
   const onExport = () => {
     const keys = new Set(columns.map((c) => c.key));
@@ -513,6 +540,7 @@ export default function BoardPage() {
   const unassignedOpen = (board.data?.items ?? []).filter((c) => !c.partner && OPEN_STATES.includes(c.state));
   const activeFilters = FILTERS.some((k) => params.get(k));
   const pipeline = project.data?.pipeline ?? [];
+  const categories = project.data?.rejectionCategories.filter((c) => c.active).map((c) => ({ id: c.id, name: c.label })) ?? [];
 
   return (
     <>
@@ -604,30 +632,54 @@ export default function BoardPage() {
                 <Box sx={{ fontWeight: 700, color: tokens.ink, fontSize: 13.5, fontVariantNumeric: 'tabular-nums' }}>
                   {selection.size === 1 ? '1 tarefa selecionada' : `${formatInt(selection.size)} tarefas selecionadas`}
                 </Box>
-                {unassignedOpen.length > 0 && (
-                  <Button size="small" variant="link" onClick={() => setSelection(new Set(unassignedOpen.map((c) => c.id)))}>
+                {selecting !== 'DECIDE' && unassignedOpen.length > 0 && (
+                  <Button size="small" variant="link" onClick={() => setSelection(new Map(unassignedOpen.map((c) => [c.id, c])))}>
                     Selecionar as {formatInt(unassignedOpen.length)} sem executor
                   </Button>
                 )}
+                {!selecting && (
+                  <Box sx={{ fontSize: 13, color: tokens.muted }}>
+                    Marque tarefas abertas para atribuir, ou entregues, em revisão e enviadas ao cliente para aprovar ou reprovar.
+                  </Box>
+                )}
                 <Box sx={{ flex: 1 }} />
-                <Box sx={{ minWidth: 220 }}>
-                  <SelectInput
-                    label="Atribuir a"
-                    value={assignTo}
-                    onValueChange={setAssignTo}
-                    placeholder="Escolha o executor"
-                    options={(lookups.data?.partners ?? []).filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }))}
-                  />
-                </Box>
-                <Button variant="cta" disabled={!selection.size || !assignTo || assign.isPending || remove.isPending} onClick={() => assign.mutate(assignTo)}>
-                  Atribuir
-                </Button>
-                <Button variant="outline" disabled={!selection.size || assign.isPending || remove.isPending} onClick={() => assign.mutate(null)}>
-                  Remover executor
-                </Button>
-                <Button variant="danger" startIcon={<Trash2 size={15} />} disabled={!selection.size || assign.isPending || remove.isPending} onClick={() => setConfirmDelete(true)}>
-                  Excluir
-                </Button>
+                {selecting === 'DECIDE' && (
+                  <>
+                    <Button variant="cta" startIcon={<Check size={15} />} disabled={!project.data} onClick={() => decide('APPROVE')}>
+                      Aprovar
+                    </Button>
+                    <Button variant="danger" startIcon={<X size={15} />} disabled={!project.data} onClick={() => decide('REJECT')}>
+                      Reprovar
+                    </Button>
+                  </>
+                )}
+                {selecting === 'ASSIGN' && (
+                  <>
+                    <Box sx={{ minWidth: 220 }}>
+                      <SelectInput
+                        label="Atribuir a"
+                        value={assignTo}
+                        onValueChange={setAssignTo}
+                        placeholder="Escolha o executor"
+                        options={(lookups.data?.partners ?? []).filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }))}
+                      />
+                    </Box>
+                    <Button variant="cta" disabled={!selection.size || !assignTo || assign.isPending || remove.isPending} onClick={() => assign.mutate(assignTo)}>
+                      Atribuir
+                    </Button>
+                    <Button variant="outline" disabled={!selection.size || assign.isPending || remove.isPending} onClick={() => assign.mutate(null)}>
+                      Remover executor
+                    </Button>
+                    <Button
+                      variant="danger"
+                      startIcon={<Trash2 size={15} />}
+                      disabled={!selection.size || assign.isPending || remove.isPending}
+                      onClick={() => setConfirmDelete(true)}
+                    >
+                      Excluir
+                    </Button>
+                  </>
+                )}
                 <Button variant="link" onClick={() => setSelection(null)}>
                   Cancelar
                 </Button>
@@ -635,7 +687,7 @@ export default function BoardPage() {
             ) : (
               <>
                 {canEdit && (
-                  <Button size="small" variant="outline" startIcon={<UserPlus size={15} />} onClick={() => setSelection(new Set())} data-tour="board-select">
+                  <Button size="small" variant="outline" startIcon={<UserPlus size={15} />} onClick={() => setSelection(new Map())} data-tour="board-select">
                     Selecionar tarefas
                   </Button>
                 )}
@@ -673,6 +725,7 @@ export default function BoardPage() {
                   dragging={dragged !== null}
                   onOpen={open}
                   selection={selection}
+                  selecting={selecting}
                   onToggle={toggle}
                   readOnly={!canEdit}
                   action={canEdit && c.key === 'SENT_TO_CLIENT' ? <ClientReportButton projectId={projectId} /> : undefined}
@@ -717,13 +770,25 @@ export default function BoardPage() {
         />
       )}
 
-      {pending && (
-        <TransitionDialog
-          activity={pending.card}
-          action={pending.action}
-          categories={project.data?.rejectionCategories.filter((c) => c.active).map((c) => ({ id: c.id, name: c.label })) ?? []}
-          onClose={() => setPending(null)}
+      {deciding && (
+        <BulkDecisionDialog
+          trigger={project.data?.dependencyTrigger}
+          decision={deciding.decision}
+          cards={deciding.cards}
+          categories={categories}
+          checklistOf={checklistOf}
+          onDone={(ids) =>
+            setSelection((cur) => {
+              const rest = new Map([...(cur ?? [])].filter(([id]) => !ids.includes(id)));
+              return rest.size ? rest : null;
+            })
+          }
+          onClose={() => setDeciding(null)}
         />
+      )}
+
+      {pending && (
+        <TransitionDialog activity={pending.card} action={pending.action} categories={categories} checklist={checklistOf(pending.card)} onClose={() => setPending(null)} />
       )}
     </>
   );

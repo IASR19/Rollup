@@ -55,12 +55,14 @@ export interface TransitionInput {
   expectedState: string;
   rejectionCategoryId?: string;
   reason?: string;
+  /** Internal review: an answer for every item of the document's checklist. */
+  checklist?: { itemId: string; ok: boolean }[];
   /** Client approval: executor of each next step that has none. */
   nextPartners?: NextPartner[];
 }
 
 /** Every activity list and the site views change with a task. */
-function refreshTasks(qc: QueryClient) {
+export function refreshTasks(qc: QueryClient) {
   return Promise.all([qc.invalidateQueries({ queryKey: activityKeys.all }), qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: ['site'] })]);
 }
 

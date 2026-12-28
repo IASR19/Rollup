@@ -1,3 +1,4 @@
+import { Box } from '@mui/material';
 import { useState } from 'react';
 
 import { revisionLabel } from '@/features/projects/types';
@@ -10,7 +11,8 @@ import { useToast } from '@/shared/ui/Toast';
 
 import { NextStepExecutorField, useNextStepExecutor } from './NextStepExecutor';
 import { useTransition } from './queries';
-import { ACTION_LABEL, type ActivityCard, NEEDS_REASON, type TransitionAction } from './types';
+import { ReviewChecklist } from './ReviewChecklist';
+import { ACTION_LABEL, type ActivityCard, checklistAnswers, type ChecklistItem, NEEDS_REASON, type TransitionAction } from './types';
 
 const EXPLAIN: Partial<Record<TransitionAction, string>> = {
   START: 'A atividade passa para "Em andamento" e o envio de arquivos é liberado.',
@@ -24,18 +26,21 @@ const EXPLAIN: Partial<Record<TransitionAction, string>> = {
 
 /**
  * Confirms a transition. Rejections (internal or by the client) ask for a category and a reason
- * and open the next revision.
+ * and open the next revision. The internal review also answers the document's checklist.
  */
 export function TransitionDialog({
   activity,
   action,
   categories,
+  checklist,
   onClose,
   onDone,
 }: {
   activity: Pick<ActivityCard, 'id' | 'state' | 'revision' | 'site' | 'deliverable' | 'nextSteps'>;
   action: TransitionAction;
   categories: { id: string; name: string }[];
+  /** Checklist of the document (used only by the internal review). */
+  checklist: ChecklistItem[];
   onClose: () => void;
   onDone?: () => void;
 }) {
@@ -44,6 +49,8 @@ export function TransitionDialog({
   const [categoryId, setCategoryId] = useState('');
   const [reason, setReason] = useState('');
   const [tried, setTried] = useState(false);
+  const [met, setMet] = useState<string[]>([]);
+  const items = action === 'APPROVE' || action === 'REJECT' ? checklist : [];
   const next = useNextStepExecutor(activity, action === 'CLIENT_APPROVE');
   const title = `${ACTION_LABEL[action]} — ${activity.site.siteCode} · ${activity.deliverable.name}`;
 
@@ -57,6 +64,7 @@ export function TransitionDialog({
         expectedState: activity.state,
         rejectionCategoryId: categoryId || undefined,
         reason: reason.trim() || undefined,
+        checklist: checklistAnswers(items, met),
         nextPartners: next.nextPartners,
       },
       {
@@ -102,6 +110,7 @@ export function TransitionDialog({
           error={tried && !reason.trim() ? 'Descreva o motivo.' : undefined}
           required
         />
+        <ReviewChecklist items={items} met={met} onChange={setMet} help="Marque o que está ok. O que ficar sem marcar é registrado como não atendido." />
         {!categories.length && <Note tone="yellow">Este projeto não tem categorias de reprovação ativas. Cadastre na configuração do projeto.</Note>}
       </FormDialog>
     );
@@ -114,12 +123,17 @@ export function TransitionDialog({
       confirmLabel={ACTION_LABEL[action]}
       busy={transition.isPending}
       error={transition.error}
-      confirmDisabled={stale || !next.ready}
+      confirmDisabled={stale || !next.ready || met.length < items.length}
       onConfirm={submit}
       onClose={onClose}
     >
       {EXPLAIN[action]}
       {stale && ' Feche e confira a situação atual antes de tentar de novo.'}
+      {items.length > 0 && (
+        <Box sx={{ mt: 2 }}>
+          <ReviewChecklist items={items} met={met} onChange={setMet} help="Para aprovar, todos os itens precisam estar ok." />
+        </Box>
+      )}
       {next.needed && <NextStepExecutorField state={next} />}
     </ConfirmDialog>
   );

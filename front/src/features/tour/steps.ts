@@ -79,7 +79,7 @@ export const TOURS: Record<Role, TourSegment[]> = {
         {
           target: 'board-select',
           title: 'Selecionar tarefas',
-          body: 'Marque vários cartões de uma vez para atribuir a um executor, remover o executor ou excluir.',
+          body: 'Marque vários cartões de uma vez para atribuir a um executor, remover o executor ou excluir. Nos entregues, em revisão e enviados ao cliente, para aprovar ou reprovar todos juntos.',
         },
       ],
     },
