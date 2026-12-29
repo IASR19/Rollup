@@ -130,6 +130,10 @@ export class AppSetting {
   @Column({ name: 'ai_chat_enabled', type: 'boolean', default: true })
   aiChatEnabled: boolean;
 
+  /** With the chat on: off here, only the admins have it (the executors do not). */
+  @Column({ name: 'ai_chat_partners', type: 'boolean', default: true })
+  aiChatPartners: boolean;
+
   @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
   updatedAt: Date;
 }

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '@/shared/api/client';
 
@@ -137,9 +137,21 @@ export function useSaveEmailTemplate(projectId: string, kind: EmailTemplateKind)
   });
 }
 
-/** "Reporte diário" to the client (same shape as the API's client-report preview). */
+export interface ClientReportMade {
+  id: string;
+  reportedAt: string;
+  initial: boolean;
+  count: number;
+}
+
+/** "Reporte diário" to the client: what waits for a report and the reports already made. */
+export interface ClientReportOverview {
+  pending: { id: string; siteCode: string; activity: string; sentAt: string | null }[];
+  /** Newest first. `initial`: what was reported before the Rollup kept track (no draft). */
+  reports: ClientReportMade[];
+}
+
 export interface ClientReportPreview {
-  date: string;
   count: number;
   to: string[];
   cc: string[];
@@ -147,13 +159,42 @@ export interface ClientReportPreview {
   html: string;
 }
 
-export const useClientReport = (projectId: string, date: string, enabled: boolean) =>
+export const useClientReportOverview = (projectId: string) =>
   useQuery({
-    queryKey: ['client-report', projectId, date],
-    queryFn: () => api.get<ClientReportPreview>('/email-signal/client-report/preview', { projectId, date }),
-    enabled: enabled && Boolean(projectId),
+    queryKey: ['client-report', projectId, 'overview'],
+    queryFn: () => api.get<ClientReportOverview>('/email-signal/client-report', { projectId }),
+    enabled: Boolean(projectId),
     staleTime: 0,
   });
+
+export const useClientReportPreview = (projectId: string, activityIds: string[]) =>
+  useQuery({
+    queryKey: ['client-report', projectId, 'preview', activityIds],
+    queryFn: () => api.post<ClientReportPreview>('/email-signal/client-report/preview', { projectId, activityIds }),
+    enabled: activityIds.length > 0,
+    staleTime: 0,
+    // Ticking a task does not blink the preview.
+    placeholderData: keepPreviousData,
+  });
+
+/** Marks the tasks as reported: they leave the next reports. */
+export function useMarkReported(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (activityIds: string[]) =>
+      api.post<Omit<ClientReportMade, 'initial'>>('/email-signal/client-report/mark', { projectId, activityIds }),
+    // On a refusal too: the list on the screen is out of date.
+    onSettled: () => qc.invalidateQueries({ queryKey: ['client-report', projectId, 'overview'] }),
+  });
+}
+
+export function useUndoReport(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (reportId: string) => api.post<{ count: number }>('/email-signal/client-report/undo', { projectId, reportId }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['client-report', projectId, 'overview'] }),
+  });
+}
 
 export const useSignalPreview = (t: SignalTarget, enabled: boolean) =>
   useQuery({

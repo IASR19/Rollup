@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Put, Query, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  Res,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 
@@ -10,7 +21,9 @@ import {
 } from '../auth/decorators/permissions.decorator';
 import { ClientReportService } from './client-report.service';
 import {
+  ClientReportBatchDto,
   ClientReportQuery,
+  ClientReportTasksDto,
   EmailTemplateDto,
   SignalQuery,
   TemplateKindQuery,
@@ -72,14 +85,34 @@ export class EmailSignalController {
     sendEml(res, await this.signal.eml(q));
   }
 
-  /** "Reporte diário": the documents sent to the client on one day, as a draft to the client. */
-  @Get('client-report/preview')
-  clientReportPreview(@Query() q: ClientReportQuery) {
-    return this.clientReport.preview(q);
+  /** "Reporte diário": the tasks waiting for a report to the client, and the reports already made. */
+  @Get('client-report')
+  clientReportOverview(@Query() q: ClientReportQuery) {
+    return this.clientReport.overview(q.projectId);
+  }
+
+  @Post('client-report/preview')
+  @HttpCode(200)
+  clientReportPreview(@Body() dto: ClientReportTasksDto) {
+    return this.clientReport.preview(dto);
+  }
+
+  /** Marks the tasks as reported: they leave the next reports. */
+  @Post('client-report/mark')
+  @HttpCode(200)
+  clientReportMark(@Body() dto: ClientReportTasksDto, @CurrentUser() user: ClsUser) {
+    return this.clientReport.mark(dto, user);
+  }
+
+  /** Undoes a report: its tasks wait for a report again. */
+  @Post('client-report/undo')
+  @HttpCode(200)
+  clientReportUndo(@Body() dto: ClientReportBatchDto) {
+    return this.clientReport.undo(dto);
   }
 
   @Get('client-report/eml')
-  async clientReportEml(@Query() q: ClientReportQuery, @Res() res: Response) {
+  async clientReportEml(@Query() q: ClientReportBatchDto, @Res() res: Response) {
     sendEml(res, await this.clientReport.eml(q));
   }
 }

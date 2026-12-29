@@ -46,7 +46,7 @@ const KINDS: Record<
   },
   CLIENT_REPORT: {
     label: 'E-mail de reporte para Vivo',
-    about: 'Montado pelo botão “Reporte diário” da coluna Enviado ao cliente, com as atividades enviadas ao cliente no dia.',
+    about: 'Montado pelo botão “Reporte diário” da coluna Enviado ao cliente, com as atividades enviadas ao cliente e ainda não reportadas.',
     columns: REPORT_COLUMNS,
     placeholders: REPORT_PLACEHOLDERS,
     placeholdersHint: 'Use no assunto e no corpo; o Rollup troca pelos dados do dia.',

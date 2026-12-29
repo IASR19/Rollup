@@ -12,6 +12,7 @@ import { isUniqueViolation, withTransaction } from '../../shared/helpers/transac
 import { AuditService } from '../audit/audit.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { AppSetting } from '../catalog/entities/catalog.entities';
+import type { ChatAudience } from '../chat/chat-access';
 import { AI_MODELS, cleanTopic, normalizeTopicName } from './ai-admin.rules';
 import { CreateTopupDto, DeleteTopupDto, UpdateAiSettingsDto } from './dto/ai-admin.dto';
 import { AiCreditTopup } from './entities/ai-credit-topup.entity';
@@ -26,6 +27,9 @@ interface TopupRow {
   created_by_name: string | null;
   created_at: Date;
 }
+
+const audienceOf = (s: AppSetting): ChatAudience =>
+  !s.aiChatEnabled ? 'SUPERADMINS' : s.aiChatPartners ? 'EVERYONE' : 'ADMINS';
 
 /** Gestão de IA — configuration: model, prices, rate, ranking minimum, credit top-ups and topics. */
 @Injectable()
@@ -50,7 +54,7 @@ export class AiAdminSettingsService {
       usdBrlRate: s.usdBrlRate === null ? null : Number(s.usdBrlRate),
       rankingMinDocs: s.aiRankingMinDocs,
       chatDailyLimit: s.aiChatDailyLimit,
-      chatEnabled: s.aiChatEnabled,
+      chatAudience: audienceOf(s),
     };
   }
 
@@ -90,9 +94,10 @@ export class AiAdminSettingsService {
         patch.aiChatDailyLimit = dto.chatDailyLimit;
         fields.push('chatDailyLimit');
       }
-      if (dto.chatEnabled !== undefined) {
-        patch.aiChatEnabled = dto.chatEnabled;
-        fields.push('chatEnabled');
+      if (dto.chatAudience !== undefined) {
+        patch.aiChatEnabled = dto.chatAudience !== 'SUPERADMINS';
+        patch.aiChatPartners = dto.chatAudience === 'EVERYONE';
+        fields.push('chatAudience');
       }
       const next = { ...current, ...patch };
       if (!Object.hasOwn(next.aiPrices, next.aiModel))
@@ -109,7 +114,7 @@ export class AiAdminSettingsService {
           {
             fields,
             ...(patch.aiModel && { model: patch.aiModel }),
-            ...(patch.aiChatEnabled !== undefined && { chatEnabled: patch.aiChatEnabled }),
+            ...(dto.chatAudience && { chatAudience: dto.chatAudience }),
           },
           manager,
         );

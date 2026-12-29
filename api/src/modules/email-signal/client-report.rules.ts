@@ -2,8 +2,8 @@ import { formatTechBands, parseInstalled } from '../pmo/pmo.rules';
 import { dateLabel, fillBody, fillSubject } from './email-signal.rules';
 
 /**
- * "Reporte diário" to the client (decisions I114, I115): the activities sent to the client on one
- * day, in a short table of its own (never the executor's value or deadline), with the subject, body,
+ * "Reporte diário" to the client (decisions I114, I115): the activities sent to the client
+ * and not reported yet, in a short table of its own (never the executor's value or deadline), with the subject, body,
  * recipients and columns of the project's report template.
  */
 
@@ -31,7 +31,7 @@ export interface ReportRow {
 
 export interface ReportVars {
   projeto: string;
-  /** The report's day, YYYY-MM-DD. */
+  /** The day the report is made, YYYY-MM-DD. */
   date: string;
   rows: ReportRow[];
 }
@@ -63,7 +63,7 @@ export const DEFAULT_REPORT_TEMPLATE: {
     '',
     'Segue o reporte diário do projeto {projeto}.',
     '',
-    'Informamos que, em {data}, {enviados} para análise {seguintes} {atividades}:',
+    'Informamos que {enviados} para análise {seguintes} {atividades}:',
     '',
     '{tabela}',
     '',

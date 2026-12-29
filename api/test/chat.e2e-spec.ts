@@ -234,26 +234,29 @@ describe('Rollup Bot chat (e2e)', () => {
       { who: me, session: exec.session },
       { who: http(ctx.app, other.session), session: other.session },
     ];
-    const toggle = (chatEnabled: boolean) =>
-      superadmin.patch('/ai-admin/settings').send({ chatEnabled }).expect(200);
+    const allow = (chatAudience: string) =>
+      superadmin.patch('/ai-admin/settings').send({ chatAudience }).expect(200);
     const url = `/chat/projects/${project.id}`;
 
-    expect((await superadmin.get('/ai-admin/settings').expect(200)).body.chatEnabled).toBe(true);
+    expect((await superadmin.get('/ai-admin/settings').expect(200)).body.chatAudience).toBe(
+      'EVERYONE',
+    );
     const asked = await me.post(`${url}/messages`).send({ text: 'Antes' }).expect(201);
     await sql(`UPDATE chat_messages SET status = 'FAILED', error_code = 'AI_ERROR' WHERE id = $1`, [
       asked.body.id,
     ]);
-    for (const field of ['chatEnabled', 'chatDailyLimit', 'rankingMinDocs', 'prices', 'model'])
+    for (const field of ['chatAudience', 'chatDailyLimit', 'rankingMinDocs', 'prices', 'model'])
       await superadmin
         .patch('/ai-admin/settings')
         .send({ [field]: null })
         .expect(400);
-    // Only a superadmin turns it off.
+    await superadmin.patch('/ai-admin/settings').send({ chatAudience: 'PMO' }).expect(400);
+    // Only a superadmin changes it.
     await http(ctx.app, other.session)
       .patch('/ai-admin/settings')
-      .send({ chatEnabled: false })
+      .send({ chatAudience: 'SUPERADMINS' })
       .expect(403);
-    expect((await toggle(false)).body.chatEnabled).toBe(false);
+    expect((await allow('SUPERADMINS')).body.chatAudience).toBe('SUPERADMINS');
     try {
       for (const { who, session } of people) {
         expect((await who.get('/chat/unread').expect(200)).body).toEqual({
@@ -287,7 +290,7 @@ describe('Rollup Bot chat (e2e)', () => {
       await attach(ctx.admin, project.id, 'print.png');
       await superadmin.post(`${url}/messages`).send({ text: 'Só eu' }).expect(201);
     } finally {
-      await toggle(true);
+      await allow('EVERYONE');
     }
     // Back on, with the conversation as it was.
     expect((await me.get('/chat/unread').expect(200)).body.enabled).toBe(true);
@@ -296,7 +299,29 @@ describe('Rollup Bot chat (e2e)', () => {
     const [log] = await sql(
       `SELECT data FROM audit_logs WHERE action = 'ai_settings.update' ORDER BY created_at DESC LIMIT 1`,
     );
-    expect(log.data).toMatchObject({ fields: ['chatEnabled'], chatEnabled: true });
+    expect(log.data).toMatchObject({ fields: ['chatAudience'], chatAudience: 'EVERYONE' });
+  });
+
+  it('only for the admins: the executors lose the chat, the admins keep it', async () => {
+    const { me, project } = await scenario('CHH');
+    const admin = http(ctx.app, (await userSession(ctx, UserRole.ADMIN)).session);
+    const superadmin = http(ctx.app, ctx.admin);
+    const allow = (chatAudience: string) =>
+      superadmin.patch('/ai-admin/settings').send({ chatAudience }).expect(200);
+    const url = `/chat/projects/${project.id}/messages`;
+    expect((await allow('ADMINS')).body.chatAudience).toBe('ADMINS');
+    try {
+      expect((await me.get('/chat/unread').expect(200)).body.enabled).toBe(false);
+      const refused = await me.post(url).send({ text: 'Oi' }).expect(403);
+      expect(refused.body.errorCode).toBe('CHAT_DISABLED');
+      for (const who of [admin, superadmin]) {
+        expect((await who.get('/chat/unread').expect(200)).body.enabled).toBe(true);
+        await who.post(url).send({ text: 'Oi' }).expect(201);
+      }
+    } finally {
+      await allow('EVERYONE');
+    }
+    await me.post(url).send({ text: 'Voltei' }).expect(201);
   });
 
   it('keeps separate conversations (sessions) per project, each with its own history', async () => {

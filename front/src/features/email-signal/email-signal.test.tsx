@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TemplateForm } from '@/pages/admin/EmailControlPage';
 import { ToastProvider } from '@/shared/ui/Toast';
 
-import { todayLocal } from '@/lib/format';
 
 import { parseEmails } from './api';
 import { ClientReportDialog } from './ClientReportDialog';
@@ -14,11 +13,15 @@ import { EmailSignalDialog } from './EmailSignalDialog';
 
 const WAIT = { timeout: 5000 };
 
-const calls = vi.hoisted(() => ({ put: [] as unknown[], download: [] as unknown[], preview: null as unknown }));
+const calls = vi.hoisted(() => ({ put: [] as unknown[], download: [] as unknown[], preview: null as unknown, post: [] as [string, unknown][], onPost: (_path: string): unknown => null }));
 vi.mock('@/shared/api/client', async (original) => ({
   ...(await original<typeof import('@/shared/api/client')>()),
   api: {
     get: vi.fn(async () => calls.preview),
+    post: vi.fn(async (path: string, body: unknown) => {
+      calls.post.push([path, body]);
+      return calls.onPost(path);
+    }),
     put: vi.fn(async (_url: string, body: unknown) => {
       calls.put.push(body);
       return { projectId: 'pr1', custom: true, ...(body as object) };
@@ -138,21 +141,64 @@ describe('Sinalizar via e-mail', () => {
 });
 
 describe('Reporte diário ao cliente', () => {
-  it('shows the report of the day and downloads its draft', async () => {
-    calls.preview = { date: todayLocal(), count: 6, to: ['cliente@vivo.test'], cc: ['time@x.com'], subject: '[Vivo] Reporte diário — War rooms enviados para análise', html: '<p>tabela</p>' };
-    wrap(<ClientReportDialog projectId="pr1" onClose={() => {}} />);
-    await screen.findByText('[Vivo] Reporte diário — War rooms enviados para análise', undefined, WAIT);
-    expect(screen.getByText('6 atividades enviadas nesse dia')).toBeTruthy();
-    expect(screen.getByText('cliente@vivo.test')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Abrir no Outlook' }));
-    await vi.waitFor(() => expect(calls.download).toHaveLength(1), WAIT);
-    expect(calls.download[0]).toEqual(['/email-signal/client-report/eml', { projectId: 'pr1', date: todayLocal() }]);
+  const REPORTED = '2026-12-29T05:00:00.000Z';
+  const pending = [
+    { id: 'a1', siteCode: 'CEIIP', activity: 'WR', sentAt: '2026-12-28T23:30:00.000Z' },
+    { id: 'a2', siteCode: 'CEXXB', activity: 'PPI', sentAt: '2026-12-29T04:00:00.000Z' },
+  ];
+  const post = (path: string) => {
+    if (path.endsWith('/preview')) return { count: 2, to: ['cliente@vivo.test'], cc: [], subject: 'Assunto do reporte', html: '<p>tabela</p>' };
+    calls.preview = { pending: [], reports: [{ id: 'r1', reportedAt: REPORTED, initial: false, count: 1 }] };
+    return { id: 'r1', reportedAt: REPORTED, count: 1 };
+  };
+
+  beforeEach(() => {
+    calls.post = [];
+    calls.onPost = post;
+    calls.preview = { pending, reports: [] };
   });
 
-  it('a day with nothing sent: says so and offers no draft', async () => {
-    calls.preview = { date: '2020-01-01', count: 0, to: [], cc: [], subject: 'x', html: '' };
+  it('reports only the ticked tasks: marks them, then downloads that report', async () => {
     wrap(<ClientReportDialog projectId="pr1" onClose={() => {}} />);
-    await screen.findByText(/Nenhuma atividade deste projeto foi enviada ao cliente/, undefined, WAIT);
+    await screen.findByText('Assunto do reporte', undefined, WAIT);
+    expect(screen.getByText('2 atividades ainda não reportadas')).toBeTruthy();
+    const submit = () => screen.getByRole('button', { name: 'Abrir no Outlook' }) as HTMLButtonElement;
+    fireEvent.click(screen.getByRole('checkbox', { name: /CEXXB/ }));
+    // The preview still shows the previous list: nothing is marked until it catches up.
+    expect(submit().disabled).toBe(true);
+    await vi.waitFor(() => expect(submit().disabled).toBe(false), WAIT);
+    fireEvent.click(submit());
+    await vi.waitFor(() => expect(calls.download).toHaveLength(1), WAIT);
+    expect(calls.post).toContainEqual(['/email-signal/client-report/mark', { projectId: 'pr1', activityIds: ['a1'] }]);
+    expect(calls.download[0]).toEqual(['/email-signal/client-report/eml', { projectId: 'pr1', reportId: 'r1' }]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Desfazer este reporte' }, WAIT));
+    // Asks first.
+    expect(calls.post.filter(([path]) => String(path).endsWith('/undo'))).toHaveLength(0);
+    fireEvent.click(await screen.findByRole('button', { name: 'Desfazer' }, WAIT));
+    await vi.waitFor(() => expect(calls.post).toContainEqual(['/email-signal/client-report/undo', { projectId: 'pr1', reportId: 'r1' }]), WAIT);
+  });
+
+  it('marks as reported without an e-mail', async () => {
+    wrap(<ClientReportDialog projectId="pr1" onClose={() => {}} />);
+    await screen.findByText('Assunto do reporte', undefined, WAIT);
+    fireEvent.click(screen.getByRole('button', { name: /Já reportei/ }));
+    await screen.findByRole('button', { name: 'Desfazer este reporte' }, WAIT);
+    expect(calls.post).toContainEqual(['/email-signal/client-report/mark', { projectId: 'pr1', activityIds: ['a1', 'a2'] }]);
+    expect(calls.download).toHaveLength(0);
+  });
+
+  it('the initial load has no draft to download', async () => {
+    calls.preview = { pending: [], reports: [{ id: 'r0', reportedAt: REPORTED, initial: true, count: 9 }] };
+    wrap(<ClientReportDialog projectId="pr1" onClose={() => {}} />);
+    fireEvent.mouseDown(await screen.findByRole('combobox', undefined, WAIT));
+    fireEvent.click(await screen.findByRole('option', { name: 'Enviadas até 27/12/2026 · 9 atividades' }, WAIT));
+    expect(((await screen.findByRole('button', { name: 'Baixar de novo' }, WAIT)) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('nothing left to report: says so and offers no draft', async () => {
+    calls.preview = { pending: [], reports: [] };
+    wrap(<ClientReportDialog projectId="pr1" onClose={() => {}} />);
+    await screen.findByText(/já foi reportado/, undefined, WAIT);
     expect((screen.getByRole('button', { name: 'Abrir no Outlook' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

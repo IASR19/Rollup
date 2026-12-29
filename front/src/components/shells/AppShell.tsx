@@ -171,7 +171,7 @@ export function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   // A new answer not seen yet: a mark on "Chat com IA" (checked every minute).
   const unread = useChatUnread(user?.role === 'ADMIN' || user?.role === 'PARTNER');
   const unseen = unread.data?.count ?? 0;
-  // Turned off in Gestão de IA, the chat leaves the menu of everyone but the superadmin. Shown only
+  // The chat leaves the menu of whoever Gestão de IA left without it (never the superadmin). Shown only
   // after the first answer, so it never blinks in and out.
   const chatOn = user?.superAdmin || (!unread.isPending && unread.data?.enabled !== false);
   if (!user) return null;

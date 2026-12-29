@@ -1,7 +1,6 @@
 import { IntersectionType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
-  IsBoolean,
   IsDateString,
   IsIn,
   IsInt,
@@ -20,6 +19,7 @@ import {
 } from 'class-validator';
 
 import { PaginationDto } from '../../../common/dto/pagination.dto';
+import { CHAT_AUDIENCES, type ChatAudience } from '../../chat/chat-access';
 import type { PriceTable } from '../ai-admin.rules';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -150,10 +150,10 @@ export class UpdateAiSettingsDto {
   @Max(500)
   chatDailyLimit?: number;
 
-  /** false: only superadmins keep the Rollup Bot. */
+  /** Who has the Rollup Bot (superadmins always do). */
   @IfSent()
-  @IsBoolean()
-  chatEnabled?: boolean;
+  @IsIn(CHAT_AUDIENCES)
+  chatAudience?: ChatAudience;
 }
 
 export class CreateTopupDto {

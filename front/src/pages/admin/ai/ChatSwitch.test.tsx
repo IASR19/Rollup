@@ -26,27 +26,38 @@ describe('ChatSwitch', () => {
       </QueryClientProvider>,
     );
 
-  it('turns the chat off only after confirming, then offers to turn it on', async () => {
-    let chatEnabled = true;
-    get.mockImplementation((async () => ({ chatEnabled })) as typeof api.get);
-    patch.mockImplementation((async (_: string, body: { chatEnabled: boolean }) => {
-      chatEnabled = body.chatEnabled;
-      return { chatEnabled };
+  it('changes who has the chat only after saving, and says who is left out', async () => {
+    let chatAudience = 'EVERYONE';
+    get.mockImplementation((async () => ({ chatAudience })) as typeof api.get);
+    patch.mockImplementation((async (_: string, body: { chatAudience: string }) => {
+      chatAudience = body.chatAudience;
+      return { chatAudience };
     }) as typeof api.patch);
     renderSwitch();
-    fireEvent.click(await screen.findByRole('button', { name: 'Desabilitar chat' }));
-    expect(patch).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Desabilitar chat' }));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('Chat desabilitado.'));
-    expect(patch).toHaveBeenCalledWith('/ai-admin/settings', { chatEnabled: false });
-    expect(await screen.findByRole('button', { name: 'Habilitar chat' })).toBeTruthy();
-    expect(screen.getByText(/está desabilitado para executores e administradores/)).toBeTruthy();
+    const pick = async (from: string, to: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: `Acesso ao chat: ${from}` }));
+      const dialog = within(screen.getByRole('dialog'));
+      // Nothing to save until another option is picked.
+      expect(dialog.getByRole('button', { name: 'Salvar' })).toBeDisabled();
+      fireEvent.click(dialog.getByRole('radio', { name: new RegExp(`^${to}`) }));
+      expect(patch).not.toHaveBeenCalled();
+      fireEvent.click(dialog.getByRole('button', { name: 'Salvar' }));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith(`Acesso ao chat: ${to}.`));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    };
+    await pick('Todos', 'Só administradores');
+    expect(patch).toHaveBeenCalledWith('/ai-admin/settings', { chatAudience: 'ADMINS' });
+    expect(await screen.findByText(/liberado só para os administradores/)).toBeTruthy();
+    patch.mockClear();
+    await pick('Só administradores', 'Só superadmin');
+    expect(patch).toHaveBeenCalledWith('/ai-admin/settings', { chatAudience: 'SUPERADMINS' });
+    expect(await screen.findByText(/está desabilitado para executores e administradores/)).toBeTruthy();
   });
 
   it('says so when the state cannot be read, and tries again', async () => {
-    get.mockRejectedValueOnce(new Error('x')).mockResolvedValue({ chatEnabled: true });
+    get.mockRejectedValueOnce(new Error('x')).mockResolvedValue({ chatAudience: 'EVERYONE' });
     renderSwitch();
     fireEvent.click(await screen.findByRole('button', { name: 'Tentar novamente' }));
-    expect(await screen.findByRole('button', { name: 'Desabilitar chat' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Acesso ao chat: Todos' })).toBeTruthy();
   });
 });

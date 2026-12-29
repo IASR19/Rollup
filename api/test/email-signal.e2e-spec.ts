@@ -333,7 +333,7 @@ describe('Controle de e-mail (e2e)', () => {
     );
   });
 
-  it('daily report to the client: only what was sent that day, without values', async () => {
+  it('daily report to the client: only what was not reported yet, without values', async () => {
     const { project } = await demand();
     // The demand's copy is for the executor's e-mail, never the report's.
     await superAdmin()
@@ -354,14 +354,27 @@ describe('Controle de e-mail (e2e)', () => {
         .post(`/activities/${wr(code).id}/move`)
         .send({ to: 'SENT_TO_CLIENT', expectedState: wr(code).state })
         .expect(200);
-    // CEXXB went to the client yesterday: still waiting for the answer, not part of today's report.
+    const R = '/email-signal/client-report';
+    const ID = (code: string) => wr(code).id;
+    const overview = async () =>
+      (await admin().get(`${R}?projectId=${project.id}`).expect(200)).body as {
+        pending: { id: string; siteCode: string }[];
+        reports: { id: string; reportedAt: string; initial: boolean; count: number }[];
+      };
+    const pending = async () => (await overview()).pending.map((p) => p.siteCode).sort();
+    const send = (path: string, body: object) =>
+      admin()
+        .post(`${R}/${path}`)
+        .send({ projectId: project.id, ...body });
+    const preview = (...codes: string[]) =>
+      send('preview', { activityIds: codes.map(ID) }).expect(200);
+    // CEXXB went to the client yesterday and was not reported: it adds up with today's.
     await ctx.ds.query(`UPDATE activities SET sent_at = sent_at - interval '1 day' WHERE id = $1`, [
       wr('CEXXB').id,
     ]);
 
-    const today = await admin()
-      .get(`/email-signal/client-report/preview?projectId=${project.id}`)
-      .expect(200);
+    expect(await pending()).toEqual(['CEIIP', 'CEXXB']);
+    const today = await preview('CEIIP');
     expect(today.body).toMatchObject({ count: 1, to: [], cc: [] });
     expect(today.body.subject).toMatch(
       /^\[Vivo Sirius \d+\] Reporte diário — 1 war room para análise — \d{2}\/\d{2}\/\d{4}$/,
@@ -384,22 +397,8 @@ describe('Controle de e-mail (e2e)', () => {
          FROM activity_events WHERE activity_id = $1 ORDER BY created_at DESC LIMIT 1`,
       [wr('CEIIP').id],
     );
-    const resend = await admin()
-      .get(`/email-signal/client-report/preview?projectId=${project.id}`)
-      .expect(200);
+    const resend = await preview('CEIIP');
     expect(resend.body.html).toMatch(/<td[^>]*>Entrega de revisão<\/td>/);
-
-    const yesterday = (
-      await ctx.ds.query(
-        `SELECT to_char(sent_at AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') AS d FROM activities WHERE id = $1`,
-        [wr('CEXXB').id],
-      )
-    )[0].d as string;
-    const before = await admin()
-      .get(`/email-signal/client-report/preview?projectId=${project.id}&date=${yesterday}`)
-      .expect(200);
-    expect(before.body.count).toBe(1);
-    expect(before.body.html).toContain('CEXXB');
 
     // The project's report template: recipients, copy, text and columns.
     await superAdmin()
@@ -412,23 +411,32 @@ describe('Controle de e-mail (e2e)', () => {
         columns: ['SIGLA', 'SENT_DATE'],
       })
       .expect(200);
-    const custom = await admin()
-      .get(`/email-signal/client-report/preview?projectId=${project.id}`)
-      .expect(200);
+    const custom = await preview('CEIIP');
     expect(custom.body).toMatchObject({ to: ['cliente@vivo.test'], cc: ['time@exemplo.test'] });
     expect(custom.body.subject).toMatch(/^Reporte Vivo Sirius \d+ \(1\)$/);
     expect(custom.body.html).toContain('Data real');
     expect(custom.body.html).not.toContain('Meta plan');
 
-    const eml = await admin()
-      .get(`/email-signal/client-report/eml?projectId=${project.id}`)
-      .buffer(true)
-      .parse((r, cb) => {
-        let data = '';
-        r.on('data', (c: Buffer) => (data += c.toString()));
-        r.on('end', () => cb(null, data));
-      })
-      .expect(200);
+    // Reported: it leaves the next report, and what was left out stays.
+    const first = (await send('mark', { activityIds: [ID('CEIIP')] }).expect(200)).body;
+    expect(first.count).toBe(1);
+    expect(await pending()).toEqual(['CEXXB']);
+    expect((await overview()).reports).toEqual([{ ...first, initial: false }]);
+    // Already reported, even along with a pending one: refused whole.
+    await send('mark', { activityIds: [ID('CEIIP'), ID('CEXXB')] }).expect(409);
+    expect(await pending()).toEqual(['CEXXB']);
+
+    const draft = () =>
+      admin()
+        .get(`${R}/eml?projectId=${project.id}&reportId=${first.id}`)
+        .buffer(true)
+        .parse((r, cb) => {
+          let data = '';
+          r.on('data', (c: Buffer) => (data += c.toString()));
+          r.on('end', () => cb(null, data));
+        })
+        .expect(200);
+    const eml = await draft();
     expect(eml.headers['content-type']).toContain('message/rfc822');
     expect(eml.headers['content-disposition']).toMatch(
       /^attachment; filename="reporte-diario-\d{4}-\d{2}-\d{2}\.eml"$/,
@@ -437,28 +445,40 @@ describe('Controle de e-mail (e2e)', () => {
     expect(eml.body).toContain('To: cliente@vivo.test');
     expect(eml.body).toContain('Cc: time@exemplo.test');
 
-    // A day with nothing sent: an empty preview, no draft.
-    const empty = await admin()
-      .get(`/email-signal/client-report/preview?projectId=${project.id}&date=2020-01-01`)
-      .expect(200);
-    expect(empty.body.count).toBe(0);
-    expect(
-      (await admin().get(`/email-signal/client-report/eml?projectId=${project.id}&date=2020-01-01`))
-        .status,
-    ).toBe(404);
-    // Wrong format, a day that does not exist, a time in it: refused before reaching the database.
-    for (const date of ['13-12-2026', '2026-02-30', '2026-13-01', '2026-12-13T10:00:00Z'])
-      expect(
-        (
-          await admin().get(
-            `/email-signal/client-report/preview?projectId=${project.id}&date=${encodeURIComponent(date)}`,
-          )
-        ).status,
-      ).toBe(400);
+    // A second report on the same day brings only what is new.
+    const second = (await send('mark', { activityIds: [ID('CEXXB')] }).expect(200)).body;
+    expect(await pending()).toEqual([]);
+    expect((await overview()).reports.map((x) => x.id)).toEqual([second.id, first.id]);
+    // Undone: its tasks wait again. Undoing it twice finds nothing.
+    await send('undo', { reportId: second.id }).expect(200);
+    await send('undo', { reportId: second.id }).expect(404);
+    expect(await pending()).toEqual(['CEXXB']);
+    // Returned by the client and sent again: waits for a report once more.
+    await ctx.ds.query(`UPDATE activities SET sent_at = now() WHERE id = $1`, [ID('CEIIP')]);
+    expect(await pending()).toEqual(['CEIIP', 'CEXXB']);
+
+    // The past report is still the one that was made, byte by byte.
+    expect((await draft()).body).toBe(eml.body);
+    // Two people at once: only one report gets the task.
+    const race = await Promise.all(
+      [1, 2].map(() => send('mark', { activityIds: [ID('CEIIP')] }).then((x) => x)),
+    );
+    expect(race.map((x) => x.status).sort()).toEqual([200, 409]);
+    await send('undo', { reportId: race.find((x) => x.status === 200)!.body.id }).expect(200);
+
+    // Another project's report, an undone one and a malformed id.
+    const { project: stranger } = await demand();
+    await admin().get(`${R}/eml?projectId=${stranger.id}&reportId=${first.id}`).expect(404);
+    await admin()
+      .post(`${R}/undo`)
+      .send({ projectId: stranger.id, reportId: first.id })
+      .expect(404);
+    await admin().get(`${R}/eml?projectId=${project.id}&reportId=${second.id}`).expect(404);
+    await admin().get(`${R}/eml?projectId=${project.id}&reportId=x`).expect(400);
+    await send('mark', { activityIds: [] }).expect(400);
 
     // Grouped by the site's goal, month by month (not by site code): CEXXB (02/2027) before CEIIP
-    // (03/2027), both sent today.
-    await ctx.ds.query(`UPDATE activities SET sent_at = now() WHERE id = $1`, [wr('CEXXB').id]);
+    // (03/2027).
     const goals: { id: string; month: string }[] = await ctx.ds.query(
       `INSERT INTO targets (project_id, month) VALUES ($1, '2027-03'), ($1, '2027-02')
        ON CONFLICT (project_id, month) DO UPDATE SET month = EXCLUDED.month RETURNING id, month`,
@@ -473,20 +493,16 @@ describe('Controle de e-mail (e2e)', () => {
         `UPDATE sites SET target_id = $3 WHERE project_id = $1 AND site_code = $2`,
         [project.id, code, goal.get(month)],
       );
-    const byGoal = (
-      await admin().get(`/email-signal/client-report/preview?projectId=${project.id}`).expect(200)
-    ).body.html as string;
+    const byGoal = (await preview('CEIIP', 'CEXXB')).body.html as string;
     expect(byGoal.indexOf('CEXXB')).toBeGreaterThan(-1);
     expect(byGoal.indexOf('CEXXB')).toBeLessThan(byGoal.indexOf('CEIIP'));
 
     const pmo = await userSession(ctx, UserRole.PMO);
-    expect(
-      (
-        await http(ctx.app, pmo.session).get(
-          `/email-signal/client-report/preview?projectId=${project.id}`,
-        )
-      ).status,
-    ).toBe(403);
+    await http(ctx.app, pmo.session).get(`${R}?projectId=${project.id}`).expect(403);
+    await http(ctx.app, pmo.session)
+      .post(`${R}/mark`)
+      .send({ projectId: project.id, activityIds: [ID('CEIIP')] })
+      .expect(403);
   });
 
   it('refuses what is not one demand, and the PMO', async () => {

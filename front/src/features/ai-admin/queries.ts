@@ -4,7 +4,7 @@ import { api } from '@/shared/api/client';
 
 import type { CompanyRow, PartnerRow } from '@/features/admin/types';
 
-import type { AiChatStats, AiFilterValues, AiOverview, AiSettings, AiTopic, AiTopupList, EffectivenessResult, PriceTable, RankingKind, RankingResult } from './types';
+import type { AiChatStats, AiFilterValues, AiOverview, AiSettings, AiTopic, AiTopupList, ChatAudience, EffectivenessResult, PriceTable, RankingKind, RankingResult } from './types';
 
 export const aiAdminKeys = {
   all: ['ai-admin'] as const,
@@ -71,7 +71,7 @@ function useRefresh() {
   return () => qc.invalidateQueries({ queryKey: aiAdminKeys.all });
 }
 
-export type SettingsPatch = Partial<{ model: string; prices: PriceTable; usdBrlRate: number | null; rankingMinDocs: number; chatDailyLimit: number; chatEnabled: boolean }>;
+export type SettingsPatch = Partial<{ model: string; prices: PriceTable; usdBrlRate: number | null; rankingMinDocs: number; chatDailyLimit: number; chatAudience: ChatAudience }>;
 
 export function useUpdateAiSettings() {
   const refresh = useRefresh();

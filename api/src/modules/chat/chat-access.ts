@@ -13,13 +13,18 @@ export interface ChatProject {
   premises: number;
 }
 
-/** Is the chat on for this person? Turned off in Gestão de IA, only superadmins keep it. */
+/** Who has the Rollup Bot (Gestão de IA). Superadmins always do. */
+export const CHAT_AUDIENCES = ['EVERYONE', 'ADMINS', 'SUPERADMINS'] as const;
+export type ChatAudience = (typeof CHAT_AUDIENCES)[number];
+
+/** Is the chat on for this person? */
 export async function chatEnabledFor(manager: EntityManager, user: ClsUser): Promise<boolean> {
   if (user.role === UserRole.ADMIN && user.superAdmin) return true;
-  const rows: { ai_chat_enabled: boolean }[] = await manager.query(
-    `SELECT ai_chat_enabled FROM app_settings WHERE id = 1`,
+  const rows: { ai_chat_enabled: boolean; ai_chat_partners: boolean }[] = await manager.query(
+    `SELECT ai_chat_enabled, ai_chat_partners FROM app_settings WHERE id = 1`,
   );
-  return rows[0]?.ai_chat_enabled ?? true;
+  if (!rows.length) return true;
+  return rows[0].ai_chat_enabled && (user.role === UserRole.ADMIN || rows[0].ai_chat_partners);
 }
 
 /** Refuses (CHAT_DISABLED) while the chat is off for the person. */

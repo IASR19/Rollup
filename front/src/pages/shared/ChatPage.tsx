@@ -43,7 +43,9 @@ export default function ChatPage() {
 
   if (status.data?.enabled === false || isChatDisabled(projects.error))
     return (
-      <EmptyState title="Chat desabilitado no momento">O chat com IA foi desligado pela administração. Suas conversas estão guardadas e voltam quando ele for religado.</EmptyState>
+      <EmptyState title="Chat desabilitado no momento">
+        O chat com IA não está liberado para você agora. Suas conversas estão guardadas e voltam quando a administração liberar de novo.
+      </EmptyState>
     );
   if (projects.isLoading) return <LoadingBlock />;
   if (projects.isError) return <ErrorBlock error={projects.error} onRetry={() => void projects.refetch()} />;

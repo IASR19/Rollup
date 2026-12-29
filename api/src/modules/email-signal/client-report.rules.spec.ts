@@ -116,7 +116,7 @@ describe('client daily report', () => {
       '[VIVO Sirius] Reporte diário — 2 atividades para análise — 13/12/2026',
     );
     expect(reportBody(D, v).text).toContain(
-      'Informamos que, em 13/12/2026, foram enviadas para análise as seguintes atividades:',
+      'Informamos que foram enviadas para análise as seguintes atividades:',
     );
   });
 
@@ -126,7 +126,7 @@ describe('client daily report', () => {
       '[VIVO Sirius] Reporte diário — 1 war room para análise — 13/12/2026',
     );
     expect(reportBody(D, one).text).toContain(
-      'Informamos que, em 13/12/2026, foi enviado para análise o seguinte war room:',
+      'Informamos que foi enviado para análise o seguinte war room:',
     );
     expect(reportBody(D, one).text).toContain('os apontamentos do site, para');
     const many = { ...one, rows: [row(), row({ siteCode: 'PEIDT', kind: 'AS', city: null })] };
@@ -137,7 +137,7 @@ describe('client daily report', () => {
     const body = reportBody(D, many);
     expect(body.text).toContain('Prezados,');
     expect(body.text).toContain(
-      'Informamos que, em 13/12/2026, foram enviados para análise os seguintes war rooms:',
+      'Informamos que foram enviados para análise os seguintes war rooms:',
     );
     expect(body.text).toContain('Total: 2 war rooms · 1 site novo · 1 ampliação de site');
     expect(body.text).toContain('Atenciosamente,');

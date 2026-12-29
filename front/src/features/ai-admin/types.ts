@@ -31,6 +31,9 @@ export interface ModelPrice {
 export type PriceTable = Record<string, ModelPrice>;
 export type PriceField = keyof ModelPrice;
 
+/** Who has the Rollup Bot; superadmins always do. */
+export type ChatAudience = 'EVERYONE' | 'ADMINS' | 'SUPERADMINS';
+
 export interface AiSettings {
   model: string;
   models: { id: string; label: string }[];
@@ -39,8 +42,7 @@ export interface AiSettings {
   rankingMinDocs: number;
   /** Rollup Bot questions per person per day (1..500). */
   chatDailyLimit: number;
-  /** false: only superadmins keep the Rollup Bot. */
-  chatEnabled: boolean;
+  chatAudience: ChatAudience;
 }
 
 /** Rollup Bot in a month (numbers only: the conversations are private). */
@@ -143,6 +145,4 @@ export interface RankedPerson {
   zeroPct: number;
 }
 
-export type RankingResult =
-  | { items: RankedTopic[]; totalDocs: number }
-  | { items: RankedPerson[]; excluded: number; minDocs: number };
+export type RankingResult = { items: RankedTopic[]; totalDocs: number } | { items: RankedPerson[]; excluded: number; minDocs: number };
