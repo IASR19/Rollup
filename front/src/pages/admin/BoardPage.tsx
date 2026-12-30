@@ -15,7 +15,7 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import { Box, Button, InputAdornment, OutlinedInput } from '@mui/material';
-import { CalendarClock, Check, FileText, Lock, Search, Settings2, Trash2, UserPlus, X } from 'lucide-react';
+import { CalendarClock, Check, FileText, FileUp, FolderUp, Lock, Search, Settings2, Trash2, UserPlus, X } from 'lucide-react';
 import { memo, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -29,17 +29,21 @@ import { TransitionDialog } from '@/features/activities/TransitionDialog';
 import { ClientReportButton } from '@/features/email-signal/ClientReportDialog';
 import { AssignedNote } from '@/features/email-signal/EmailSignalDialog';
 import { ACTION_LABEL, type ActivityCard, NEEDS_REASON, type TransitionAction } from '@/features/activities/types';
+import { AssignDialog } from '@/features/board/AssignDialog';
 import { BulkDecisionDialog } from '@/features/board/BulkDecisionDialog';
 import { BoardConfigDialog } from '@/features/board/BoardConfigDialog';
+import { loadAllCards, type PlannedDate } from '@/features/board/dates';
 import { exportBoard } from '@/features/board/export';
 import { ColumnEntryDialog } from '@/features/board/ColumnEntryDialog';
+import { ImportDatesDialog } from '@/features/board/ImportDatesDialog';
+import { ImportDocumentsDialog } from '@/features/board/ImportDocumentsDialog';
 import { type Decision, selectionKind, type SelectionKind } from '@/features/board/decide';
 import { columnKeyOf, dropOn, missingFor } from '@/features/board/drop';
 import { useBoardColumns } from '@/features/board/queries';
 import type { BoardColumnView } from '@/features/board/types';
 import { useLookups, useProject } from '@/features/projects/queries';
 import { type ActivityState, OPEN_STATES, revisionLabel, STATE_LABEL, STATE_TONE } from '@/features/projects/types';
-import { formatDay, formatInt } from '@/lib/format';
+import { formatDay, formatInt, plural } from '@/lib/format';
 import { api, errorMessage } from '@/shared/api/client';
 import { Note, StatusChip } from '@/shared/ui/Feedback';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
@@ -371,23 +375,39 @@ export default function BoardPage() {
   const selecting = first ? selectionKind(first) : null;
   const [deciding, setDeciding] = useState<{ decision: Decision; cards: ActivityCard[] } | null>(null);
   const [assignTo, setAssignTo] = useState('');
+  // Confirming the demand: offers new planned dates before the executor is told.
+  const [demanding, setDemanding] = useState(false);
+  const [importing, setImporting] = useState<'DATES' | 'DOCUMENTS' | null>(null);
   // The last assignment by selection: offers "Sinalizar via e-mail" to that executor.
   const [assigned, setAssigned] = useState<{ partnerId: string; name: string; activityIds: string[] } | null>(null);
   const qc = useQueryClient();
   const assign = useMutation({
-    mutationFn: (partnerId: string | null) =>
-      api.post<{ updated: number; skipped: number }>('/activities/assign', { projectId, activityIds: [...(selection?.keys() ?? [])], partnerId }),
-    onSuccess: (res, partnerId) => {
+    mutationFn: ({ partnerId, dates }: { partnerId: string | null; dates?: PlannedDate[] }) =>
+      api.post<{ updated: number; skipped: number; datesUpdated: number }>('/activities/assign', {
+        projectId,
+        activityIds: [...(selection?.keys() ?? [])],
+        partnerId,
+        dates: dates?.length ? dates : undefined,
+      }),
+    onSuccess: (res, { partnerId }) => {
       const name = lookups.data?.partners?.find((p) => p.id === partnerId)?.name;
       const n = res.updated === 1 ? '1 tarefa' : `${formatInt(res.updated)} tarefas`;
-      toast(partnerId ? `${n} atribuída(s) a ${name ?? 'executor'}.` : `Executor removido de ${n}.`);
-      setAssigned(partnerId && res.updated ? { partnerId, name: name ?? 'o executor', activityIds: [...(selection?.keys() ?? [])] } : null);
+      const done = [
+        // Tasks that were already theirs only change the date.
+        res.updated || !res.datesUpdated ? `${n} atribuída(s) a ${name ?? 'executor'}.` : '',
+        res.datesUpdated ? `${plural(res.datesUpdated, 'data plan alterada', 'datas plan alteradas')}.` : '',
+        res.skipped ? `${plural(res.skipped, 'já entregue ficou como estava', 'já entregues ficaram como estavam')}.` : '',
+      ];
+      toast(partnerId ? done.filter(Boolean).join(' ') : `Executor removido de ${n}.`);
+      setDemanding(false);
+      setAssigned(partnerId && (res.updated || res.datesUpdated) ? { partnerId, name: name ?? 'o executor', activityIds: [...(selection?.keys() ?? [])] } : null);
       setSelection(null);
       setAssignTo('');
       void qc.invalidateQueries({ queryKey: activityKeys.all });
       void qc.invalidateQueries({ queryKey: ['sites'] });
     },
-    onError: (e) => toast(errorMessage(e), 'error'),
+    // While demanding, the dialog shows it.
+    onError: (e, { partnerId }) => !partnerId && toast(errorMessage(e), 'error'),
   });
   // Logical delete of the selected tasks (admin): they leave the board and are not created again.
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -519,12 +539,14 @@ export default function BoardPage() {
   const checklistOf = (c: ActivityCard) => project.data?.checklist.filter((i) => i.active && i.deliverableTypeId === c.deliverable.typeId) ?? [];
 
   const open = (c: ActivityCard) => navigate(`${base}/atividades/${c.id}`);
-  const onExport = () => {
+  const onExport = async () => {
+    // Past the board's limit, the sheet still has every task of the filters.
+    const list = board.data?.truncated ? await loadAllCards(query, stepIds) : board.data;
     const keys = new Set(columns.map((c) => c.key));
     const partnerId = params.get('partnerId');
     const projectName = project.data?.name ?? projects.find((p) => p.id === projectId)?.name ?? 'projeto';
     return exportBoard({
-      cards: board.data?.items ?? [],
+      cards: list?.items ?? [],
       columns,
       columnOf: (c) => columnKeyOf(c, keys),
       projectName,
@@ -534,12 +556,13 @@ export default function BoardPage() {
         ['Busca', params.get('search') ?? ''],
         ['Só atrasados', params.get('overdue') === 'true' ? 'Sim' : ''],
       ],
-      truncated: board.data?.truncated ? { limit: board.data.limit } : null,
+      truncated: list?.truncated ? { limit: list.limit } : null,
     });
   };
   const unassignedOpen = (board.data?.items ?? []).filter((c) => !c.partner && OPEN_STATES.includes(c.state));
   const activeFilters = FILTERS.some((k) => params.get(k));
   const pipeline = project.data?.pipeline ?? [];
+  const stepIds = useMemo(() => (project.data?.pipeline ?? []).map((p) => p.id), [project.data]);
   const categories = project.data?.rejectionCategories.filter((c) => c.active).map((c) => ({ id: c.id, name: c.label })) ?? [];
 
   return (
@@ -664,10 +687,17 @@ export default function BoardPage() {
                         options={(lookups.data?.partners ?? []).filter((p) => p.active).map((p) => ({ value: p.id, label: p.name }))}
                       />
                     </Box>
-                    <Button variant="cta" disabled={!selection.size || !assignTo || assign.isPending || remove.isPending} onClick={() => assign.mutate(assignTo)}>
+                    <Button
+                      variant="cta"
+                      disabled={!selection.size || !assignTo || assign.isPending || remove.isPending}
+                      onClick={() => {
+                        assign.reset();
+                        setDemanding(true);
+                      }}
+                    >
                       Atribuir
                     </Button>
-                    <Button variant="outline" disabled={!selection.size || assign.isPending || remove.isPending} onClick={() => assign.mutate(null)}>
+                    <Button variant="outline" disabled={!selection.size || assign.isPending || remove.isPending} onClick={() => assign.mutate({ partnerId: null })}>
                       Remover executor
                     </Button>
                     <Button
@@ -697,6 +727,16 @@ export default function BoardPage() {
                   </Button>
                 )}
                 <ExportButton disabled={!board.data.items.length} onExport={onExport} />
+                {canEdit && (
+                  <>
+                    <Button size="small" variant="outline" startIcon={<FileUp size={15} />} disabled={!project.data} onClick={() => setImporting('DATES')}>
+                      Importar Excel
+                    </Button>
+                    <Button size="small" variant="outline" startIcon={<FolderUp size={15} />} disabled={!project.data} onClick={() => setImporting('DOCUMENTS')}>
+                      Importar documentos a tasks
+                    </Button>
+                  </>
+                )}
                 {(board.data.unassigned ?? 0) > 0 && params.get('partnerId') !== 'none' && (
                   <Button size="small" variant="link" onClick={() => setParam('partnerId', 'none')}>
                     {board.data.unassigned === 1 ? '1 tarefa aberta sem executor' : `${formatInt(board.data.unassigned ?? 0)} tarefas abertas sem executor`}
@@ -750,6 +790,28 @@ export default function BoardPage() {
         A tarefa sai do quadro, do site e dos relatórios, e não é criada de novo. Arquivos e histórico ficam guardados. O executor é avisado, e o que ele já entregou nela deixa de
         contar para pagamento. Tarefas que já entraram num pagamento ao executor não são excluídas.
       </ConfirmDialog>
+
+      {demanding && selection && assignTo && (
+        <AssignDialog
+          partnerName={lookups.data?.partners?.find((p) => p.id === assignTo)?.name ?? 'o executor'}
+          cards={[...selection.values()].map((c) => board.data?.items.find((i) => i.id === c.id) ?? c)}
+          busy={assign.isPending}
+          error={assign.error}
+          onConfirm={(dates) => assign.mutate({ partnerId: assignTo, dates })}
+          onClose={() => setDemanding(false)}
+        />
+      )}
+      {importing === 'DATES' && <ImportDatesDialog projectId={projectId} stepIds={stepIds} onClose={() => setImporting(null)} />}
+      {importing === 'DOCUMENTS' && (
+        <ImportDocumentsDialog
+          projectId={projectId}
+          stepIds={stepIds}
+          query={query}
+          fields={project.data?.attachmentFields.filter((f) => f.active).map((f) => ({ id: f.id, name: f.label })) ?? []}
+          filtered={activeFilters}
+          onClose={() => setImporting(null)}
+        />
+      )}
 
       {moving && <MoveDialog card={moving.card} to={moving.to} column={moving.column} onClose={() => setMoving(null)} />}
       {entering && (

@@ -8,6 +8,7 @@ import { useArea } from '@/context/area';
 import { useAuth } from '@/context/AuthContext';
 import { AiReviewPanel } from '@/features/ai-review/AiReviewPanel';
 import { aiReviewBlockMessage, aiReviewBlocksDelivery } from '@/features/ai-review/format';
+import { CommentsPanel } from '@/features/activities/CommentsPanel';
 import { FileList, UploadBox } from '@/features/activities/FileList';
 import { PackageUploader, PackageView } from '@/features/activities/InputPackage';
 import { OpenPendencyDialog, PendencyList, ResolvePendencyDialog } from '@/features/activities/PendencyDialogs';
@@ -112,6 +113,9 @@ function History({ items }: { items: ActivityHistoryItem[] }) {
                 {e.category && <strong>{e.category}: </strong>}
                 {e.reason}
               </Box>
+            )}
+            {typeof e.data?.note === 'string' && (
+              <Box sx={{ fontSize: 13, color: tokens.label, mt: 0.25, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>Observação: {e.data.note}</Box>
             )}
             <Box sx={{ fontSize: 12, color: tokens.subtle }}>{e.userName ?? 'Automático'}</Box>
           </Box>
@@ -550,6 +554,7 @@ export default function ActivityPage() {
               ))}
             </PanelBody>
           </Panel>
+          <CommentsPanel key={`comments:${a.id}`} activityId={a.id} canComment={canEdit || isOwnTask} />
           {a.pendencies.length > 0 && (
             <Panel>
               <PanelHead title="Pendências" subtitle="O que parou esta tarefa, e como foi resolvido." />
@@ -649,7 +654,16 @@ export default function ActivityPage() {
         </Box>
       </TwoCol>
 
-      {action && <TransitionDialog activity={a} action={action} categories={a.rejectionCategories} checklist={a.checklist} onClose={() => setAction(null)} />}
+      {action && (
+        <TransitionDialog
+          activity={a}
+          action={action}
+          categories={a.rejectionCategories}
+          checklist={a.checklist}
+          initialNote={a.aiReview.deliveryNote}
+          onClose={() => setAction(null)}
+        />
+      )}
       {editing === 'forecast' && <ForecastDialog activity={a} onClose={() => setEditing(null)} />}
       {editing === 'openPendency' && <OpenPendencyDialog card={a} onClose={() => setEditing(null)} />}
       {editing === 'resolvePendency' && <ResolvePendencyDialog card={a} onClose={() => setEditing(null)} />}

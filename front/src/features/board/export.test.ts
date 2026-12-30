@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ActivityCard } from '@/features/activities/types';
 import { STATE_LABEL } from '@/features/projects/types';
+import { readSpreadsheet } from '@/features/projects/workbook';
 import { demoActivity } from '@/features/tour/demo';
 
+import { readDates } from './dates';
 import { exportBoard } from './export';
 import type { BoardColumnView } from './types';
 
@@ -75,5 +77,24 @@ describe('board export', () => {
       ['Ana', 1, 0, 1, 0],
       ['Sem executor', 1, 0, 1, 0],
     ]);
+  });
+
+  it('comes back through the import: only the edited "Data plan" changes', async () => {
+    const cards = [
+      { ...card('S1', 'TODO', null), plannedDate: '2027-01-10' },
+      { ...card('S2', 'TODO', null), plannedDate: '2027-01-10' },
+    ];
+    await exportBoard({ cards, columns: [column('TODO')], columnOf: (c) => c.state, projectName: 'P', filters: [], truncated: null });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await bytesOf(files.blob!));
+    const ws = wb.worksheets[0];
+    const header = ws.getRow(5).values as string[];
+    expect(header.slice(1, 6)).toEqual(['Status (coluna do quadro)', 'PMTS (código do cliente)', 'Sigla do site', 'Documento', 'Data plan']);
+    ws.getRow(7).getCell(5).value = new Date(Date.UTC(2027, 1, 5));
+    const bytes = await wb.xlsx.writeBuffer();
+    const file = { name: 'quadro.xlsx', arrayBuffer: () => Promise.resolve(bytes) } as unknown as File;
+    const res = readDates(await readSpreadsheet(file), cards);
+    expect(res.changes.map((c) => [c.card.id, c.to])).toEqual([['S2', '2027-02-05']]);
+    expect(res).toMatchObject({ unchanged: 1, errors: [] });
   });
 });

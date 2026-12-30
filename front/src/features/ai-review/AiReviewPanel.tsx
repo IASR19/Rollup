@@ -2,6 +2,7 @@ import { Box, Button, ButtonBase, CircularProgress, GlobalStyles } from '@mui/ma
 import { ChevronRight, Download, Info } from 'lucide-react';
 import { useId, useState } from 'react';
 
+import { DeliveryNoteField } from '@/features/activities/DeliveryNoteField';
 import type { ActivityDetail } from '@/features/activities/types';
 import { OPEN_STATES } from '@/features/projects/types';
 import { formatDateTime } from '@/lib/format';
@@ -371,6 +372,7 @@ export function AiReviewPanel({ activity, isOwnTask, canEdit }: { activity: Acti
   const query = useAiReview(activity.id, detailed);
   const actions = useAiReviewAction(activity.id);
   const [dialog, setDialog] = useState<'request' | 'waive' | null>(null);
+  const [note, setNote] = useState(gate.deliveryNote ?? '');
   const title = `${activity.site.siteCode} · ${activity.deliverable.name} — Pré-revisão da IA`;
 
   if (!detailed) {
@@ -516,7 +518,7 @@ export function AiReviewPanel({ activity, isOwnTask, canEdit }: { activity: Acti
         busy={actions.request.isPending}
         error={actions.request.error}
         onConfirm={() =>
-          actions.request.mutate(undefined, {
+          actions.request.mutate((isOwnTask && note.trim()) || undefined, {
             onSuccess: () => {
               toast('Pré-revisão pedida.');
               setDialog(null);
@@ -541,6 +543,13 @@ export function AiReviewPanel({ activity, isOwnTask, canEdit }: { activity: Acti
             : 'Só existe uma pré-revisão por documento. Confirme que este é o arquivo que deve ser analisado.'}
         </Box>
         {v.eligibleFileName && <Box sx={{ color: tokens.ink, fontWeight: 600 }}>{v.eligibleFileName}</Box>}
+        {isOwnTask && (
+          <DeliveryNoteField
+            value={note}
+            onChange={setNote}
+            help="Se a IA não tiver sugestões, o documento é entregue sozinho e a observação vai junto. Se tiver, você pode mudá-la ao entregar."
+          />
+        )}
       </ConfirmDialog>
       {dialog === 'waive' && (
         <WaiveDialog

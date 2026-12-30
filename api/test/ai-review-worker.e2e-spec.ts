@@ -164,7 +164,10 @@ describe('AI pre-review worker (e2e)', () => {
       'UTU',
       'UTU_SEM_SUGESTOES.xlsm',
     );
-    await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+    await me
+      .post(`/activities/${activityId}/ai-review`)
+      .send({ note: 'Segue sem a vistoria.' })
+      .expect(201);
 
     expect(await processor.processNext()).toBe('done');
 
@@ -191,9 +194,14 @@ describe('AI pre-review worker (e2e)', () => {
       `SELECT data, reason, created_by FROM activity_events WHERE activity_id = $1 AND action = 'DELIVER'`,
       [activityId],
     );
-    expect(event.data).toEqual({ source: 'AI_REVIEW' });
+    expect(event.data).toEqual({ source: 'AI_REVIEW', note: 'Segue sem a vistoria.' });
     expect(event.reason).toBe('Entregue automaticamente: pré-revisão da IA sem sugestões');
     expect(event.created_by).toBe(exec.id);
+
+    const talk = await me.get(`/activities/${activityId}/comments`).expect(200);
+    expect(talk.body.items).toEqual([
+      expect.objectContaining({ kind: 'DELIVERY', text: 'Segue sem a vistoria.', mine: true }),
+    ]);
 
     const done = await bell(me, 'AI_REVIEW_DONE');
     expect(done).toHaveLength(1);
@@ -223,7 +231,10 @@ describe('AI pre-review worker (e2e)', () => {
 
   it('with suggestions: DONE with the findings, the task stays in progress', async () => {
     const { me, activityId } = await scenario('NOR', 'solucao.xlsm');
-    await me.post(`/activities/${activityId}/ai-review`).send({}).expect(201);
+    await me
+      .post(`/activities/${activityId}/ai-review`)
+      .send({ note: 'Falta a foto.' })
+      .expect(201);
 
     expect(await processor.processNext()).toBe('done');
 
@@ -247,6 +258,11 @@ describe('AI pre-review worker (e2e)', () => {
 
     const view = await me.get(`/activities/${activityId}/ai-review`).expect(200);
     expect(view.body.findings).toHaveLength(2);
+    // The note left with the request is waiting for that delivery, and is not published before it.
+    const task = await me.get(`/activities/${activityId}`).expect(200);
+    expect(task.body.aiReview.deliveryNote).toBe('Falta a foto.');
+    const talk = await me.get(`/activities/${activityId}/comments`).expect(200);
+    expect(talk.body.items).toEqual([]);
     // Now the executor delivers by hand.
     await me
       .post(`/activities/${activityId}/transitions`)

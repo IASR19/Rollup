@@ -294,6 +294,98 @@ export class ActivityPlanningService {
     );
   }
 
+  /**
+   * Planned date of each task, one by one (spreadsheet, or while assigning), with history. Tasks
+   * that already have that date are left alone. The caller checks the tasks belong to the project.
+   * `openOnly`: a task delivered meanwhile keeps its date (assigning does not reach it either).
+   */
+  async setPlannedDates(
+    manager: EntityManager,
+    dates: { activityId: string; plannedDate: string }[],
+    actorId: string,
+    openOnly = false,
+  ): Promise<string[]> {
+    if (!dates.length) return [];
+    const rows: { activity_id: string }[] = await manager.query(
+      `WITH wanted AS (
+         SELECT * FROM unnest($1::uuid[], $2::date[]) AS w(id, planned)
+       ), before AS (
+         SELECT a.id, a.planned_date, w.planned FROM activities a JOIN wanted w ON w.id = a.id
+          WHERE a.deleted_at IS NULL AND a.planned_date IS DISTINCT FROM w.planned
+            ${openOnly ? `AND a.state IN ${OPEN_STATES_SQL}` : ''}
+          ORDER BY a.id
+          FOR UPDATE OF a
+       ), changed AS (
+         UPDATE activities a SET planned_date = b.planned, updated_at = now(), updated_by = $3
+           FROM before b
+          WHERE a.id = b.id
+         RETURNING a.id, a.project_id, a.site_id, a.partner_id, a.revision,
+                   b.planned_date AS old_planned, a.planned_date, a.replanned_date
+       )
+       INSERT INTO activity_events (activity_id, project_id, site_id, partner_id, kind, revision, action, data, created_by)
+       SELECT id, project_id, site_id, partner_id, 'DATES', revision, 'DATES',
+              jsonb_build_object('planned', jsonb_build_array(old_planned, planned_date),
+                                 'replanned', jsonb_build_array(replanned_date, replanned_date)), $3
+         FROM changed
+       RETURNING activity_id`,
+      [dates.map((d) => d.activityId), dates.map((d) => d.plannedDate), actorId],
+    );
+    return rows.map((r) => r.activity_id);
+  }
+
+  /**
+   * Tells the executor the new deadlines of tasks that were already theirs (an assignment tells the
+   * others). A replanned date still rules the deadline, so those tasks have nothing new to tell.
+   * Call it before the assignment, while the current executor is still the one of each task.
+   */
+  async notifyNewDates(
+    manager: EntityManager,
+    partnerId: string,
+    activityIds: string[],
+    outbox: Outbox,
+  ) {
+    if (!activityIds.length) return;
+    const tasks: {
+      id: string;
+      site_code: string;
+      deliverable: string;
+      project: string;
+      due: string;
+    }[] = await manager.query(
+      `SELECT a.id, s.site_code, dt.name AS deliverable,
+              CASE WHEN pr.confidential THEN pr.nickname ELSE pr.name END AS project,
+              to_char(${dueDateSql()}, 'DD/MM/YYYY') AS due
+         FROM activities a
+         JOIN projects pr ON pr.id = a.project_id
+         JOIN sites s ON s.id = a.site_id
+         JOIN deliverable_types dt ON dt.id = a.deliverable_type_id
+        WHERE a.id = ANY($1) AND a.partner_id = $2 AND a.replanned_date IS NULL
+        ORDER BY ${dueDateSql()}, s.site_code, dt.name`,
+      [activityIds, partnerId],
+    );
+    if (!tasks.length) return;
+    const one = tasks.length === 1 ? tasks[0] : null;
+    await this.notifications.notifyPartner(
+      manager,
+      partnerId,
+      {
+        kind: 'DATES',
+        title: one
+          ? `Novo prazo: ${one.site_code} · ${one.deliverable}`
+          : `Novo prazo em ${tasks.length} tarefas`,
+        body: taskLines(
+          one ? 'O prazo desta tarefa mudou:' : 'O prazo destas tarefas mudou:',
+          tasks,
+          (t) => `prazo ${t.due}`,
+        )
+          .join('\n')
+          .trim(),
+        link: one ? `/parceiro/atividades/${one.id}` : '/parceiro',
+      },
+      outbox,
+    );
+  }
+
   async setDates(
     manager: EntityManager,
     scope: PlanningScope,

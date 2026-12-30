@@ -2,6 +2,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -116,6 +117,13 @@ export class TransitionDto {
   @MaxLength(2000)
   reason?: string | null;
 
+  /** Delivery: what the executor wants to tell about it (shown in the task's comments). */
+  @IsOptional()
+  @Transform(trimOrNull)
+  @IsString()
+  @MaxLength(2000)
+  note?: string | null;
+
   /** Internal review: one answer per active checklist item of the project for this document. */
   @IsOptional()
   @IsArray()
@@ -139,6 +147,13 @@ export class TransitionDto {
   @IsOptional()
   @IsUUID()
   nextPartnerId?: string | null;
+}
+
+export class AddCommentDto {
+  @Transform(trimOrNull)
+  @IsString()
+  @MaxLength(2000)
+  text: string;
 }
 
 export class ForecastDto {
@@ -180,6 +195,32 @@ export class UpdateActivityDto {
   partnerId?: string | null;
 }
 
+/** The new planned date ("data plan") of one task; a date is never cleared in bulk. */
+export class PlannedDateDto {
+  @IsUUID()
+  activityId: string;
+
+  @IsDateString({ strict: true }, { message: 'Data planejada inválida.' })
+  @MaxLength(10, { message: 'Data planejada inválida.' })
+  plannedDate: string;
+}
+
+/** Many planned dates of one project at once (spreadsheet of the board). */
+export class PlanDatesDto {
+  @IsUUID()
+  projectId: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Nenhuma data para alterar.' })
+  @ArrayMaxSize(BOARD_SELECTION_MAX, {
+    message: `Altere no máximo ${BOARD_SELECTION_MAX} datas por vez.`,
+  })
+  @ArrayUnique((d: PlannedDateDto) => d?.activityId, { message: 'Há tarefa repetida na lista.' })
+  @ValidateNested({ each: true })
+  @Type(() => PlannedDateDto)
+  dates: PlannedDateDto[];
+}
+
 /** Board selection: set (or clear, with null) the executor of many tasks of one project. */
 export class AssignActivitiesDto {
   @IsUUID()
@@ -196,6 +237,15 @@ export class AssignActivitiesDto {
   @ValidateIf((o: AssignActivitiesDto) => o.partnerId !== null)
   @IsUUID()
   partnerId: string | null;
+
+  /** New planned dates of selected tasks, saved before the executor is told (the notice has them). */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(BOARD_SELECTION_MAX)
+  @ArrayUnique((d: PlannedDateDto) => d?.activityId, { message: 'Há tarefa repetida na lista.' })
+  @ValidateNested({ each: true })
+  @Type(() => PlannedDateDto)
+  dates?: PlannedDateDto[];
 }
 
 /** Board selection: delete (logically) tasks of one project. */

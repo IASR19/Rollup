@@ -59,6 +59,8 @@ const PARTNER_ROUTES = [
   'GET /api/activities/mine',
   'GET /api/activities/mine/summary',
   'GET /api/activities/:id',
+  'GET /api/activities/:id/comments',
+  'POST /api/activities/:id/comments',
   'POST /api/activities/:id/transitions',
   'PUT /api/activities/:id/forecast',
   // Stops their own task (solving is ADMIN-only); created columns of the board that name them.
@@ -118,6 +120,7 @@ const PMO_ROUTES = [
   // no prices in the pipeline) nor the signup links (their codes are secret).
   'GET /api/activities',
   'GET /api/activities/:id',
+  'GET /api/activities/:id/comments',
   // Status only, never the findings.
   'GET /api/activities/:id/ai-review',
   'GET /api/aux-docs/projects',

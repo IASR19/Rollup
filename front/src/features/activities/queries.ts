@@ -4,7 +4,7 @@ import type { ColumnValues } from '@/features/board/types';
 import type { ActivityState } from '@/features/projects/types';
 import { api } from '@/shared/api/client';
 
-import type { ActivityDetail, ActivityList, ActivitySummary, PendencyOwner, TransitionAction } from './types';
+import type { ActivityDetail, ActivityList, ActivitySummary, PendencyOwner, TaskComment, TransitionAction } from './types';
 
 export const activityKeys = {
   all: ['activities'] as const,
@@ -12,12 +12,33 @@ export const activityKeys = {
   mine: (query: Record<string, string>) => ['activities', 'mine', query] as const,
   summary: ['activities', 'summary'] as const,
   detail: (id: string) => ['activities', 'detail', id] as const,
+  // Under `all`: a delivery (with its note) refreshes the discussion too.
+  comments: (id: string) => ['activities', 'comments', id] as const,
 };
 
 export function useActivity(id: string) {
   return useQuery({
     queryKey: activityKeys.detail(id),
     queryFn: () => api.get<ActivityDetail>(`/activities/${id}`),
+  });
+}
+
+const COMMENTS_POLL_MS = 30_000;
+
+/** The task's discussion, read again every 30 s while the page is open. */
+export function useComments(id: string) {
+  return useQuery({
+    queryKey: activityKeys.comments(id),
+    queryFn: () => api.get<{ items: TaskComment[] }>(`/activities/${id}/comments`),
+    refetchInterval: COMMENTS_POLL_MS,
+  });
+}
+
+export function useAddComment(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (text: string) => api.post<{ items: TaskComment[] }>(`/activities/${id}/comments`, { text }),
+    onSuccess: (res) => qc.setQueryData(activityKeys.comments(id), res),
   });
 }
 
@@ -55,6 +76,8 @@ export interface TransitionInput {
   expectedState: string;
   rejectionCategoryId?: string;
   reason?: string;
+  /** Delivery: the executor's observation. */
+  note?: string;
   /** Internal review: an answer for every item of the document's checklist. */
   checklist?: { itemId: string; ok: boolean }[];
   /** Client approval: executor of each next step that has none. */
