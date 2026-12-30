@@ -43,7 +43,7 @@ export function TransitionDialog({
   categories: { id: string; name: string }[];
   /** Checklist of the document (used only by the internal review). */
   checklist: ChecklistItem[];
-  /** Delivery: note already written when asking for the AI pre-review. */
+  /** Delivery: note already written, to start from. */
   initialNote?: string | null;
   onClose: () => void;
   onDone?: () => void;

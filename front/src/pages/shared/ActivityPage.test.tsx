@@ -193,15 +193,16 @@ describe('ActivityPage — delivery note and comments', { timeout: 15000 }, () =
     expect((await deliver())[1]).toMatchObject({ note: 'Falta a foto' });
   });
 
-  it('the pre-review request asks for the note too: it may deliver by itself', async () => {
+  it('the pre-review request does not ask for a note: only the delivery does', async () => {
     data.detail = detail({ required: true, status: null, errorCode: null });
     data.review = { required: true, status: null, eligibleFileName: 'a.xlsm' } satisfies AiReviewView;
     post.mockResolvedValue(data.review);
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Pedir pré-revisão da IA' }, WAIT));
-    fireEvent.change(await screen.findByLabelText(/Quer fazer alguma observação/, {}, WAIT), { target: { value: 'Falta a foto' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Pedir pré-revisão' }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith('/activities/a1/ai-review', { note: 'Falta a foto' }), WAIT);
+    const confirm = await screen.findByRole('button', { name: 'Pedir pré-revisão' }, WAIT);
+    expect(screen.queryByLabelText(/Quer fazer alguma observação/)).not.toBeInTheDocument();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/activities/a1/ai-review'), WAIT);
   });
 
   it('shows the discussion with the step each message came from, and adds to it', async () => {

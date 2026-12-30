@@ -300,13 +300,15 @@ export class AiReviewsService {
         );
       let reviewId: string;
       if (existing && reopen) {
+        // Without a new note, the one the same executor already wrote is kept.
         await manager.query(
           `UPDATE ai_reviews
               SET status = 'QUEUED', file_id = $2, revision = $3, attempts = 0, error_code = NULL,
                   requested_by = $4, requested_at = now(), started_at = NULL, finished_at = NULL,
                   locked_until = NULL, next_attempt_at = NULL, ${CLEAR_OUTPUTS_SQL},
                   partner_id = $5, company_id = (SELECT company_id FROM partners WHERE id = $5),
-                  delivery_note = $6, updated_at = now(), updated_by = $4
+                  delivery_note = COALESCE($6, CASE WHEN partner_id = $5 THEN delivery_note END),
+                  updated_at = now(), updated_by = $4
             WHERE id = $1`,
           [existing.id, file.id, t.revision, user.id, t.partner_id, deliveryNote],
         );

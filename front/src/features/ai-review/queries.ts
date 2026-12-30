@@ -54,7 +54,7 @@ export function useAiReviewAction(activityId: string) {
   const refresh = () => invalidateAfterReview(qc, activityId);
   const base = `/activities/${activityId}/ai-review`;
   return {
-    request: useMutation({ mutationFn: (note: string | undefined) => api.post<AiReviewView>(base, { note }), onSettled: refresh }),
+    request: useMutation({ mutationFn: () => api.post<AiReviewView>(base), onSettled: refresh }),
     retry: useMutation({ mutationFn: () => api.post<AiReviewView>(`${base}/retry`), onSettled: refresh }),
     waive: useMutation({ mutationFn: (reason: string) => api.post<AiReviewView>(`${base}/waive`, { reason }), onSettled: refresh }),
   };

@@ -586,6 +586,39 @@ describe('AI pre-review (e2e)', () => {
     expect(await findingsOf(row.id)).toHaveLength(0);
   });
 
+  it('asking again without a note keeps the one already written, but never for another executor', async () => {
+    const { admin, me, exec, activityId } = await scenario('NTE');
+    const unreadable = () =>
+      ctx.ds.query(
+        `UPDATE ai_reviews SET status = 'FAILED', error_code = 'FILE_UNREADABLE', finished_at = now()
+          WHERE activity_id = $1`,
+        [activityId],
+      );
+    const ask = (as: ReturnType<typeof http>, body: object) =>
+      as.post(`/activities/${activityId}/ai-review`).send(body).expect(201);
+    const noteOf = async () => (await rowsOf(activityId))[0].delivery_note;
+
+    await submit(exec.session, activityId, 'solucao.xlsm');
+    await ask(me, { note: 'Falta a foto.' });
+    await unreadable();
+    await ask(me, {});
+    expect(await noteOf()).toBe('Falta a foto.');
+
+    // A tab still open on the previous screen may send another one: it wins.
+    await unreadable();
+    await ask(me, { note: 'A foto chegou.' });
+    expect(await noteOf()).toBe('A foto chegou.');
+
+    const other = await createPartner(ctx);
+    await ctx.ds.query(`UPDATE activities SET partner_id = $2 WHERE id = $1`, [
+      activityId,
+      other.id,
+    ]);
+    await unreadable();
+    await ask(admin, {});
+    expect(await noteOf()).toBeNull();
+  });
+
   it('isolation: another company gets 404; admin and PMO never receive the findings', async () => {
     const { admin, me, exec, activityId } = await scenario('ISO');
     await submit(exec.session, activityId, 'solucao.xlsm');

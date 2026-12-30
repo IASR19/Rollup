@@ -9,7 +9,7 @@ export interface ActivityAiReview {
   errorCode?: string | null;
   /** Done, but after a recall the analysed file was swapped: asked again before delivering. */
   stale?: boolean;
-  /** The executor's note left with the request, for the delivery still to be made. */
+  /** Note left with a request made while it asked for one (I138): fills in the delivery's. */
   deliveryNote?: string | null;
 }
 
