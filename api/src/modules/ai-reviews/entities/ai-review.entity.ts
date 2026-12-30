@@ -104,6 +104,10 @@ export class AiReview extends BaseEntity {
   @Column({ name: 'auto_delivered', type: 'boolean', default: false })
   autoDelivered: boolean;
 
+  /** Note for the delivery, asked with the request (the delivery may be automatic); cleared by it. */
+  @Column({ name: 'delivery_note', type: 'text', nullable: true })
+  deliveryNote: string | null;
+
   @Column({ name: 'waived_by', type: 'uuid', nullable: true })
   waivedBy: string | null;
 

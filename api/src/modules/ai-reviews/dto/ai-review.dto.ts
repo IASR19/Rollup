@@ -1,8 +1,17 @@
 import { Transform } from 'class-transformer';
-import { IsString, Length } from 'class-validator';
+import { IsOptional, IsString, Length, MaxLength } from 'class-validator';
 
 import { AiReviewStatus } from '../../pipeline/pipeline.rules';
 import { AiFindingSeverity } from '../entities/ai-review-finding.entity';
+
+/** Pre-review request; the executor's note goes with the delivery, automatic or by hand. */
+export class RequestAiReviewDto {
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() || null : value))
+  @IsString()
+  @MaxLength(2000)
+  note?: string | null;
+}
 
 /** Admin releases the delivery without the AI pre-review. */
 export class WaiveAiReviewDto {

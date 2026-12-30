@@ -275,7 +275,9 @@ export class AiReviewsService {
    * The executor (or the admin on its behalf) asks for the analysis: once per task. A request
    * failed because of the file (FILE_UNREADABLE) is asked again on the same row, with the new file.
    */
-  async request(id: string, user: ClsUser): Promise<AiReviewView> {
+  async request(id: string, user: ClsUser, note: string | null = null): Promise<AiReviewView> {
+    // Only who delivers leaves a note: an admin asking on the executor's behalf does not.
+    const deliveryNote = user.role === UserRole.PARTNER ? note : null;
     const task = await withTransaction(this.ds, async (manager) => {
       // The task lock serialises concurrent requests; the unique index is the last defense.
       const t = await this.task(manager, id, user, true);
@@ -304,21 +306,21 @@ export class AiReviewsService {
                   requested_by = $4, requested_at = now(), started_at = NULL, finished_at = NULL,
                   locked_until = NULL, next_attempt_at = NULL, ${CLEAR_OUTPUTS_SQL},
                   partner_id = $5, company_id = (SELECT company_id FROM partners WHERE id = $5),
-                  updated_at = now(), updated_by = $4
+                  delivery_note = $6, updated_at = now(), updated_by = $4
             WHERE id = $1`,
-          [existing.id, file.id, t.revision, user.id, t.partner_id],
+          [existing.id, file.id, t.revision, user.id, t.partner_id, deliveryNote],
         );
         await clearFindings(manager, existing.id);
         reviewId = existing.id;
       } else {
         const rows: { id: string }[] = await manager.query(
           `INSERT INTO ai_reviews (activity_id, file_id, revision, status, attempts, requested_by, requested_at,
-                                   partner_id, company_id, created_by, updated_by)
+                                   partner_id, company_id, delivery_note, created_by, updated_by)
            VALUES ($1, $2, $3, 'QUEUED', 0, $4, now(), $5,
-                   (SELECT company_id FROM partners WHERE id = $5), $4, $4)
+                   (SELECT company_id FROM partners WHERE id = $5), $6, $4, $4)
            ON CONFLICT (activity_id) DO NOTHING
            RETURNING id`,
-          [id, file.id, t.revision, user.id, t.partner_id],
+          [id, file.id, t.revision, user.id, t.partner_id, deliveryNote],
         );
         if (!rows[0]) throw alreadyUsed();
         reviewId = rows[0].id;

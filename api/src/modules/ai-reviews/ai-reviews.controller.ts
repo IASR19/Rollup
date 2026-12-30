@@ -9,7 +9,7 @@ import {
   RequirePermissions,
 } from '../auth/decorators/permissions.decorator';
 import { AiReviewsService } from './ai-reviews.service';
-import { WaiveAiReviewDto } from './dto/ai-review.dto';
+import { RequestAiReviewDto, WaiveAiReviewDto } from './dto/ai-review.dto';
 
 /**
  * AI pre-review of a task. The service scopes every call: an executor only reaches its own
@@ -30,8 +30,12 @@ export class AiReviewsController {
   /** The executor (or the admin on its behalf) asks for the analysis: once per task. */
   @Post()
   @RequirePermissions(Permission.ASSIGNED_WORK)
-  request(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: ClsUser) {
-    return this.aiReviews.request(id, user);
+  request(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RequestAiReviewDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.aiReviews.request(id, user, dto?.note ?? null);
   }
 
   /** Admin: a failed analysis goes back to the queue. */

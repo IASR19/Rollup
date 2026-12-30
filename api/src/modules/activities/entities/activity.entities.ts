@@ -159,6 +159,28 @@ export enum ActivityEventKind {
   COLUMN = 'COLUMN',
 }
 
+/**
+ * One message of the discussion about a task (executor and admins). Append-only: it is kept as
+ * history. Shown on the task and on the later steps of the site.
+ */
+@Entity('activity_comments')
+@Index('IDX_activity_comments_activity', ['activityId', 'createdAt'])
+export class ActivityComment extends ImmutableEntity {
+  @Column({ name: 'activity_id', type: 'uuid' })
+  activityId: string;
+
+  @ManyToOne(() => Activity, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'activity_id' })
+  activity?: Activity;
+
+  /** Revision the task was on when it was written. */
+  @Column({ type: 'int' })
+  revision: number;
+
+  @Column({ type: 'text' })
+  body: string;
+}
+
 /** Append-only history of an activity (who, when, what, why). */
 @Entity('activity_events')
 @Index('IDX_activity_events_activity', ['activityId', 'createdAt'])

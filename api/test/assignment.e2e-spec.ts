@@ -151,6 +151,89 @@ describe('Tasks first, executors later (e2e)', () => {
       .expect(403);
   });
 
+  it('changes many planned dates at once, and while assigning (the executor is told the new ones)', async () => {
+    const project = await createProject(ctx);
+    const admin = http(ctx.app, ctx.admin);
+    await admin.post('/sites/import/commit').send({
+      projectId: project.id,
+      rows: [{ line: 2, clientCode: 'DT-1', siteCode: 'DT001', uf: 'SP' }],
+    });
+    const load = async () =>
+      (await admin.get(`/activities?projectId=${project.id}`)).body.items as {
+        id: string;
+        plannedDate: string | null;
+        partner: { id: string } | null;
+      }[];
+    const [a, b] = (await load()).map((c) => c.id);
+    const plannedOf = async (id: string) => (await load()).find((c) => c.id === id)!.plannedDate;
+    const save = (dates: unknown[], projectId = project.id) =>
+      admin.post('/activities/dates').send({ projectId, dates });
+
+    const dates = [
+      { activityId: a, plannedDate: '2027-03-10' },
+      { activityId: b, plannedDate: '2027-03-20' },
+    ];
+    expect((await save(dates).expect(200)).body).toEqual({ updated: 2 });
+    expect(await plannedOf(a)).toBe('2027-03-10');
+    expect(await plannedOf(b)).toBe('2027-03-20');
+    // The same sheet again changes nothing; only real changes go to the history.
+    expect((await save(dates).expect(200)).body).toEqual({ updated: 0 });
+    const events = await ctx.ds.query(
+      `SELECT data FROM activity_events WHERE activity_id = $1 AND kind = 'DATES'`,
+      [a],
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0].data.planned[1]).toBe('2027-03-10');
+
+    // Invalid, repeated or cleared dates, and tasks of another project: refused as a whole.
+    await save([{ activityId: a, plannedDate: '2027-02-31' }]).expect(400);
+    await save([{ activityId: a, plannedDate: null }]).expect(400);
+    await save([dates[0], dates[0]]).expect(400);
+    const other = await createProject(ctx);
+    await save([{ activityId: a, plannedDate: '2027-05-01' }], other.id).expect(400);
+    expect(await plannedOf(a)).toBe('2027-03-10');
+
+    // Assigning with a new date: both saved, and the notice carries the new deadline.
+    const partner = await createPartner(ctx);
+    const p = await userSession(ctx, UserRole.PARTNER, partner.id);
+    const assign = (extra: object) =>
+      admin
+        .post('/activities/assign')
+        .send({ projectId: project.id, activityIds: [a], partnerId: partner.id, ...extra });
+    await assign({ dates: [{ activityId: b, plannedDate: '2027-04-01' }] }).expect(400);
+    const res = await assign({ dates: [{ activityId: a, plannedDate: '2027-04-15' }] }).expect(200);
+    expect(res.body).toMatchObject({ updated: 1, datesUpdated: 1 });
+    expect(await plannedOf(a)).toBe('2027-04-15');
+    const bell = await http(ctx.app, p.session).get('/notifications').expect(200);
+    expect(bell.body.items[0].body).toContain('prazo 15/04/2027');
+
+    // Already theirs: only the date changes, and they are told it.
+    const again = await assign({ dates: [{ activityId: a, plannedDate: '2027-04-22' }] }).expect(
+      200,
+    );
+    expect(again.body).toMatchObject({ updated: 0, datesUpdated: 1 });
+    const told = (await http(ctx.app, p.session).get('/notifications').expect(200)).body.items;
+    expect(told).toHaveLength(2);
+    expect(told[0].title).toMatch(/^Novo prazo: DT001 · /);
+    expect(told[0].body).toContain('prazo 22/04/2027');
+
+    // Delivered while the dialog was open: neither the executor nor the date changes.
+    await ctx.ds.query(`UPDATE activities SET state = 'DELIVERED' WHERE id = $1`, [a]);
+    const late = await assign({ dates: [{ activityId: a, plannedDate: '2027-06-01' }] }).expect(
+      200,
+    );
+    expect(late.body).toMatchObject({ updated: 0, skipped: 1, datesUpdated: 0 });
+    expect(await plannedOf(a)).toBe('2027-04-22');
+
+    // Admin only.
+    const pmo = await userSession(ctx, UserRole.PMO);
+    for (const s of [p.session, pmo.session])
+      await http(ctx.app, s)
+        .post('/activities/dates')
+        .send({ projectId: project.id, dates })
+        .expect(403);
+  });
+
   it('a step added to the pipeline starts without executor, even when the site has one', async () => {
     const project = await createProject(ctx);
     const admin = http(ctx.app, ctx.admin);

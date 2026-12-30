@@ -143,6 +143,7 @@ describe('AI pre-review (e2e)', () => {
       status: null,
       errorCode: null,
       stale: false,
+      deliveryNote: null,
     });
     // Listed (the page shows it disabled with the explanation), but refused by the server.
     expect(detail0.body.actions).toContain('DELIVER');
@@ -171,6 +172,7 @@ describe('AI pre-review (e2e)', () => {
       status: 'QUEUED',
       errorCode: null,
       stale: false,
+      deliveryNote: null,
     });
     expect(detail.body.actions).toContain('DELIVER');
 
@@ -280,6 +282,7 @@ describe('AI pre-review (e2e)', () => {
       status: 'DONE',
       errorCode: null,
       stale: false,
+      deliveryNote: null,
     });
 
     const categoryId = (await admin.get(`/projects/${project.id}`)).body.rejectionCategories[0].id;

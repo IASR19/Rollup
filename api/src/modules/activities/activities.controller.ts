@@ -22,12 +22,14 @@ import {
 import { ActivitiesService } from './activities.service';
 import {
   ActivityListQuery,
+  AddCommentDto,
   AssignActivitiesDto,
   DeleteActivitiesDto,
   FlowDto,
   ForecastDto,
   MoveActivityDto,
   OpenPendencyDto,
+  PlanDatesDto,
   ResolvePendencyDto,
   SetColumnDto,
   TransitionDto,
@@ -57,6 +59,14 @@ export class ActivitiesController {
   @RequireAdmin()
   assign(@Body() dto: AssignActivitiesDto, @CurrentUser() user: ClsUser) {
     return this.activities.assign(dto, user);
+  }
+
+  /** Planned dates of many tasks at once (spreadsheet exported from the board, edited, imported). */
+  @Post('dates')
+  @HttpCode(200)
+  @RequireAdmin()
+  planDates(@Body() dto: PlanDatesDto, @CurrentUser() user: ClsUser) {
+    return this.activities.planDates(dto, user);
   }
 
   /**
@@ -145,6 +155,24 @@ export class ActivitiesController {
     @CurrentUser() user: ClsUser,
   ) {
     return this.activities.setColumn(id, dto, user);
+  }
+
+  /** Discussion of the task: its own messages and those of the earlier steps of the site. */
+  @Get(':id/comments')
+  @RequirePermissions(Permission.ASSIGNED_WORK, Permission.OVERSIGHT_READ)
+  comments(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: ClsUser) {
+    return this.activities.comments(id, user);
+  }
+
+  /** The executor (own tasks) and every admin may comment; the PMO only reads. */
+  @Post(':id/comments')
+  @RequirePermissions(Permission.ASSIGNED_WORK)
+  addComment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AddCommentDto,
+    @CurrentUser() user: ClsUser,
+  ) {
+    return this.activities.addComment(id, dto, user);
   }
 
   /** Stops the task until the problem is solved (executors: their own tasks only). */

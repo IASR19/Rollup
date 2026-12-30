@@ -657,10 +657,12 @@ export class AiReviewProcessor {
       role: UserRole;
       user_partner_id: string | null;
       user_ok: boolean;
+      note: string | null;
     }[] = await this.ds.query(
       `SELECT a.state, u.email, u.name, u.role, u.partner_id AS user_partner_id,
-              (u.active AND u.deleted_at IS NULL) AS user_ok
+              (u.active AND u.deleted_at IS NULL) AS user_ok, ar.delivery_note AS note
          FROM activities a
+         JOIN ai_reviews ar ON ar.activity_id = a.id
          JOIN users u ON u.id = $2
         WHERE a.id = $1 AND a.deleted_at IS NULL`,
       [job.activity_id, job.requested_by],
@@ -703,6 +705,7 @@ export class AiReviewProcessor {
             action: TransitionAction.DELIVER,
             expectedState: ActivityState.IN_PROGRESS,
             reason: AUTO_DELIVERY_REASON,
+            note: t.note,
           },
           user,
           { source: 'AI_REVIEW', precondition },

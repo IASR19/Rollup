@@ -9,6 +9,7 @@ import { SelectInput, TextArea } from '@/shared/ui/Fields';
 import { FormDialog } from '@/shared/ui/FormDialog';
 import { useToast } from '@/shared/ui/Toast';
 
+import { DeliveryNoteField } from './DeliveryNoteField';
 import { NextStepExecutorField, useNextStepExecutor } from './NextStepExecutor';
 import { useTransition } from './queries';
 import { ReviewChecklist } from './ReviewChecklist';
@@ -33,6 +34,7 @@ export function TransitionDialog({
   action,
   categories,
   checklist,
+  initialNote,
   onClose,
   onDone,
 }: {
@@ -41,6 +43,8 @@ export function TransitionDialog({
   categories: { id: string; name: string }[];
   /** Checklist of the document (used only by the internal review). */
   checklist: ChecklistItem[];
+  /** Delivery: note already written when asking for the AI pre-review. */
+  initialNote?: string | null;
   onClose: () => void;
   onDone?: () => void;
 }) {
@@ -48,6 +52,7 @@ export function TransitionDialog({
   const transition = useTransition();
   const [categoryId, setCategoryId] = useState('');
   const [reason, setReason] = useState('');
+  const [note, setNote] = useState(initialNote ?? '');
   const [tried, setTried] = useState(false);
   const [met, setMet] = useState<string[]>([]);
   const items = action === 'APPROVE' || action === 'REJECT' ? checklist : [];
@@ -64,6 +69,7 @@ export function TransitionDialog({
         expectedState: activity.state,
         rejectionCategoryId: categoryId || undefined,
         reason: reason.trim() || undefined,
+        ...(action === 'DELIVER' && note.trim() && { note: note.trim() }),
         checklist: checklistAnswers(items, met),
         nextPartners: next.nextPartners,
       },
@@ -128,6 +134,7 @@ export function TransitionDialog({
       onClose={onClose}
     >
       {EXPLAIN[action]}
+      {action === 'DELIVER' && <DeliveryNoteField value={note} onChange={setNote} />}
       {stale && ' Feche e confira a situação atual antes de tentar de novo.'}
       {items.length > 0 && (
         <Box sx={{ mt: 2 }}>

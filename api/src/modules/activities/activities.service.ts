@@ -64,17 +64,20 @@ import {
   pushDateSql,
   waitAnchorSql,
 } from './activity.sql';
+import { ActivityCommentsService } from './activity-comments.service';
 import { ActivityPendencyService } from './activity-pendency.service';
 import { ActivityPlanningService } from './activity-planning.service';
 import { TrailEvent, trailOf, TrailRound } from './activity-trail';
 import {
   ActivityListQuery,
+  AddCommentDto,
   AssignActivitiesDto,
   BOARD_LIMIT,
   DeleteActivitiesDto,
   ForecastDto,
   MoveActivityDto,
   OpenPendencyDto,
+  PlanDatesDto,
   ResolvePendencyDto,
   SetColumnDto,
   TransitionDto,
@@ -133,6 +136,8 @@ interface CardRow {
   ai_review_status: AiReviewStatus | null;
   ai_review_error_code: string | null;
   ai_review_stale: boolean;
+  /** Left when asking for the pre-review, waiting for the delivery (this executor's request only). */
+  ai_review_delivery_note: string | null;
   /** Created column of the board; counts only while it hangs from `state` (see columnOf). */
   board_column_id: string | null;
   /** The open pendency that stopped the task (state PENDING). */
@@ -208,6 +213,7 @@ const CARD_SELECT = (todayParam: string) => `
          ${AiReviewsService.isRequiredSql} AS ai_review_required,
          ar.status::text AS ai_review_status, ar.error_code AS ai_review_error_code,
          COALESCE(${AiReviewsService.staleSql}, false) AS ai_review_stale,
+         CASE WHEN ar.partner_id = a.partner_id THEN ar.delivery_note END AS ai_review_delivery_note,
          a.board_column_id,
          pend.title AS pendency_title, pend.created_at AS pendency_since, pend.paused_state AS pendency_state,
          CASE WHEN pend.id IS NOT NULL
@@ -254,11 +260,16 @@ const CARD_SELECT = (todayParam: string) => `
          AND i.status = 'OPEN' AND i.deleted_at IS NULL
        LIMIT 1) pend ON true`;
 
-/** `data` of a STATE event: the new revision of a rework, the origin of a system action. */
-function eventData(newRevision: number | null, source: string | undefined) {
+/** `data` of a STATE event: the new revision of a rework, the origin of a system action, the delivery's note. */
+function eventData(
+  newRevision: number | null,
+  source: string | undefined,
+  note: string | null | undefined,
+) {
   const data = {
     ...(newRevision !== null && { newRevision }),
     ...(source && { source }),
+    ...(note && { note }),
   };
   return Object.keys(data).length ? data : null;
 }
@@ -311,6 +322,7 @@ export class ActivitiesService {
     private readonly aiReviews: AiReviewsService,
     private readonly boards: BoardService,
     private readonly pendencies: ActivityPendencyService,
+    private readonly discussion: ActivityCommentsService,
   ) {}
 
   /** A card as the given user may see it (partners: nickname of confidential projects, no client). */
@@ -471,19 +483,51 @@ export class ActivitiesService {
     return rows[0]?.n ?? 0;
   }
 
+  /** Every task exists and is of this project; otherwise the whole request is refused. */
+  private async assertOfProject(manager: EntityManager, ids: string[], projectId: string) {
+    const owned: { n: number }[] = await manager.query(
+      `SELECT COUNT(*)::int AS n FROM activities WHERE id = ANY($1) AND project_id = $2 AND deleted_at IS NULL`,
+      [ids, projectId],
+    );
+    if ((owned[0]?.n ?? 0) !== ids.length)
+      throw new BusinessException(
+        CommonErrorCodes.VALIDATION_FAILED,
+        'Algumas tarefas selecionadas não existem mais ou são de outro projeto. Atualize o quadro.',
+      );
+  }
+
+  /** Planned dates of many tasks of one project (the board's spreadsheet). */
+  async planDates(dto: PlanDatesDto, user: ClsUser) {
+    return withTransaction(this.ds, async (manager) => {
+      await this.assertOfProject(
+        manager,
+        dto.dates.map((d) => d.activityId),
+        dto.projectId,
+      );
+      const changed = await this.planning.setPlannedDates(manager, dto.dates, user.id);
+      const res = { updated: changed.length };
+      await this.audit.record('activities.dates', 'project', dto.projectId, res, manager);
+      return res;
+    });
+  }
+
   async assign(dto: AssignActivitiesDto, user: ClsUser) {
     const outbox: Outbox = [];
-    const ids = [...new Set(dto.activityIds)];
-    const result = await withTransaction(this.ds, async (manager) => {
-      const owned: { n: number }[] = await manager.query(
-        `SELECT COUNT(*)::int AS n FROM activities WHERE id = ANY($1) AND project_id = $2 AND deleted_at IS NULL`,
-        [ids, dto.projectId],
+    const selected = new Set(dto.activityIds);
+    const ids = [...selected];
+    const dates = dto.dates ?? [];
+    if (dates.some((d) => !selected.has(d.activityId)))
+      throw new BusinessException(
+        CommonErrorCodes.VALIDATION_FAILED,
+        'Há data para uma tarefa que não está na seleção.',
       );
-      if ((owned[0]?.n ?? 0) !== ids.length)
-        throw new BusinessException(
-          CommonErrorCodes.VALIDATION_FAILED,
-          'Algumas tarefas selecionadas não existem mais ou são de outro projeto. Atualize o quadro.',
-        );
+    const result = await withTransaction(this.ds, async (manager) => {
+      await this.assertOfProject(manager, ids, dto.projectId);
+      // Before the executor is told: the notice and the e-mail show the new deadlines.
+      const redated = await this.planning.setPlannedDates(manager, dates, user.id, true);
+      const datesUpdated = redated.length;
+      if (dto.partnerId)
+        await this.planning.notifyNewDates(manager, dto.partnerId, redated, outbox);
       const res = await this.planning.assignPartner(
         manager,
         { activityIds: ids },
@@ -495,10 +539,10 @@ export class ActivitiesService {
         'activities.assign',
         'project',
         dto.projectId,
-        { partnerId: dto.partnerId, ...res },
+        { partnerId: dto.partnerId, ...res, datesUpdated },
         manager,
       );
-      return res;
+      return { ...res, datesUpdated };
     });
     await this.notifications.flush(outbox);
     return result;
@@ -695,13 +739,14 @@ export class ActivitiesService {
       this.pendencies.list(this.ds.manager, row, user),
     ]);
     const card = this.card(row, user, columns);
+    // Confidential project: the executor never sees the client, not even inside a text someone wrote.
+    const hide = (text: string | null) =>
+      partnerView && row.confidential ? confidentialText(text, row.client_name) : text;
     const trails = await this.trails(
       partnerView ? [row.id] : pipeline.map((p) => p.id),
       partnerView,
+      hide,
     );
-    // Confidential project: the executor never sees the client, not even inside the scope text.
-    const hide = (text: string | null) =>
-      partnerView && row.confidential && work ? confidentialText(text, work.client_name) : text;
     return {
       ...card,
       site: {
@@ -716,6 +761,8 @@ export class ActivitiesService {
         status: row.ai_review_status,
         errorCode: row.ai_review_error_code,
         stale: row.ai_review_stale,
+        // The executor's own note, already filled in when delivering by hand.
+        deliveryNote: partnerView ? row.ai_review_delivery_note : null,
       },
       // The site's timeline: every step, who does it and when it moved. The executor of any step sees
       // the names of the others on this site (and, of the earlier ones, the files), even before its own release.
@@ -755,7 +802,10 @@ export class ActivitiesService {
       previousFiles,
       rejectionCategories: user.role === UserRole.ADMIN ? categories : [],
       allowedExtensions: (await this.catalog.settings()).allowedExtensions,
-      reviews: await this.reviews.listFor(id, partnerView),
+      reviews: (await this.reviews.listFor(id, partnerView)).map((r) => ({
+        ...r,
+        reason: hide(r.reason),
+      })),
       // Reviewer-only: checklist to answer and attachments not yet tied to a decision.
       checklist:
         user.role === UserRole.ADMIN
@@ -786,7 +836,7 @@ export class ActivitiesService {
           toState: e.to_state,
           revision: e.revision,
           action: e.action,
-          reason: e.reason,
+          reason: hide(e.reason),
           category: e.category,
           // Partners never see other companies (reassignment data) nor internal user names.
           data:
@@ -794,7 +844,9 @@ export class ActivitiesService {
               ? null
               : e.kind === 'COLUMN' && e.data
                 ? { ...e.data, values: this.columnValues(e.data, hide) }
-                : e.data,
+                : typeof e.data?.note === 'string'
+                  ? { ...e.data, note: hide(e.data.note) }
+                  : e.data,
           createdAt: e.created_at,
           userName:
             partnerView && e.user_role !== 'PARTNER'
@@ -807,7 +859,11 @@ export class ActivitiesService {
   }
 
   /** Trail of each task (activity-trail.ts): its events and who uploaded each revision's files. */
-  private async trails(activityIds: string[], partnerView: boolean) {
+  private async trails(
+    activityIds: string[],
+    partnerView: boolean,
+    hide: (text: string | null) => string | null,
+  ) {
     const [events, uploads] = await Promise.all([
       this.ds.query<TrailEvent[]>(
         `SELECT e.activity_id, e.kind::text AS kind, e.action, e.revision, e.reason, e.data, e.created_at,
@@ -836,7 +892,7 @@ export class ActivitiesService {
       result.set(
         id,
         trailOf(
-          events.filter((e) => e.activity_id === id),
+          events.filter((e) => e.activity_id === id).map((e) => ({ ...e, reason: hide(e.reason) })),
           uploaders,
           { partnerView },
         ),
@@ -1061,10 +1117,20 @@ export class ActivitiesService {
         action,
         dto.reason ?? null,
         dto.rejectionCategoryId ?? null,
-        eventData(res.revisionIncrement ? row.revision + 1 : null, source),
+        eventData(
+          res.revisionIncrement ? row.revision + 1 : null,
+          source,
+          action === TransitionAction.DELIVER ? dto.note : null,
+        ),
         user.id,
       ],
     );
+    // The note left with the pre-review request was for this delivery: used once.
+    if (action === TransitionAction.DELIVER)
+      await manager.query(
+        `UPDATE ai_reviews SET delivery_note = NULL WHERE activity_id = $1 AND delivery_note IS NOT NULL`,
+        [id],
+      );
     await this.reviews.record(manager, row, action, dto, user.id);
     if (!dto.override) await this.announce(manager, row, action, dto, user, outbox);
     // Unblocks the next deliverable / refreshes the site stage.
@@ -1228,7 +1294,7 @@ export class ActivitiesService {
     manager: EntityManager,
     row: CardRow,
     action: TransitionAction,
-    dto: Pick<TransitionDto, 'reason'>,
+    dto: Pick<TransitionDto, 'reason' | 'note'>,
     user: ClsUser,
     outbox: Outbox,
   ) {
@@ -1241,7 +1307,7 @@ export class ActivitiesService {
           {
             kind: 'DELIVERED',
             title: 'Nova entrega para revisar',
-            body: `${what} — ${row.partner_name ?? 'parceiro'}`,
+            body: `${what} — ${row.partner_name ?? 'parceiro'}${dto.note ? `\nObservação: ${dto.note}` : ''}`,
             link: `/admin/atividades/${row.id}`,
           },
           outbox,
@@ -1274,7 +1340,7 @@ export class ActivitiesService {
               action === TransitionAction.REJECT
                 ? 'Entrega reprovada'
                 : 'Documento devolvido pelo cliente',
-            body: `${what}: ${dto.reason ?? ''}\nEnvie a ${revisionLabel(row.revision + 1)}.`,
+            body: `${what}: ${(row.confidential ? confidentialText(dto.reason ?? '', row.client_name) : dto.reason) ?? ''}\nEnvie a ${revisionLabel(row.revision + 1)}.`,
             link: partnerLink,
           },
           outbox,
@@ -1424,6 +1490,20 @@ export class ActivitiesService {
       else await this.recordColumn(manager, row, current, null, [], user);
     });
     return this.get(id, user);
+  }
+
+  async comments(id: string, user: ClsUser) {
+    const row = await this.loadCard(id, user);
+    return { items: await this.discussion.list(this.ds.manager, row, user) };
+  }
+
+  async addComment(id: string, dto: AddCommentDto, user: ClsUser) {
+    const row = await this.loadCard(id, user);
+    await withTransaction(this.ds, async (manager) => {
+      const commentId = await this.discussion.add(manager, row, dto.text, user);
+      await this.audit.record('activity.comment', 'activity', id, { commentId }, manager);
+    });
+    return { items: await this.discussion.list(this.ds.manager, row, user) };
   }
 
   /** Stops the task until the problem is solved (admin, or the executor on its own task). */

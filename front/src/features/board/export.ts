@@ -3,6 +3,7 @@ import { revisionLabel, STATE_LABEL } from '@/features/projects/types';
 import { formatInt } from '@/lib/format';
 import { type ExportColumn, exportXlsx, sheet } from '@/shared/export/xlsx';
 
+import { ID_HEADER, PLAN_HEADER } from './dates';
 import type { BoardColumnView } from './types';
 
 interface Row {
@@ -25,14 +26,16 @@ const flags = (c: ActivityCard) =>
 
 /** Everything a card shows (and what opening it tells), plus who is doing it. */
 const CARD_COLUMNS: ExportColumn<Row>[] = [
-  { header: 'Coluna do quadro', value: (r) => r.column, width: 22 },
-  { header: 'Etapa do fluxo', value: (r) => STATE_LABEL[r.card.state], width: 20 },
+  { header: 'Status (coluna do quadro)', value: (r) => r.column, width: 24 },
+  { header: 'PMTS (código do cliente)', value: (r) => r.card.site.clientCode, width: 24 },
+  { header: 'Sigla do site', value: (r) => r.card.site.siteCode, width: 13 },
   { header: 'Documento', value: (r) => r.card.deliverable.name, width: 22 },
+  // Read back by "Importar Excel" (dates.ts), with the id in the last column.
+  { header: PLAN_HEADER, value: (r) => r.card.plannedDate, format: 'day', width: 13 },
+  { header: 'Etapa do fluxo', value: (r) => STATE_LABEL[r.card.state], width: 20 },
   { header: 'Código do documento', value: (r) => r.card.deliverable.code, width: 12 },
   { header: 'Revisão', value: (r) => revisionLabel(r.card.revision), width: 9 },
   { header: 'Executor', value: (r) => r.card.partner?.name ?? 'Sem executor', width: 24 },
-  { header: 'Sigla do site', value: (r) => r.card.site.siteCode, width: 13 },
-  { header: 'Código do cliente', value: (r) => r.card.site.clientCode, width: 16 },
   { header: 'Nome do site', value: (r) => r.card.site.name, width: 28 },
   { header: 'Cidade', value: (r) => r.card.site.city, width: 18 },
   { header: 'UF', value: (r) => r.card.site.uf, width: 6 },
@@ -41,7 +44,6 @@ const CARD_COLUMNS: ExportColumn<Row>[] = [
   { header: 'Prazo', value: (r) => r.card.dueDate, format: 'day', width: 12 },
   { header: 'Atrasada', value: (r) => r.card.overdue, width: 10 },
   { header: 'Prazo SLA', value: (r) => r.card.slaDueDate, format: 'day', width: 12 },
-  { header: 'Data planejada', value: (r) => r.card.plannedDate, format: 'day', width: 13 },
   { header: 'Data replanejada', value: (r) => r.card.replannedDate, format: 'day', width: 14 },
   { header: 'Previsão', value: (r) => r.card.forecastDate, format: 'day', width: 12 },
   { header: 'Data real (concluída)', value: (r) => r.card.actualDate, format: 'day', width: 14 },
@@ -62,6 +64,7 @@ const CARD_COLUMNS: ExportColumn<Row>[] = [
     width: 34,
   },
   { header: 'Projeto', value: (r) => r.card.project.name, width: 20 },
+  { header: ID_HEADER, value: (r) => r.card.id, width: 38 },
 ];
 
 interface ByPartner {

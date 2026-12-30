@@ -193,6 +193,24 @@ export interface Pendency {
   resolvedBy: string | null;
 }
 
+/** Longest comment or delivery note the API takes. */
+export const NOTE_MAX = 2000;
+
+/** One message of the task's discussion; `step` says where it was written (this task or an earlier one). */
+export interface TaskComment {
+  id: string;
+  /** DELIVERY: the note left when delivering. */
+  kind: 'COMMENT' | 'DELIVERY';
+  text: string;
+  revision: number;
+  createdAt: string;
+  step: { id: string; name: string };
+  author: string;
+  /** Executor company of the author (null: the Rollup team). */
+  company: string | null;
+  mine: boolean;
+}
+
 export interface ActivityHistoryItem {
   id: string;
   kind: 'STATE' | 'ASSIGN' | 'DATES' | 'FORECAST' | 'RELEASE' | 'FLOW' | 'COLUMN';
